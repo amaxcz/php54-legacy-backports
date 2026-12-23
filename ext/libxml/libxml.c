@@ -394,6 +394,57 @@ php_libxml_input_buffer_create_filename(const char *URI, xmlCharEncoding enc)
 		return(NULL);
 	}
 
+	/* Check if there's been an external transport protocol with an encoding information */
+	if (enc == XML_CHAR_ENCODING_NONE) {
+		php_stream *s  = (php_stream *) context;
+
+		if (s->wrapperdata != NULL && Z_TYPE_P(s->wrapperdata) == IS_ARRAY) {
+			HashTable *ht = Z_ARRVAL_P(s->wrapperdata);
+			zval **header;
+
+			zend_hash_internal_pointer_reset(ht);
+			while (zend_hash_get_current_data(ht, (void**)&header) == SUCCESS) {
+				const char buf[] = "Content-Type:";
+				if (Z_TYPE_PP(header) == IS_STRING &&
+						!zend_binary_strncasecmp(Z_STRVAL_PP(header), Z_STRLEN_PP(header), buf, sizeof(buf)-1, sizeof(buf)-1)) {
+					char *needle = estrdup("charset=");
+					char *haystack = estrndup(Z_STRVAL_PP(header), Z_STRLEN_PP(header));
+					char *encoding = php_stristr(haystack, needle, Z_STRLEN_PP(header), sizeof("charset=")-1);
+
+					if (encoding) {
+						char *end;
+						
+						encoding += sizeof("charset=")-1;
+						if (*encoding == '"') {
+							encoding++;
+						}
+						end = strchr(encoding, ';');
+						if (end == NULL) {
+							end = encoding + strlen(encoding);
+						}
+						end--; /* end == encoding-1 isn't a buffer underrun */
+						while (*end == ' ' || *end == '\t') {
+							end--;
+						}
+						if (*end == '"') {
+							end--;
+						}
+						if (encoding >= end) continue;
+						*(end+1) = '\0';
+						enc = xmlParseCharEncoding(encoding);
+						if (enc <= XML_CHAR_ENCODING_NONE) {
+							enc = XML_CHAR_ENCODING_NONE;
+						}
+					}
+					efree(haystack);
+					efree(needle);
+					break; /* found content-type */
+				}
+				zend_hash_move_forward(ht);
+			}
+		}
+	}
+
 	/* Allocate the Input buffer front-end. */
 	ret = xmlAllocParserInputBuffer(enc);
 	if (ret != NULL) {
