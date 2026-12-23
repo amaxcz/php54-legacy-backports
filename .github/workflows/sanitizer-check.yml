@@ -1,0 +1,637 @@
+# Mirrors the apache22-legacy-backports sanitizer architecture adapted for PHP 5.4:
+# - sanitizers matrix (default on):
+#     - gcc-asan-ubsan (GCC ASan/UBSan)
+#     - clang-asan-ubsan (Clang ASan/UBSan)
+#     - clang-tsan-zts (Clang TSan with --enable-maintainer-zts for TSRM/thread-safety verification)
+# - static-analysis (default on): report-only gcc -fanalyzer + Clang scan-build
+# - deep-checks (opt-in): gcc-o0-asan-ubsan, gcc-o2-asan-ubsan, gcc-o0-valgrind
+# - massif-profile (opt-in): Valgrind Massif memory profile
+# - heaptrack-profile (opt-in): Heaptrack heap allocation profile
+# - clang-msan (opt-in): Clang MemorySanitizer (uninitialized reads)
+name: Sanitizer & Static Analysis Check
+
+on:
+  workflow_call:
+    inputs:
+      sanitizer_lane:
+        required: false
+        type: string
+        default: all
+      static_analysis:
+        required: false
+        type: boolean
+        default: true
+      deep_checks:
+        required: false
+        type: boolean
+        default: false
+      massif_profile:
+        required: false
+        type: boolean
+        default: false
+      heaptrack_profile:
+        required: false
+        type: boolean
+        default: false
+      clang_msan:
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      sanitizer_lane:
+        description: "Select one base sanitizer lane, or run all three"
+        required: false
+        type: choice
+        options:
+          - all
+          - gcc-asan-ubsan
+          - clang-asan-ubsan
+          - clang-tsan-zts
+        default: all
+      static_analysis:
+        description: "Run report-only static analysis (gcc -fanalyzer and Clang scan-build)"
+        required: false
+        type: boolean
+        default: true
+      deep_checks:
+        description: "Run extended -O0/-O2 ASan/UBSan and Valgrind checks"
+        required: false
+        type: boolean
+        default: false
+      massif_profile:
+        description: "Run Valgrind Massif memory profile"
+        required: false
+        type: boolean
+        default: false
+      heaptrack_profile:
+        description: "Run Heaptrack heap allocation profile"
+        required: false
+        type: boolean
+        default: false
+      clang_msan:
+        description: "Build and run targeted PHPT checks with Clang MSan (uninitialized reads)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  COMMON_CFLAGS: "-std=gnu89 -fcommon -fno-omit-frame-pointer -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types -Wno-discarded-qualifiers -DATTRIBUTE_UNUSED= -include stdint.h -DHAVE_POSIX_READDIR_R=1 -D_GNU_SOURCE"
+  BASE_CONFIGURE: "--disable-all --enable-cli --enable-libxml --enable-json --enable-session --enable-filter --enable-xml --enable-dom --enable-soap --enable-phar --with-libxml-dir=/usr --with-zlib=/usr"
+  PHPT_TARGETS: >-
+    ext/soap/tests/any.phpt
+    ext/soap/tests/bugs/bug29795.phpt
+    ext/soap/tests/bugs/bug29839.phpt
+    ext/soap/tests/bugs/bug30106.phpt
+    ext/soap/tests/bugs/bug30928.phpt
+    ext/soap/tests/bugs/bug34453.phpt
+    ext/soap/tests/bugs/bug37083.phpt
+    ext/soap/tests/bugs/bug38536.phpt
+    ext/soap/tests/bugs/bug44882.phpt
+    ext/soap/tests/bugs/bug55323.phpt
+    ext/soap/tests/classmap002.phpt
+    ext/soap/tests/classmap003.phpt
+    ext/soap/tests/classmap004.phpt
+    ext/phar/tests/bug70433.phpt
+    ext/phar/tests/bug71488.phpt
+    ext/phar/tests/bug77143.phpt
+    sapi/cli/tests/bug44564.phpt
+
+jobs:
+  sanitizers:
+    name: sanitizers (${{ matrix.name }})
+    if: inputs.sanitizer_lane != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: gcc-asan-ubsan
+            name: gcc-asan-ubsan
+            cc: gcc
+            opt: -O1
+            san_flags: -fsanitize=address,undefined
+            extra_configure: ""
+            check_mode: asan
+          - id: clang-asan-ubsan
+            name: clang-asan-ubsan
+            cc: clang
+            opt: -O1
+            san_flags: -fsanitize=address,undefined
+            extra_configure: ""
+            check_mode: asan
+          - id: clang-tsan-zts
+            name: clang-tsan-zts
+            cc: clang
+            opt: -O1
+            san_flags: -fsanitize=thread
+            extra_configure: --enable-maintainer-zts
+            check_mode: tsan
+    steps:
+      - name: Skip unselected sanitizer lane
+        if: inputs.sanitizer_lane != 'all' && inputs.sanitizer_lane != '' && inputs.sanitizer_lane != matrix.id
+        run: echo "Skipping ${{ matrix.id }} (sanitizer_lane=${{ inputs.sanitizer_lane }})"
+
+      - name: Checkout main
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned revisions
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        id: pins
+        run: |
+          for name in patched-source upstream-tarballs; do
+            sha=$(cat "repo/${name}.sha")
+            case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+            [ "${#sha}" -eq 40 ]
+            echo "${name//-/_}_sha=$sha" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Checkout patched-source
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.patched_source_sha }}
+          path: src
+
+      - name: Checkout upstream-tarballs (for configure)
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Install build dependencies
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf bison build-essential clang libxml2-dev patch pkg-config re2c zlib1g-dev
+
+      - name: Build PHP 5.4 CLI (${{ matrix.id }})
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        run: |
+          set -euo pipefail
+          # Restore ignored release autotools files without overwriting patched files.
+          tar -xzf tarballs/php5_5.4.45.orig.tar.gz -C src --strip-components=1 --skip-old-files
+          cd src
+          export CC="${{ matrix.cc }}"
+          if [ "${{ matrix.check_mode }}" = "tsan" ]; then
+            export CFLAGS="${{ matrix.opt }} -g ${COMMON_CFLAGS} -pthread"
+            export LDFLAGS="-pthread"
+            export pthreads_working=yes
+            export ac_cv_pthreads_cflags="-pthread"
+            export ac_cv_pthreads_lib="pthread"
+            setarch x86_64 -R ./configure ${BASE_CONFIGURE} ${{ matrix.extra_configure }} || {
+              echo "=== config.log errors ==="
+              grep -n -C 2 -E 'error:|cannot |unrecognized|unknown option|undefined reference' config.log | head -n 60 || true
+              exit 1
+            }
+            make -j"$(nproc)" EXTRA_CFLAGS="${{ matrix.san_flags }}" EXTRA_LDFLAGS="${{ matrix.san_flags }}"
+          else
+            export CFLAGS="${{ matrix.opt }} -g ${COMMON_CFLAGS} ${{ matrix.san_flags }}"
+            export LDFLAGS="${{ matrix.san_flags }}"
+            ./configure ${BASE_CONFIGURE} ${{ matrix.extra_configure }}
+            make -j"$(nproc)"
+          fi
+
+      - name: Run targeted SOAP/Phar/CLI PHPT checks (${{ matrix.id }})
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        env:
+          USE_ZEND_ALLOC: "0"
+          ZEND_DONT_UNLOAD_MODULES: "1"
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:symbolize=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=0"
+          TSAN_OPTIONS: "halt_on_error=0:second_deadlock_stack=1:history_size=4"
+        run: |
+          set -euo pipefail
+          chmod +x repo/scripts/run_phpt_tests.sh
+          LOG="$PWD/phpt-${{ matrix.id }}.txt"
+          if [ "${{ matrix.check_mode }}" = "tsan" ]; then
+            # shellcheck disable=SC2086
+            setarch x86_64 -R repo/scripts/run_phpt_tests.sh "$PWD/src" "$PWD/src/sapi/cli/php" "" "$LOG" $PHPT_TARGETS || true
+            if grep -q 'WARNING: ThreadSanitizer' "$LOG"; then
+              echo "ThreadSanitizer reported warning(s)!" >&2
+              grep -n -A 10 'WARNING: ThreadSanitizer' "$LOG" >&2
+              exit 1
+            fi
+            echo "TSan clean (${{ matrix.id }}): zero ThreadSanitizer warnings."
+          else
+            # shellcheck disable=SC2086
+            repo/scripts/run_phpt_tests.sh "$PWD/src" "$PWD/src/sapi/cli/php" "" "$LOG" $PHPT_TARGETS || true
+            if grep -q 'ERROR: AddressSanitizer' "$LOG"; then
+              echo "AddressSanitizer reported error(s)!" >&2
+              grep -n -A 10 'ERROR: AddressSanitizer' "$LOG" >&2
+              exit 1
+            fi
+            echo "ASan clean (${{ matrix.id }}): zero AddressSanitizer errors."
+          fi
+
+      - name: Upload sanitizer PHPT log (${{ matrix.id }})
+        if: always() && (inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: phpt-${{ matrix.id }}-log
+          path: phpt-${{ matrix.id }}.txt
+          if-no-files-found: warn
+
+  deep-checks:
+    name: deep-checks (${{ matrix.name }})
+    if: inputs.deep_checks == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: gcc-o0-asan-ubsan
+            name: gcc-o0-asan-ubsan
+            opt: -O0
+            san_flags: -fsanitize=address,undefined
+            mode: asan
+          - id: gcc-o2-asan-ubsan
+            name: gcc-o2-asan-ubsan
+            opt: -O2
+            san_flags: -fsanitize=address,undefined
+            mode: asan
+          - id: gcc-o0-valgrind
+            name: gcc-o0-valgrind
+            opt: -O0
+            san_flags: ""
+            mode: valgrind
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned revisions
+        id: pins
+        run: |
+          for name in patched-source upstream-tarballs; do
+            sha=$(cat "repo/${name}.sha")
+            case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+            [ "${#sha}" -eq 40 ]
+            echo "${name//-/_}_sha=$sha" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Checkout patched-source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.patched_source_sha }}
+          path: src
+
+      - name: Checkout upstream-tarballs (for configure)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf bison build-essential libxml2-dev patch pkg-config re2c valgrind zlib1g-dev
+
+      - name: Build PHP 5.4 CLI (${{ matrix.id }})
+        run: |
+          set -euo pipefail
+          tar -xzf tarballs/php5_5.4.45.orig.tar.gz -C src --strip-components=1 --skip-old-files
+          cd src
+          export CC=gcc
+          export CFLAGS="${{ matrix.opt }} -g ${COMMON_CFLAGS} ${{ matrix.san_flags }}"
+          export LDFLAGS="${{ matrix.san_flags }}"
+          ./configure ${BASE_CONFIGURE}
+          make -j"$(nproc)"
+
+      - name: Run deep check (${{ matrix.id }})
+        env:
+          USE_ZEND_ALLOC: "0"
+          ZEND_DONT_UNLOAD_MODULES: "1"
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:symbolize=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=0"
+        run: |
+          set -euo pipefail
+          chmod +x repo/scripts/run_phpt_tests.sh
+          if [ "${{ matrix.mode }}" = "asan" ]; then
+            LOG="$PWD/phpt-${{ matrix.id }}.txt"
+            # shellcheck disable=SC2086
+            repo/scripts/run_phpt_tests.sh "$PWD/src" "$PWD/src/sapi/cli/php" "" "$LOG" $PHPT_TARGETS || true
+            if grep -q 'ERROR: AddressSanitizer' "$LOG"; then
+              grep -n -A 10 'ERROR: AddressSanitizer' "$LOG" >&2
+              exit 1
+            fi
+          else
+            mkdir -p valgrind-reports
+            valgrind --tool=memcheck --error-exitcode=0 --track-origins=yes \
+              --log-file=valgrind-reports/cli-soap.log \
+              "$PWD/src/sapi/cli/php" -n -r '
+                $s = new SoapClient(null, array("uri"=>"urn:test","location"=>"http://127.0.0.1/"));
+                var_dump(strlen(json_encode(array("a"=>1,"b"=>array(2,3)))));
+                var_dump(strlen(wordwrap(str_repeat("abcd ", 40), 12, "\n")));
+              '
+            echo "=== Valgrind summary ==="
+            grep -E 'ERROR SUMMARY:|definitely lost:|indirectly lost:' valgrind-reports/cli-soap.log || true
+          fi
+
+      - name: Upload deep-check reports (${{ matrix.id }})
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: deep-check-${{ matrix.id }}
+          path: |
+            phpt-${{ matrix.id }}.txt
+            valgrind-reports/
+          if-no-files-found: warn
+
+  massif-profile:
+    name: Valgrind Massif memory profile
+    if: inputs.massif_profile == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned revisions
+        id: pins
+        run: |
+          for name in patched-source upstream-tarballs; do
+            sha=$(cat "repo/${name}.sha")
+            case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+            [ "${#sha}" -eq 40 ]
+            echo "${name//-/_}_sha=$sha" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Checkout patched-source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.patched_source_sha }}
+          path: src
+
+      - name: Checkout upstream-tarballs (for configure)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf bison build-essential libxml2-dev patch pkg-config re2c valgrind zlib1g-dev
+
+      - name: Build and run Massif profile
+        env:
+          USE_ZEND_ALLOC: "0"
+        run: |
+          set -euo pipefail
+          tar -xzf tarballs/php5_5.4.45.orig.tar.gz -C src --strip-components=1 --skip-old-files
+          cd src
+          export CC=gcc
+          export CFLAGS="-O1 -g ${COMMON_CFLAGS}"
+          ./configure ${BASE_CONFIGURE}
+          make -j"$(nproc)"
+          mkdir -p "$GITHUB_WORKSPACE/massif-reports"
+          valgrind --tool=massif --massif-out-file="$GITHUB_WORKSPACE/massif-reports/massif.out" \
+            ./sapi/cli/php -n -r 'for ($i=0;$i<2000;$i++) { $a[] = json_encode(array("k"=>$i,"v"=>str_repeat("x",64))); } echo count($a)."\n";'
+          ms_print "$GITHUB_WORKSPACE/massif-reports/massif.out" > "$GITHUB_WORKSPACE/massif-reports/massif.txt"
+
+      - name: Upload Massif report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: massif-memory-profile
+          path: massif-reports/
+          if-no-files-found: warn
+
+  heaptrack-profile:
+    name: Heaptrack heap allocation profile
+    if: inputs.heaptrack_profile == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned revisions
+        id: pins
+        run: |
+          for name in patched-source upstream-tarballs; do
+            sha=$(cat "repo/${name}.sha")
+            case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+            [ "${#sha}" -eq 40 ]
+            echo "${name//-/_}_sha=$sha" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Checkout patched-source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.patched_source_sha }}
+          path: src
+
+      - name: Checkout upstream-tarballs (for configure)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf bison build-essential heaptrack libxml2-dev patch pkg-config re2c zlib1g-dev
+
+      - name: Build and run Heaptrack profile
+        env:
+          USE_ZEND_ALLOC: "0"
+        run: |
+          set -euo pipefail
+          tar -xzf tarballs/php5_5.4.45.orig.tar.gz -C src --strip-components=1 --skip-old-files
+          cd src
+          export CC=gcc
+          export CFLAGS="-O1 -g ${COMMON_CFLAGS}"
+          ./configure ${BASE_CONFIGURE}
+          make -j"$(nproc)"
+          mkdir -p "$GITHUB_WORKSPACE/heaptrack-reports"
+          heaptrack -o "$GITHUB_WORKSPACE/heaptrack-reports/heaptrack.out" \
+            ./sapi/cli/php -n -r 'for ($i=0;$i<2000;$i++) { $a[] = json_encode(array("k"=>$i,"v"=>str_repeat("x",64))); } echo count($a)."\n";'
+
+      - name: Upload Heaptrack report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: heaptrack-memory-profile
+          path: heaptrack-reports/
+          if-no-files-found: warn
+
+  static-analysis:
+    name: Static analysis (gcc -fanalyzer + scan-build)
+    if: inputs.static_analysis != false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned revisions
+        id: pins
+        run: |
+          for name in patched-source upstream-tarballs; do
+            sha=$(cat "repo/${name}.sha")
+            case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+            [ "${#sha}" -eq 40 ]
+            echo "${name//-/_}_sha=$sha" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Checkout patched-source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.patched_source_sha }}
+          path: src
+
+      - name: Checkout upstream-tarballs (for configure)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Install toolchain and static analyzers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf bison build-essential clang clang-tools libxml2-dev patch pkg-config re2c zlib1g-dev
+
+      - name: Run gcc -fanalyzer (report-only)
+        run: |
+          set -euo pipefail
+          tar -xzf tarballs/php5_5.4.45.orig.tar.gz -C src --strip-components=1 --skip-old-files
+          cp -a src sa-gcc
+          cd sa-gcc
+          export CC=gcc
+          export CFLAGS="-O1 -g -std=gnu89 -fcommon -fanalyzer -Wno-analyzer-malloc-leak -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types -Wno-discarded-qualifiers -DATTRIBUTE_UNUSED= -include stdint.h -DHAVE_POSIX_READDIR_R=1 -D_GNU_SOURCE"
+          ./configure ${BASE_CONFIGURE}
+          make -j"$(nproc)" > "$GITHUB_WORKSPACE/gcc-fanalyzer.log" 2>&1 || true
+          grep -E 'warning:.*\[-Wanalyzer-' "$GITHUB_WORKSPACE/gcc-fanalyzer.log" | wc -l || true
+
+      - name: Run Clang scan-build (report-only)
+        run: |
+          set -euo pipefail
+          cp -a src sa-clang
+          cd sa-clang
+          export CC=clang
+          export CFLAGS="-O1 -g ${COMMON_CFLAGS}"
+          ./configure ${BASE_CONFIGURE}
+          scan-build -o "$GITHUB_WORKSPACE/scan-build-html" --status-bugs \
+            make -j"$(nproc)" > "$GITHUB_WORKSPACE/scan-build.log" 2>&1 || true
+          tail -n 20 "$GITHUB_WORKSPACE/scan-build.log" || true
+
+      - name: Upload static analysis reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: static-analysis-reports
+          path: |
+            gcc-fanalyzer.log
+            scan-build.log
+            scan-build-html/
+          if-no-files-found: warn
+
+  clang-msan:
+    name: Clang MSan (opt-in uninitialized reads)
+    if: inputs.clang_msan == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned revisions
+        id: pins
+        run: |
+          for name in patched-source upstream-tarballs; do
+            sha=$(cat "repo/${name}.sha")
+            case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+            [ "${#sha}" -eq 40 ]
+            echo "${name//-/_}_sha=$sha" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Checkout patched-source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.patched_source_sha }}
+          path: src
+
+      - name: Checkout upstream-tarballs (for configure)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf bison build-essential clang libxml2-dev patch pkg-config re2c zlib1g-dev
+
+      - name: Build PHP 5.4 CLI with Clang MSan
+        run: |
+          set -euo pipefail
+          tar -xzf tarballs/php5_5.4.45.orig.tar.gz -C src --strip-components=1 --skip-old-files
+          cd src
+          export CC=clang
+          export CFLAGS="-O1 -g ${COMMON_CFLAGS} -fsanitize=memory -fsanitize-memory-track-origins=2"
+          export LDFLAGS="-fsanitize=memory"
+          ./configure ${BASE_CONFIGURE}
+          USE_ZEND_ALLOC=0 MSAN_OPTIONS="halt_on_error=0:exitcode=0:symbolize=1" make -j"$(nproc)"
+
+      - name: Run targeted PHPT checks under Clang MSan
+        env:
+          USE_ZEND_ALLOC: "0"
+          ZEND_DONT_UNLOAD_MODULES: "1"
+          MSAN_OPTIONS: "halt_on_error=0:symbolize=1"
+        run: |
+          set -euo pipefail
+          chmod +x repo/scripts/run_phpt_tests.sh
+          # shellcheck disable=SC2086
+          repo/scripts/run_phpt_tests.sh "$PWD/src" "$PWD/src/sapi/cli/php" "" "$PWD/phpt-msan.txt" $PHPT_TARGETS || true
+
+      - name: Upload MSan log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: phpt-msan-log
+          path: phpt-msan.txt
+          if-no-files-found: warn
