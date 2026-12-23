@@ -119,6 +119,9 @@ timelib_tzinfo* timelib_tzinfo_ctor(char *name)
 timelib_tzinfo *timelib_tzinfo_clone(timelib_tzinfo *tz)
 {
 	timelib_tzinfo *tmp = timelib_tzinfo_ctor(tz->name);
+	if (!tmp) {
+		return NULL;
+	}
 	tmp->ttisgmtcnt = tz->ttisgmtcnt;
 	tmp->ttisstdcnt = tz->ttisstdcnt;
 	tmp->leapcnt = tz->leapcnt;
