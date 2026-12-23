@@ -1,0 +1,12 @@
+--- a/apc_sma.c
++++ b/apc_sma.c
+@@ -119,6 +119,9 @@
+     size_t realsize;        /* actual size of block needed, including header */
+     const size_t block_size = ALIGNWORD(sizeof(struct block_t));
+ 
++    if (size > (size_t)-1 - block_size - sizeof(size_t)) {
++        return -1;
++    }
+     realsize = ALIGNWORD(size + block_size);
+ 
+     /*

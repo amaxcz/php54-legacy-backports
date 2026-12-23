@@ -1,0 +1,170 @@
+--- a/ZendAccelerator.c
++++ b/ZendAccelerator.c
+@@ -572,22 +572,33 @@
+ 	/* so that other process won't try to force while we are busy cleaning up */
+ 	ZCSG(force_restart_time) = 0;
+ 	while (mem_usage_check->l_pid > 0) {
+-		while (tries--) {
+-			zend_accel_error(ACCEL_LOG_ERROR, "Killed locker %d", mem_usage_check->l_pid);
++		int killed = 0;
++		tries = 10;
++		while (tries--) {
+ 			if (kill(mem_usage_check->l_pid, SIGKILL)) {
++				if (errno == EPERM) {
++					zend_accel_error(ACCEL_LOG_WARNING, "Cannot kill locker %d: %s", mem_usage_check->l_pid, strerror(errno));
++					ZCSG(force_restart_time) = time(NULL);
++					return;
++				}
+ 				break;
+ 			}
++			if (!killed) {
++				killed = 1;
++				zend_accel_error(ACCEL_LOG_ERROR, "Killed locker %d", mem_usage_check->l_pid);
++			}
+ 			/* give it a chance to die */
+ 			usleep(20000);
+ 			if (kill(mem_usage_check->l_pid, 0)) {
+-				/* can't kill it */
++				/* can't kill it or already dead */
+ 				break;
+ 			}
+ 			usleep(10000);
+ 		}
+-		if (!tries) {
+-			zend_accel_error(ACCEL_LOG_ERROR, "Can't kill %d after 20 tries!", mem_usage_check->l_pid);
++		if (tries <= 0) {
++			zend_accel_error(ACCEL_LOG_ERROR, "Can't kill %d after 10 tries!", mem_usage_check->l_pid);
+ 			ZCSG(force_restart_time) = time(NULL); /* restore forced restart request */
++			break;
+ 		}
+ 
+ 		mem_usage_check->l_type = F_WRLCK;
+@@ -893,23 +904,23 @@
+ 
+ static unsigned int zend_accel_script_checksum(zend_persistent_script *persistent_script)
+ {
+-	signed char *mem = (signed char*)persistent_script->mem;
++	unsigned char *mem = (unsigned char*)persistent_script->mem;
+ 	size_t size = persistent_script->size;
+ 	size_t persistent_script_check_block_size = ((char *)&(persistent_script->dynamic_members)) - (char *)persistent_script;
+ 	unsigned int checksum = ADLER32_INIT;
+ 
+-	if (mem < (signed char*)persistent_script) {
+-		checksum = zend_adler32(checksum, mem, (signed char*)persistent_script - mem);
+-		size -= (signed char*)persistent_script - mem;
+-		mem  += (signed char*)persistent_script - mem;
++	if (mem < (unsigned char*)persistent_script) {
++		checksum = zend_adler32(checksum, (signed char*)mem, (unsigned char*)persistent_script - mem);
++		size -= (unsigned char*)persistent_script - mem;
++		mem  += (unsigned char*)persistent_script - mem;
+ 	}
+ 
+-	zend_adler32(checksum, mem, persistent_script_check_block_size);
++	checksum = zend_adler32(checksum, (signed char*)mem, persistent_script_check_block_size);
+ 	mem  += sizeof(*persistent_script);
+ 	size -= sizeof(*persistent_script);
+ 
+ 	if (size > 0) {
+-		checksum = zend_adler32(checksum, mem, size);
++		checksum = zend_adler32(checksum, (signed char*)mem, size);
+ 	}
+ 	return checksum;
+ }
+@@ -2691,6 +2702,7 @@
+ 		zend_hash_clean(CG(function_table));
+ 		zend_hash_clean(CG(class_table));
+ 		zend_hash_clean(EG(zend_constants));
++		zend_hash_clean(CG(auto_globals));
+ # endif
+ 		CG(interned_strings_start) = orig_interned_strings_start;
+ 		CG(interned_strings_end) = orig_interned_strings_end;
+--- a/zend_accelerator_blacklist.c
++++ b/zend_accelerator_blacklist.c
+@@ -178,6 +178,7 @@
+ 			if (*c) {
+ 				if (!backtrack) {
+ 					zend_accel_error(ACCEL_LOG_ERROR, "Too long blacklist entry\n");
++					return;
+ 				}
+ 				p = backtrack;
+ 			} else {
+@@ -285,7 +286,7 @@
+ 		}
+ 
+ 		/* strip \" */
+-		if (pbuf[0] == '\"' && pbuf[path_length - 1]== '\"') {
++		if (path_length >= 2 && pbuf[0] == '\"' && pbuf[path_length - 1] == '\"') {
+ 			*pbuf++ = 0;
+ 			path_length -= 2;
+ 		}
+--- a/zend_accelerator_hash.c
++++ b/zend_accelerator_hash.c
+@@ -105,6 +105,9 @@
+ 				if (indirect_bucket) {
+ 					accel_hash->num_direct_entries--;
+ 					entry->data = indirect_bucket;
++#if defined(__GNUC__) && !defined(__STRICT_ANSI__)
++					__sync_synchronize();
++#endif
+ 					entry->indirect = 1;
+ 				} else {
+ 					entry->data = data;
+@@ -154,11 +157,10 @@
+ 		if (entry->hash_value == hash_value
+ 			&& entry->key_length == key_length
+ 			&& !memcmp(entry->key, key, key_length)) {
+-			if (entry->indirect) {
+-				return ((zend_accel_hash_entry *) entry->data)->data;
+-			} else {
+-				return entry->data;
++			while (entry->indirect) {
++				entry = (zend_accel_hash_entry *) entry->data;
+ 			}
++			return entry->data;
+ 		}
+ 		entry = entry->next;
+ 	}
+--- a/zend_accelerator_module.c
++++ b/zend_accelerator_module.c
+@@ -756,6 +756,12 @@
+ 	zend_file_handle handle;
+ 	zend_op_array *op_array = NULL;
+ 	zend_execute_data *orig_execute_data = NULL;
++	zend_bool orig_in_compilation;
++	char *orig_compiled_filename;
++
++	if (!validate_api_restriction(TSRMLS_C)) {
++		RETURN_FALSE;
++	}
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &script_name, &script_name_len) == FAILURE) {
+ 		return;
+@@ -772,11 +778,15 @@
+ 	handle.type = ZEND_HANDLE_FILENAME;
+ 
+ 	orig_execute_data = EG(current_execute_data);
++	orig_in_compilation = CG(in_compilation);
++	orig_compiled_filename = CG(compiled_filename);
+ 
+ 	zend_try {
+ 		op_array = persistent_compile_file(&handle, ZEND_INCLUDE TSRMLS_CC);
+ 	} zend_catch {
+ 		EG(current_execute_data) = orig_execute_data;
++		CG(in_compilation) = orig_in_compilation;
++		CG(compiled_filename) = orig_compiled_filename;
+ 		zend_error(E_WARNING, ACCELERATOR_PRODUCT_NAME " could not compile file %s", handle.filename);
+ 	} zend_end_try();
+ 
+--- a/Optimizer/pass3.c
++++ b/Optimizer/pass3.c
+@@ -87,7 +87,9 @@
+ 					}
+ 					if ((ZEND_OP1_TYPE(opline) == IS_VAR || ZEND_OP1_TYPE(opline) == IS_CV)
+ 						&& ZEND_OP1(opline).var == ZEND_OP1(next_opline).var
+-						&& ZEND_OP1_TYPE(opline) == ZEND_OP1_TYPE(next_opline)) {
++						&& ZEND_OP1_TYPE(opline) == ZEND_OP1_TYPE(next_opline)
++						&& ZEND_OP2_TYPE(next_opline) == IS_TMP_VAR
++						&& ZEND_OP2(next_opline).var == ZEND_RESULT(opline).var) {
+ 						switch (opline->opcode) {
+ 							case ZEND_ADD:
+ 								opline->opcode = ZEND_ASSIGN_ADD;

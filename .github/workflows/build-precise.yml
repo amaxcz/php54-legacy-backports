@@ -1,0 +1,121 @@
+name: Build Precise Packages (debootstrap)
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-precise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Derive shared package stamp from commit time
+        id: package-stamp
+        run: |
+          commit_epoch=$(git -C repo show -s --format=%ct "$GITHUB_SHA")
+          stamp=$(date -u -d "@$commit_epoch" +%Y%m%d.%H%M)
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+
+      - name: Read pinned upstream tarballs revision
+        id: upstream
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+          [ "${#sha}" -eq 40 ]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout upstream-tarballs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.upstream.outputs.sha }}
+          path: tarballs
+
+      - name: Verify historical Ubuntu archive and start local APT proxy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debootstrap ubuntu-archive-keyring gnupg
+          nohup python3 repo/scripts/serve_legacy_archive.py precise "$RUNNER_TEMP/archive.gpg" \
+            > "$RUNNER_TEMP/archive.log" 2>&1 < /dev/null &
+          archive_pid=$!
+          for attempt in {1..45}; do
+            if curl -fsS http://127.0.0.1:17822/ready > /dev/null 2>&1; then
+              exit 0
+            fi
+            if ! kill -0 "$archive_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/archive.log"
+          exit 1
+
+      - name: Bootstrap Precise chroot and build PHP 5.4.45
+        run: |
+          sudo mkdir -p /srv/precise
+          sudo debootstrap --arch=amd64 --variant=buildd --force-check-gpg \
+            --keyring="$RUNNER_TEMP/archive.gpg" precise /srv/precise http://127.0.0.1:17822/ubuntu/
+          sudo install -m 0644 "$RUNNER_TEMP/archive.gpg" /srv/precise/etc/apt/trusted.gpg
+          sudo tee /srv/precise/etc/apt/sources.list >/dev/null << 'EOF'
+          deb http://127.0.0.1:17822/ubuntu/ precise main universe
+          deb http://127.0.0.1:17822/ubuntu/ precise-updates main universe
+          deb http://127.0.0.1:17822/ubuntu/ precise-security main universe
+          EOF
+          sudo tee /srv/precise/etc/apt/apt.conf.d/99archive >/dev/null << 'EOF'
+          Acquire::Check-Valid-Until "false";
+          EOF
+          sudo tee /srv/precise/usr/sbin/policy-rc.d >/dev/null << 'EOF'
+          #!/bin/sh
+          exit 101
+          EOF
+          sudo chmod +x /srv/precise/usr/sbin/policy-rc.d
+          sudo mount --bind /proc /srv/precise/proc
+          sudo mount --bind /sys /srv/precise/sys
+          sudo mount --bind /dev /srv/precise/dev
+          sudo mount --bind /dev/pts /srv/precise/dev/pts
+          sudo chroot /srv/precise apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive chroot /srv/precise apt-get install -y --no-install-recommends \
+            apache2-prefork-dev autoconf automake1.11 bison chrpath debhelper dpkg-dev fakeroot \
+            flex freetds-dev lemon libapr1-dev libbz2-dev libc-client2007e-dev libcurl4-openssl-dev \
+            libdb-dev libenchant-dev libexpat1-dev libfreetype6-dev libgcrypt11-dev libgd2-xpm-dev \
+            libgmp-dev libicu-dev libjpeg-dev libkrb5-dev libldap2-dev libltdl-dev libmcrypt-dev \
+            libmhash-dev libmysqlclient-dev libonig-dev libpcre3-dev libpng12-dev libpq-dev \
+            libpspell-dev librecode-dev libsasl2-dev libsnmp-dev libsqlite3-dev libssl-dev \
+            libt1-dev libtidy-dev libtool libvpx-dev libxml2-dev libxmlrpc-epi-dev libxpm-dev \
+            libxslt1-dev net-tools patch perl pkg-config procps python quilt re2c unixodbc-dev \
+            xz-utils zlib1g-dev firebird-dev
+
+          sudo mkdir -p /srv/precise/build/repo /srv/precise/build/tarballs /srv/precise/build/dist
+          sudo mount --bind "${PWD}/repo" /srv/precise/build/repo
+          sudo mount --bind "${PWD}/tarballs" /srv/precise/build/tarballs
+          mkdir -p "${PWD}/dist"
+          sudo mount --bind "${PWD}/dist" /srv/precise/build/dist
+          chmod +x "${PWD}/repo/scripts/"*.sh
+
+          BUILD_STAMP="${{ steps.package-stamp.outputs.stamp }}"
+          sudo chroot /srv/precise /usr/bin/env BUILD_STAMP="$BUILD_STAMP" \
+            /build/repo/scripts/build_precise.sh /build/repo /build/tarballs /build/dist
+
+          sudo umount /srv/precise/build/dist /srv/precise/build/tarballs /srv/precise/build/repo
+          sudo umount /srv/precise/dev/pts /srv/precise/dev /srv/precise/sys /srv/precise/proc
+
+      - name: Upload Precise packages and PHPT log
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: precise-php54-packages
+          path: |
+            dist/*.deb
+            dist/*.changes
+            dist/SHA256SUMS
+            dist/phpt-results.txt
+          if-no-files-found: error

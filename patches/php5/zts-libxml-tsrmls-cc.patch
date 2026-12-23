@@ -1,0 +1,30 @@
+Description: Add block-scoped TSRMLS_FETCH() and TSRMLS_CC to percent-encoded NUL checks in
+ ext/libxml/libxml.c so ZTS builds (clang-tsan-zts) compile cleanly without redefining tsrm_ls.
+Origin: upstream-backport-local
+---
+--- a/ext/libxml/libxml.c
++++ b/ext/libxml/libxml.c
+@@ -298,7 +298,10 @@
+ 	xmlURI *uri;
+ 
+ 	if (strstr(filename, "%00")) {
+-		php_error_docref(NULL, E_WARNING, "URI must not contain percent-encoded NUL bytes");
++		{
++			TSRMLS_FETCH();
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "URI must not contain percent-encoded NUL bytes");
++		}
+ 		return NULL;
+ 	}
+ 
+@@ -482,7 +485,10 @@
+ 		return(NULL);
+ 
+ 	if (strstr(URI, "%00")) {
+-		php_error_docref(NULL, E_WARNING, "URI must not contain percent-encoded NUL bytes");
++		{
++			TSRMLS_FETCH();
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "URI must not contain percent-encoded NUL bytes");
++		}
+ 		return NULL;
+ 	}
+ 
