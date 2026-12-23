@@ -511,6 +511,7 @@ static int fcgi_read_request(fcgi_request *req)
 	req->keep = 0;
 	req->closed = 0;
 	req->in_len = 0;
+	req->in_pad = 0;
 	req->out_hdr = NULL;
 	req->out_pos = req->out_buf;
 	ALLOC_HASHTABLE(req->env);
@@ -769,6 +770,8 @@ void fcgi_close(fcgi_request *req, int force, int destroy)
 		close(req->fd);
 #endif
 		req->fd = -1;
+		req->in_len = 0;
+		req->in_pad = 0;
 		fpm_request_finished();
 	}
 }
@@ -1052,13 +1055,11 @@ int fcgi_finish_request(fcgi_request *req, int force_close)
 {
 	int ret = 1;
 
-	if (req->fd >= 0) {
-		if (!req->closed) {
-			ret = fcgi_flush(req, 1);
-			req->closed = 1;
-		}
-		fcgi_close(req, force_close, 1);
+	if (req->fd >= 0 && !req->closed) {
+		ret = fcgi_flush(req, 1);
+		req->closed = 1;
 	}
+	fcgi_close(req, force_close, 1);
 	return ret;
 }
 

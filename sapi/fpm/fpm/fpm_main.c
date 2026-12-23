@@ -1522,6 +1522,7 @@ PHP_FUNCTION(fastcgi_finish_request) /* {{{ */
 		php_header(TSRMLS_C);
 
 		fcgi_flush(request, 1);
+		request->closed = 1;
 		fcgi_close(request, 0, 0);
 		RETURN_TRUE;
 	}

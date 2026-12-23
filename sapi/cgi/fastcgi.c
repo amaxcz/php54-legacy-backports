@@ -1009,8 +1009,7 @@ static int fcgi_read_request(fcgi_request *req)
 			return 0;
 		}
 
-		q = req->env.list;
-		while (q != NULL) {
+		for (q = req->env.list; q != NULL; q = q->list_next) {
 			if (zend_hash_find(&fcgi_mgmt_vars, q->var, q->var_len, (void**) &value) != SUCCESS) {
 				continue;
 			}
@@ -1158,6 +1157,8 @@ static inline void fcgi_close(fcgi_request *req, int force, int destroy)
 		req->nodelay = 0;
 #endif
 		req->fd = -1;
+		req->in_len = 0;
+		req->in_pad = 0;
 	}
 }
 

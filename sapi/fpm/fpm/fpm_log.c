@@ -425,7 +425,7 @@ int fpm_log_write(char *log_format TSRMLS_DC) /* {{{ */
 							}
 							s++;
 						}
-						if (s[1] == '\0') {
+						if (*s == '\0' || s[1] == '\0') {
 							zlog(ZLOG_WARNING, "missing closing embrace in the access.format");
 							return -1;
 						}
