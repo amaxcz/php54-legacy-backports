@@ -503,6 +503,11 @@ static int fcgi_read_request(fcgi_request *req)
 	int len, padding;
 	unsigned char buf[FCGI_MAX_LENGTH+8];
 
+	/* Do not parse a new request while still inside the previous STDIN record. */
+	if (UNEXPECTED(req->in_len != 0)) {
+		return 0;
+	}
+
 	req->keep = 0;
 	req->closed = 0;
 	req->in_len = 0;
