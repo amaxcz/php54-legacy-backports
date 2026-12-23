@@ -147,6 +147,9 @@ static int dblib_handle_quoter(pdo_dbh_t *dbh, const char *unquoted, int unquote
 	char *q;
 	int l = 1;
 
+	if (unquotedlen > (INT_MAX - 3) / 2) {
+		return 0;
+	}
 	*quoted = q = safe_emalloc(2, unquotedlen, 3);
 	*q++ = '\'';
 
