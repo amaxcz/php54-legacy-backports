@@ -1,0 +1,21 @@
+# Manual fan-out for Wheezy/Precise package builds and sanitizer check.
+name: Manual Full Rebuild
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheezy:
+    name: Build Wheezy packages
+    uses: ./.github/workflows/build-wheezy.yml
+
+  precise:
+    name: Build Precise packages
+    uses: ./.github/workflows/build-precise.yml
+
+  sanitizers:
+    name: Run ASan/UBSan PHPT check
+    uses: ./.github/workflows/sanitizer-check.yml

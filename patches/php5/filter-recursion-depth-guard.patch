@@ -1,0 +1,97 @@
+Description: Bound recursive filter traversal depth on Zend Engine 2.
+Origin: upstream fa8a9d1c996c6954a4220e8c3b4e84234bbc2ad
+
+diff --git a/ext/filter/filter.c b/ext/filter/filter.c
+index ad78b4a0..401d6a04 100644
+--- a/ext/filter/filter.c
++++ b/ext/filter/filter.c
+@@ -492,14 +492,20 @@ static unsigned int php_sapi_filter(int arg, char *var, char **val, unsigned int
+ }
+ /* }}} */
+ 
+-static void php_zval_filter_recursive(zval **value, long filter, long flags, zval *options, char *charset, zend_bool copy TSRMLS_DC) /* {{{ */
++static int php_zval_filter_recursive(zval **value, long filter, long flags, zval *options, char *charset, zend_bool copy, unsigned int depth TSRMLS_DC) /* {{{ */
+ {
+ 	if (Z_TYPE_PP(value) == IS_ARRAY) {
+ 		zval **element;
+ 		HashPosition pos;
+ 
++		/* Keep recursive filtering below a safe C stack depth. */
++		if (depth >= 256) {
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Maximum array nesting level exceeded");
++			return FAILURE;
++		}
++
+ 		if (Z_ARRVAL_PP(value)->nApplyCount > 1) {
+-			return;
++			return SUCCESS;
+ 		}
+ 
+ 		for (zend_hash_internal_pointer_reset_ex(Z_ARRVAL_PP(value), &pos);
+@@ -509,7 +515,10 @@ static void php_zval_filter_recursive(zval **value, long filter, long flags, zva
+ 			SEPARATE_ZVAL_IF_NOT_REF(element);
+ 			if (Z_TYPE_PP(element) == IS_ARRAY) {
+ 				Z_ARRVAL_PP(element)->nApplyCount++;
+-				php_zval_filter_recursive(element, filter, flags, options, charset, copy TSRMLS_CC);
++				if (php_zval_filter_recursive(element, filter, flags, options, charset, copy, depth + 1 TSRMLS_CC) == FAILURE) {
++					Z_ARRVAL_PP(element)->nApplyCount--;
++					return FAILURE;
++				}
+ 				Z_ARRVAL_PP(element)->nApplyCount--;
+ 			} else {
+ 				php_zval_filter(element, filter, flags, options, charset, copy TSRMLS_CC);
+@@ -518,6 +527,7 @@ static void php_zval_filter_recursive(zval **value, long filter, long flags, zva
+ 	} else {
+ 		php_zval_filter(value, filter, flags, options, charset, copy TSRMLS_CC);
+ 	}
++	return SUCCESS;
+ }
+ /* }}} */
+ 
+@@ -586,7 +596,7 @@ PHP_FUNCTION(filter_has_var)
+ }
+ /* }}} */
+ 
+-static void php_filter_call(zval **filtered, long filter, zval **filter_args, const int copy, long filter_flags TSRMLS_DC) /* {{{ */
++static int php_filter_call(zval **filtered, long filter, zval **filter_args, const int copy, long filter_flags TSRMLS_DC) /* {{{ */
+ {
+ 	zval  *options = NULL;
+ 	zval **option;
+@@ -643,10 +653,17 @@ static void php_filter_call(zval **filtered, long filter, zval **filter_args, co
+ 			} else {
+ 				ZVAL_FALSE(*filtered);
+ 			}
+-			return;
++			return SUCCESS;
+ 		}
+-		php_zval_filter_recursive(filtered, filter, filter_flags, options, charset, copy TSRMLS_CC);
+-		return;
++		if (php_zval_filter_recursive(filtered, filter, filter_flags, options, charset, copy, 0 TSRMLS_CC) == FAILURE) {
++			if (copy) {
++				SEPARATE_ZVAL(filtered);
++			}
++			zval_dtor(*filtered);
++			ZVAL_FALSE(*filtered);
++			return FAILURE;
++		}
++		return SUCCESS;
+ 	}
+ 	if (filter_flags & FILTER_REQUIRE_ARRAY) {
+ 		if (copy) {
+@@ -658,7 +675,7 @@ static void php_filter_call(zval **filtered, long filter, zval **filter_args, co
+ 		} else {
+ 			ZVAL_FALSE(*filtered);
+ 		}
+-		return;
++		return SUCCESS;
+ 	}
+ 
+ 	php_zval_filter(filtered, filter, filter_flags, options, charset, copy TSRMLS_CC);
+@@ -673,6 +690,7 @@ static void php_filter_call(zval **filtered, long filter, zval **filter_args, co
+ 		array_init(*filtered);
+ 		add_next_index_zval(*filtered, tmp);
+ 	}
++	return SUCCESS;
+ }
+ /* }}} */
+ 

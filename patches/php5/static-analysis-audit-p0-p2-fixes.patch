@@ -1,0 +1,138 @@
+Description: Fix verified static-analysis findings from P0/P1/P2 audit:
+ uninitialized response_code in HTTP wrapper, potential division by zero in wordwrap(),
+ NULL memcpy args in SOAP smart_str_append*, zero-length mmap(), and OOM NULL guards
+ in phar_object, fastcgi, timelib, and php_cli_server.
+Origin: upstream-backport-local
+---
+--- a/ext/standard/http_fopen_wrapper.c
++++ b/ext/standard/http_fopen_wrapper.c
+@@ -180,7 +180,7 @@
+ 	int redirected = ((flags & HTTP_WRAPPER_REDIRECTED) != 0);
+ 	int follow_location = 1;
+ 	php_stream_filter *transfer_encoding = NULL;
+-	int response_code;
++	int response_code = 0;
+ 
+ 	tmp_line[0] = '\0';
+ 
+--- a/ext/standard/string.c
++++ b/ext/standard/string.c
+@@ -940,7 +940,7 @@
+ 
+ 		laststart = lastspace = 0;
+ 		for (current = 0; current < textlen; current++) {
+-			if (chk <= 0) {
++			if (chk <= 0 && linelength > 0) {
+ 				alloced += (int) (((textlen - current + 1)/linelength + 1) * breakcharlen) + 1;
+ 				newtext = erealloc(newtext, alloced);
+ 				chk = (int) ((textlen - current)/linelength) + 1;
+--- a/ext/soap/soap.c
++++ b/ext/soap/soap.c
+@@ -4718,7 +4718,9 @@
+ 	for (i = 0;i < level;i++) {
+ 		smart_str_appendc(&spaces, ' ');
+ 	}
+-	smart_str_appendl(buf, spaces.c, spaces.len);
++	if (spaces.c) {
++		smart_str_appendl(buf, spaces.c, spaces.len);
++	}
+ 
+ 	switch (type->kind) {
+ 		case XSD_TYPEKIND_SIMPLE:
+--- a/ext/soap/php_http.c
++++ b/ext/soap/php_http.c
+@@ -544,7 +544,9 @@
+ 			smart_str_append_const(&soap_headers, "User-Agent: PHP-SOAP/"PHP_VERSION"\r\n");
+ 		}
+ 
+-		smart_str_append(&soap_headers, &soap_headers_z);
++		if (soap_headers_z.c) {
++			smart_str_append(&soap_headers, &soap_headers_z);
++		}
+ 
+ 		if (soap_version == SOAP_1_2) {
+ 			smart_str_append_const(&soap_headers,"Content-Type: application/soap+xml; charset=utf-8");
+--- a/ext/phar/phar_object.c
++++ b/ext/phar/phar_object.c
+@@ -4237,6 +4237,10 @@
+ 	}
+ 	/* strip .. from path and restrict it to be under dest directory */
+ 	new_state.cwd = (char*)malloc(2);
++	if (!new_state.cwd) {
++		spprintf(error, 4096, "Cannot extract \"%s\", out of memory", entry->filename);
++		return FAILURE;
++	}
+ 	new_state.cwd[0] = DEFAULT_SLASH;
+ 	new_state.cwd[1] = '\0';
+ 	new_state.cwd_length = 1;
+--- a/sapi/cgi/fastcgi.c
++++ b/sapi/cgi/fastcgi.c
+@@ -243,6 +243,9 @@
+ 		unsigned int seg_size = (str_len + 1 > FCGI_HASH_SEG_SIZE) ? str_len + 1 : FCGI_HASH_SEG_SIZE;
+ 		fcgi_data_seg *p = (fcgi_data_seg*)malloc(sizeof(fcgi_data_seg) - 1 + seg_size);
+ 
++		if (!p) {
++			return NULL;
++		}
+ 		p->pos = p->data;
+ 		p->end = p->pos + seg_size;
+ 		p->next = h->data;
+@@ -274,6 +277,9 @@
+ 
+ 	if (UNEXPECTED(h->buckets->idx >= FCGI_HASH_TABLE_SIZE)) {
+ 		fcgi_hash_buckets *b = (fcgi_hash_buckets*)malloc(sizeof(fcgi_hash_buckets));
++		if (!b) {
++			return NULL;
++		}
+ 		b->idx = 0;
+ 		b->next = h->buckets;
+ 		h->buckets = b;
+--- a/ext/date/lib/timelib.c
++++ b/ext/date/lib/timelib.c
+@@ -72,8 +72,10 @@
+ 	
+ 	TIMELIB_TIME_FREE(tm->tz_abbr);
+ 	tm->tz_abbr = strdup(tz_abbr);
+-	for (i = 0; i < strlen(tz_abbr); i++) {
+-		tm->tz_abbr[i] = toupper(tz_abbr[i]);
++	if (tm->tz_abbr) {
++		for (i = 0; i < strlen(tz_abbr); i++) {
++			tm->tz_abbr[i] = toupper(tz_abbr[i]);
++		}
+ 	}
+ }
+ 
+@@ -106,6 +108,9 @@
+ {
+ 	timelib_tzinfo *t;
+ 	t = calloc(1, sizeof(timelib_tzinfo));
++	if (!t) {
++		return NULL;
++	}
+ 	t->name = strdup(name);
+ 
+ 	return t;
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -2121,6 +2121,9 @@
+ 	php_socket_t server_sock = SOCK_ERR;
+ 	char *p = NULL;
+ 
++	if (!addr) {
++		return FAILURE;
++	}
+ 	if (addr[0] == '[') {
+ 		host = pestrdup(addr + 1, 1);
+ 		if (!host) {
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -672,6 +672,9 @@
+ 								break;
+ 							default:
+ 								return PHP_STREAM_OPTION_RETURN_ERR;
++						}
++						if (range->length == 0) {
++							return PHP_STREAM_OPTION_RETURN_ERR;
+ 						}
+ 						range->mapped = (char*)mmap(NULL, range->length, prot, flags, fd, range->offset);
+ 						if (range->mapped == (char*)MAP_FAILED) {
