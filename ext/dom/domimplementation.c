@@ -112,7 +112,7 @@ PHP_METHOD(domimplementation, createDocumentType)
 		pch2 = systemid;
 
 	if (strstr(name, "%00")) {
-		php_error_docref(NULL, E_WARNING, "URI must not contain percent-encoded NUL bytes");
+		php_error_docref(NULL TSRMLS_CC, E_WARNING, "URI must not contain percent-encoded NUL bytes");
 		RETURN_FALSE;
 	}
 
