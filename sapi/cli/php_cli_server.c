@@ -1564,9 +1564,9 @@ static int php_cli_server_client_read_request_on_header_value(php_http_parser *p
 
 	if (client->current_header_name_allocated) {
 		pefree(client->current_header_name, 1);
+		client->current_header_name = NULL;
 		client->current_header_name_allocated = 0;
 	}
-	client->current_header_name = NULL;
 	return 0;
 }
 

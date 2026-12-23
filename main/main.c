@@ -1677,6 +1677,7 @@ void php_request_shutdown_for_hook(void *dummy)
 	} zend_end_try();
 
 	if (PG(modules_activated)) {
+		PG(modules_activated) = 0;
 		zend_deactivate_modules(TSRMLS_C);
 		php_free_shutdown_functions(TSRMLS_C);
 	}
