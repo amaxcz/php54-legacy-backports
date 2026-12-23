@@ -1,0 +1,50 @@
+--- a/debian/rules	2026-12-24 00:37:08
++++ b/debian/rules	2026-12-24 00:37:08
+@@ -122,20 +122,21 @@
+ 		--with-qdbm=/usr \
+ 		--without-gdbm \
+ 		--with-iconv \
+-		--enable-exif \
+-		--enable-ftp \
++		--enable-exif=shared \
++		--enable-ftp=shared \
+ 		--with-gettext \
+ 		--enable-mbstring \
+ 		--with-onig=/usr \
+ 		--with-pcre-regex=/usr \
+ 		--enable-shmop \
+ 		--enable-sockets \
+-		--enable-wddx \
++		--enable-wddx=shared \
+ 		--with-libxml-dir=/usr \
+ 		--with-zlib \
+ 		--with-kerberos=/usr \
+ 		--with-openssl=/usr \
+-		--enable-soap \
++		--enable-phar=shared \
++		--enable-soap=shared \
+ 		--enable-zip \
+ 		--with-mhash=yes \
+ 		--with-system-tzdata \
+@@ -254,7 +255,7 @@
+ 	###################
+ 	-mkdir pear-build
+ 	-mkdir pear-build-download
+-	cd cgi-build && PHP_PEAR_DOWNLOAD_DIR=$(CURDIR)/pear-build-download $(MAKE) install-pear PHP_PEAR_PHP_BIN=/usr/bin/php PHP_PEAR_INSTALL_DIR=/usr/share/php PHP_PEAR_SYSCONF_DIR=/etc/pear PHP_PEAR_SIG_BIN=/usr/bin/gpg INSTALL_ROOT=$(CURDIR)/pear-build
++	cd cgi-build && PHP_PEAR_DOWNLOAD_DIR=$(CURDIR)/pear-build-download $(MAKE) install-pear PEAR_INSTALL_FLAGS="-n -dextension_dir=$(CURDIR)/cgi-build/modules -dextension=phar.so -dshort_open_tag=0 -dopen_basedir= -derror_reporting=1803 -dmemory_limit=-1 -ddetect_unicode=0" PHP_PEAR_PHP_BIN=/usr/bin/php PHP_PEAR_INSTALL_DIR=/usr/share/php PHP_PEAR_SYSCONF_DIR=/etc/pear PHP_PEAR_SIG_BIN=/usr/bin/gpg INSTALL_ROOT=$(CURDIR)/pear-build
+ 	sed -i -e 's/-d output_buffering=1 -d open_basedir="" -d safe_mode=0/-d output_buffering=1 -d open_basedir="" -d safe_mode=0 -d memory_limit="-1"/' \
+ 	       $(CURDIR)/pear-build/usr/bin/pear && \
+ 	sed -i -e 's/-d output_buffering=1 -d safe_mode=0/-d output_buffering=1 -d open_basedir="" -d safe_mode=0 -d memory_limit="-1"/' \
+--- a/debian/modulelist	2026-12-24 00:37:08
++++ b/debian/modulelist	2026-12-24 00:37:08
+@@ -1,5 +1,10 @@
+ curl CURL
+ common PDO pdo 10
++common Phar phar 20
++common WDDX wddx 20
++common SOAP soap 20
++common EXIF exif 20
++common FTP ftp 20
+ enchant Enchant
+ gd GD
+ gmp GMP

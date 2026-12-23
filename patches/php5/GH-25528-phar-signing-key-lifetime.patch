@@ -1,0 +1,36 @@
+Description: Copy Phar OpenSSL signing keys and release them at request shutdown.
+Origin: upstream 97adf31cc22, adapted to Zend 2 memory management
+
+diff --git a/ext/phar/phar.c b/ext/phar/phar.c
+index 1f56bace..e9d28e70 100644
+--- a/ext/phar/phar.c
++++ b/ext/phar/phar.c
+@@ -3701,6 +3701,11 @@ PHP_RSHUTDOWN_FUNCTION(phar) /* {{{ */
+ 		PHAR_G(cwd_len) = 0;
+ 		PHAR_G(cwd_init) = 0;
+ 	}
++	if (PHAR_G(openssl_privatekey)) {
++		efree(PHAR_G(openssl_privatekey));
++		PHAR_G(openssl_privatekey) = NULL;
++		PHAR_G(openssl_privatekey_len) = 0;
++	}
+ 
+ 	PHAR_GLOBALS->request_done = 1;
+ 	return SUCCESS;
+diff --git a/ext/phar/phar_object.c b/ext/phar/phar_object.c
+index 174a116e..53adf754 100644
+--- a/ext/phar/phar_object.c
++++ b/ext/phar/phar_object.c
+@@ -3151,6 +3151,12 @@ PHP_METHOD(Phar, setSignatureAlgorithm)
+ 			}
+ 			phar_obj->arc.archive->sig_flags = algo;
+ 			phar_obj->arc.archive->is_modified = 1;
++			if (key) {
++				key = estrndup(key, key_len);
++			}
++			if (PHAR_G(openssl_privatekey)) {
++				efree(PHAR_G(openssl_privatekey));
++			}
+ 			PHAR_G(openssl_privatekey) = key;
+ 			PHAR_G(openssl_privatekey_len) = key_len;
+ 

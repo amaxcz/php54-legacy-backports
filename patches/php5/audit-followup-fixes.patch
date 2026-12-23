@@ -1,0 +1,53 @@
+diff --git a/ext/mysqlnd/mysqlnd_wireprotocol.c b/ext/mysqlnd/mysqlnd_wireprotocol.c
+index 2382d02d..a24dac81 100644
+--- a/ext/mysqlnd/mysqlnd_wireprotocol.c
++++ b/ext/mysqlnd/mysqlnd_wireprotocol.c
+@@ -1405,7 +1405,7 @@ faulty_or_fake:
+ 					 " The server is faulty");
+ 	DBG_RETURN(FAIL);
+ premature_end:
+-	DBG_ERR_FMT("RSET field packet %d bytes shorter than expected", p - begin - packet->header.size);
++	DBG_ERR_FMT("RSET field packet "MYSQLND_SZ_T_SPEC" bytes shorter than expected", p - begin - packet->header.size);
+ 	php_error_docref(NULL TSRMLS_CC, E_WARNING, "Result set field packet "MYSQLND_SZ_T_SPEC" bytes "
+ 			 		"shorter than expected", p - begin - packet->header.size);
+ 	DBG_RETURN(FAIL);
+diff --git a/ext/session/session.c b/ext/session/session.c
+index 1e55b232..bd308565 100644
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -766,7 +766,7 @@ PHP_INI_BEGIN()
+ 
+ 	/* Upload progress */
+ 	STD_PHP_INI_BOOLEAN("session.upload_progress.enabled",
+-	                                                "1",     ZEND_INI_PERDIR, OnUpdateBool,        rfc1867_enabled, php_ps_globals, ps_globals)
++	                                                "0",     ZEND_INI_PERDIR, OnUpdateBool,        rfc1867_enabled, php_ps_globals, ps_globals)
+ 	STD_PHP_INI_BOOLEAN("session.upload_progress.cleanup",
+ 	                                                "1",     ZEND_INI_PERDIR, OnUpdateBool,        rfc1867_cleanup, php_ps_globals, ps_globals)
+ 	STD_PHP_INI_ENTRY("session.upload_progress.prefix",
+diff --git a/main/main.c b/main/main.c
+index 513fa487..38a0a8b8 100644
+--- a/main/main.c
++++ b/main/main.c
+@@ -1677,6 +1677,7 @@ void php_request_shutdown_for_hook(void *dummy)
+ 	} zend_end_try();
+ 
+ 	if (PG(modules_activated)) {
++		PG(modules_activated) = 0;
+ 		zend_deactivate_modules(TSRMLS_C);
+ 		php_free_shutdown_functions(TSRMLS_C);
+ 	}
+diff --git a/sapi/cli/php_cli_server.c b/sapi/cli/php_cli_server.c
+index 384e9f20..2c298583 100644
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -1564,9 +1564,9 @@ static int php_cli_server_client_read_request_on_header_value(php_http_parser *p
+ 
+ 	if (client->current_header_name_allocated) {
+ 		pefree(client->current_header_name, 1);
++		client->current_header_name = NULL;
+ 		client->current_header_name_allocated = 0;
+ 	}
+-	client->current_header_name = NULL;
+ 	return 0;
+ }
+ 
