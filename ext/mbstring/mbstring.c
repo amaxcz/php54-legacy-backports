@@ -1089,36 +1089,50 @@ static char *php_mb_rfc1867_substring_conf(const zend_encoding *encoding, char *
 static char *php_mb_rfc1867_getword(const zend_encoding *encoding, char **line, char stop TSRMLS_DC) /* {{{ */
 {
 	char *pos = *line, quote;
+	char *end = pos + strlen(pos);
+	size_t char_len;
 	char *res;
 
-	while (*pos && *pos != stop) {
+	while (pos < end && *pos != stop) {
 		if ((quote = *pos) == '"' || quote == '\'') {
 			++pos;
-			while (*pos && *pos != quote) {
+			while (pos < end && *pos != quote) {
 				if (*pos == '\\' && pos[1] && pos[1] == quote) {
 					pos += 2;
 				} else {
 					++pos;
 				}
 			}
-			if (*pos) {
+			if (pos < end) {
 				++pos;
 			}
 		} else {
-			pos += php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
+			char_len = php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
+			if (char_len > (size_t) (end - pos)) {
+				char_len = end - pos;
+			} else if (char_len == 0) {
+				char_len = 1;
+			}
+			pos += char_len;
 
 		}
 	}
-	if (*pos == '\0') {
+	if (pos == end) {
 		res = estrdup(*line);
-		*line += strlen(*line);
+		*line = end;
 		return res;
 	}
 
 	res = estrndup(*line, pos - *line);
 
-	while (*pos == stop) {
-		pos += php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
+	while (pos < end && *pos == stop) {
+		char_len = php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
+		if (char_len > (size_t) (end - pos)) {
+			char_len = end - pos;
+		} else if (char_len == 0) {
+			char_len = 1;
+		}
+		pos += char_len;
 	}
 
 	*line = pos;
