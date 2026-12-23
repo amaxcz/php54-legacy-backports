@@ -71,8 +71,8 @@ static phar_entry_info *phar_follow_one_link(phar_entry_info *entry TSRMLS_DC)
 	char *link;
 
 	link = phar_get_link_location(entry TSRMLS_CC);
-	if (SUCCESS == zend_hash_find(&(entry->phar->manifest), entry->link, strlen(entry->link), (void **)&link_entry) ||
-		SUCCESS == zend_hash_find(&(entry->phar->manifest), link, strlen(link), (void **)&link_entry)) {
+	if ((entry->link && SUCCESS == zend_hash_find(&(entry->phar->manifest), entry->link, strlen(entry->link), (void **)&link_entry)) ||
+		(link && SUCCESS == zend_hash_find(&(entry->phar->manifest), link, strlen(link), (void **)&link_entry))) {
 		if (link != entry->link) {
 			efree(link);
 		}

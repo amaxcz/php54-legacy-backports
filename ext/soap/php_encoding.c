@@ -3531,7 +3531,7 @@ xmlNsPtr encode_add_ns(xmlNodePtr node, const char* ns)
 {
 	xmlNsPtr xmlns;
 
-	if (ns == NULL) {
+	if (ns == NULL || node == NULL) {
 	  return NULL;
 	}
 
@@ -3773,8 +3773,10 @@ static void get_type_str(xmlNodePtr node, const char* ns, const char* type, smar
 			ns = SOAP_1_1_ENC_NAMESPACE;
 		}
 		xmlns = encode_add_ns(node, ns);
-		smart_str_appends(ret, (char*)xmlns->prefix);
-		smart_str_appendc(ret, ':');
+		if (xmlns && xmlns->prefix) {
+			smart_str_appends(ret, (char*)xmlns->prefix);
+			smart_str_appendc(ret, ':');
+		}
 	}
 	smart_str_appendl(ret, type, strlen(type));
 	smart_str_0(ret);

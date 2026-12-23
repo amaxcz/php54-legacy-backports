@@ -384,6 +384,12 @@ static void phar_postprocess_ru_web(char *fname, int fname_len, char **entry, in
 		zend_hash_find(&cached_phars, fname, fname_len, (void **) &pphar);
 	}
 
+	if (!pphar || !*pphar) {
+		*ru = NULL;
+		*ru_len = 0;
+		return;
+	}
+
 	do {
 		if (zend_hash_exists(&((*pphar)->manifest), e, e_len)) {
 			if (u) {
@@ -3822,7 +3828,7 @@ static void phar_mkdir(phar_archive_data **pphar, char *dirname, int dirname_len
 PHP_METHOD(Phar, offsetSet)
 {
 	char *fname, *cont_str = NULL;
-	int fname_len, cont_len;
+	int fname_len, cont_len = 0;
 	zval *zresource;
 	PHAR_ARCHIVE_OBJECT();
 
