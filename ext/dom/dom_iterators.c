@@ -212,6 +212,13 @@ static void php_dom_iterator_move_forward(zend_object_iterator *iter TSRMLS_DC) 
 	objmap = (dom_nnodemap_object *)nnmap->ptr;
 
 	curobj = iterator->curobj;
+	if (curobj == NULL || Z_TYPE_P(curobj) != IS_OBJECT) {
+		if (curobj) {
+			zval_ptr_dtor(&curobj);
+		}
+		iterator->curobj = NULL;
+		return;
+	}
 	intern = (dom_object *)zend_object_store_get_object(curobj TSRMLS_CC);
 	if (intern != NULL && intern->ptr != NULL) {
 		if (objmap->nodetype != XML_ENTITY_NODE && 

@@ -474,6 +474,8 @@ static inline long object_common1(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
 #endif
 static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
 {
+	HashTable *properties;
+
 	if (Z_TYPE_PP(rval) != IS_OBJECT) {
 		return 0;
 	}
@@ -481,8 +483,12 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
 	if (!process_nested_data(UNSERIALIZE_PASSTHRU, Z_OBJPROP_PP(rval), elements, 1)) {
 		/* We've got partially constructed object on our hands here. Wipe it. */
 		if (Z_TYPE_PP(rval) == IS_OBJECT) {
-			zend_hash_clean(Z_OBJPROP_PP(rval));
+			properties = Z_OBJPROP_PP(rval);
+			if (properties) {
+				zend_hash_clean(properties);
+			}
 			zend_object_store_ctor_failed(*rval TSRMLS_CC);
+			zval_dtor(*rval);
 		}
 	    ZVAL_NULL(*rval);
 		return 0;
@@ -494,8 +500,12 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
 
 	if (!finish_nested_data(UNSERIALIZE_PASSTHRU)) {
 		/* Do not invoke __wakeup() or a destructor for an incomplete object. */
-		zend_hash_clean(Z_OBJPROP_PP(rval));
+		properties = Z_OBJPROP_PP(rval);
+		if (properties) {
+			zend_hash_clean(properties);
+		}
 		zend_object_store_ctor_failed(*rval TSRMLS_CC);
+		zval_dtor(*rval);
 		ZVAL_NULL(*rval);
 		return 0;
 	}

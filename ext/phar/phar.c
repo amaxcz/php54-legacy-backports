@@ -2788,10 +2788,6 @@ int phar_flush(phar_archive_data *phar, char *user_stub, long len, int convert, 
 			php_stream_close(entry->cfp);
 			entry->cfp = 0;
 		}
-		if (entry->is_deleted || entry->is_mounted) {
-			/* remove this from the new phar */
-			continue;
-		}
 		if (!entry->is_modified && entry->fp_refcount) {
 			/* open file pointers refer to this fp, do not free the stream */
 			switch (entry->fp_type) {
@@ -2803,6 +2799,10 @@ int phar_flush(phar_archive_data *phar, char *user_stub, long len, int convert, 
 				default:
 					break;
 			}
+		}
+		if (entry->is_deleted || entry->is_mounted) {
+			/* remove this from the new phar */
+			continue;
 		}
 		/* after excluding deleted files, calculate manifest size in bytes and number of entries */
 		++new_manifest_count;

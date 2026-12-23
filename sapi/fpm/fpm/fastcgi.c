@@ -504,7 +504,7 @@ static int fcgi_read_request(fcgi_request *req)
 	unsigned char buf[FCGI_MAX_LENGTH+8];
 
 	/* Do not parse a new request while still inside the previous STDIN record. */
-	if (UNEXPECTED(req->in_len != 0)) {
+	if (UNEXPECTED(req->in_len != 0 || req->in_pad != 0)) {
 		return 0;
 	}
 
@@ -525,6 +525,9 @@ static int fcgi_read_request(fcgi_request *req)
 	padding = hdr.paddingLength;
 
 	while (hdr.type == FCGI_STDIN && len == 0) {
+		if (padding && safe_read(req, buf, padding) != padding) {
+			return 0;
+		}
 		if (safe_read(req, &hdr, sizeof(fcgi_header)) != sizeof(fcgi_header) ||
 		    hdr.version < FCGI_VERSION_1) {
 			return 0;
@@ -684,6 +687,11 @@ int fcgi_read(fcgi_request *req, char *str, int len)
 			req->in_len = (hdr.contentLengthB1 << 8) | hdr.contentLengthB0;
 			req->in_pad = hdr.paddingLength;
 			if (req->in_len == 0) {
+				if (req->in_pad && safe_read(req, buf, req->in_pad) != req->in_pad) {
+					req->keep = 0;
+					return 0;
+				}
+				req->in_pad = 0;
 				return n;
 			}
 		}
@@ -708,6 +716,7 @@ int fcgi_read(fcgi_request *req, char *str, int len)
 						return ret;
 					}
 				}
+				req->in_pad = 0;
 			} else {
 				return n;
 			}

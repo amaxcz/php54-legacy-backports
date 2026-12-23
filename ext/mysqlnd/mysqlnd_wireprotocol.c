@@ -336,7 +336,7 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 
 	DBG_ENTER("php_mysqlnd_greet_read");
 
-	PACKET_READ_HEADER_AND_BODY(packet, conn, buf, sizeof(buf), "greeting", PROT_GREET_PACKET);
+	PACKET_READ_HEADER_AND_BODY(packet, conn, buf, sizeof(buf) - 1, "greeting", PROT_GREET_PACKET);
 	BAIL_IF_NO_MORE_DATA;
 
 	packet->auth_plugin_data = packet->intern_auth_plugin_data;
@@ -405,12 +405,13 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 
 	if ((size_t) (p - buf) < packet->header.size) {
 		/* auth_plugin_data is split into two parts */
-		if (packet->header.size - (size_t) (p - buf) < SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323) {
+		if (packet->header.size - (size_t) (p - buf) < SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323 + 1) {
 			goto premature_end;
 		}
 		memcpy(packet->auth_plugin_data + SCRAMBLE_LENGTH_323, p, SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323);
 		p+= SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323;
 		p++; /* 0x0 at the end of the scramble and thus last byte in the packet in 5.1 and previous */
+		BAIL_IF_NO_MORE_DATA;
 	} else {
 		packet->pre41 = TRUE;
 	}
@@ -425,6 +426,17 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 		/* And a length of the server scramble in one byte */
 		packet->auth_plugin_data_len = uint1korr(pad_start + 2);
 		if (packet->auth_plugin_data_len > SCRAMBLE_LENGTH) {
+			size_t remaining_size;
+			size_t additional_size = packet->auth_plugin_data_len - SCRAMBLE_LENGTH;
+
+			if ((size_t) (p - buf) > packet->header.size) {
+				goto premature_end;
+			}
+			remaining_size = packet->header.size - (size_t) (p - buf);
+			if (remaining_size < additional_size) {
+				goto premature_end;
+			}
+
 			/* more data*/
 			zend_uchar * new_auth_plugin_data = emalloc(packet->auth_plugin_data_len);
 			if (!new_auth_plugin_data) {
@@ -433,8 +445,8 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 			/* copy what we already have */
 			memcpy(new_auth_plugin_data, packet->auth_plugin_data, SCRAMBLE_LENGTH);
 			/* add additional scramble data 5.5+ sent us */
-			memcpy(new_auth_plugin_data + SCRAMBLE_LENGTH, p, packet->auth_plugin_data_len - SCRAMBLE_LENGTH);
-			p+= (packet->auth_plugin_data_len - SCRAMBLE_LENGTH);
+			memcpy(new_auth_plugin_data + SCRAMBLE_LENGTH, p, additional_size);
+			p+= additional_size;
 			packet->auth_plugin_data = new_auth_plugin_data;
 		}
 	}
