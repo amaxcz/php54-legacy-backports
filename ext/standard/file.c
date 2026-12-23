@@ -965,6 +965,11 @@ PHP_FUNCTION(pclose)
 
 	PHP_STREAM_TO_ZVAL(stream, &arg1);
 
+	if ((stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0) {
+		php_error_docref(NULL TSRMLS_CC, E_WARNING, "%d is not a valid stream resource", stream->rsrc_id);
+		RETURN_LONG(-1);
+	}
+
 	zend_list_delete(stream->rsrc_id);
 	RETURN_LONG(FG(pclose_ret));
 }

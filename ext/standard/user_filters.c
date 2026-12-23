@@ -179,6 +179,8 @@ php_stream_filter_status_t userfilter_filter(
 	zval *zclosing, *zconsumed, *zin, *zout, *zstream;
 	zval zpropname;
 	int call_result;
+	int stream_resource_held = 0;
+	int stream_no_fclose = 0;
 
 	/* the userfilter object probably doesn't exist anymore */
 	if (CG(unclean_shutdown)) {
@@ -196,6 +198,13 @@ php_stream_filter_status_t userfilter_filter(
 	}
 
 	ZVAL_STRINGL(&func_name, "filter", sizeof("filter")-1, 0);
+
+	/* Keep the stream alive while PHP user code runs from its own filter. */
+	if (stream && stream->rsrc_id > 0 && zend_list_addref(stream->rsrc_id) == SUCCESS) {
+		stream_resource_held = 1;
+		stream_no_fclose = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
+		stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+	}
 
 	/* Setup calling arguments */
 	ALLOC_INIT_ZVAL(zin);
@@ -270,6 +279,13 @@ php_stream_filter_status_t userfilter_filter(
 	zval_ptr_dtor(&zconsumed);
 	zval_ptr_dtor(&zout);
 	zval_ptr_dtor(&zin);
+
+	if (stream_resource_held) {
+		if (!stream_no_fclose) {
+			stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
+		}
+		zend_list_delete(stream->rsrc_id);
+	}
 
 	return ret;
 }

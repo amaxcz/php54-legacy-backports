@@ -224,11 +224,23 @@ static void _php_free_envp(php_process_env_t env, int is_persistent)
 }
 /* }}} */
 
+static php_stream *proc_open_get_pipe_stream(int pipe_id TSRMLS_DC)
+{
+	int type;
+	php_stream *stream = (php_stream *) zend_list_find(pipe_id, &type);
+
+	if (type != php_file_le_stream() && type != php_file_le_pstream()) {
+		return NULL;
+	}
+	return stream;
+}
+
 /* {{{ proc_open_rsrc_dtor */
 static void proc_open_rsrc_dtor(zend_rsrc_list_entry *rsrc TSRMLS_DC)
 {
 	struct php_process_handle *proc = (struct php_process_handle*)rsrc->ptr;
 	int i;
+	int pipe_kept_open = 0;
 #ifdef PHP_WIN32
 	DWORD wstatus;
 #elif HAVE_SYS_WAIT_H
@@ -239,24 +251,32 @@ static void proc_open_rsrc_dtor(zend_rsrc_list_entry *rsrc TSRMLS_DC)
 	/* Close all handles to avoid a deadlock */
 	for (i = 0; i < proc->npipes; i++) {
 		if (proc->pipes[i] != 0) {
-			zend_list_delete(proc->pipes[i]);
+			php_stream *stream = proc_open_get_pipe_stream(proc->pipes[i] TSRMLS_CC);
+			if (stream && (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0) {
+				/* The filter callback still owns this stream; let its last reference close it. */
+				pipe_kept_open = 1;
+			} else {
+				zend_list_delete(proc->pipes[i]);
+			}
 			proc->pipes[i] = 0;
 		}
 	}
 
 #ifdef PHP_WIN32
-	WaitForSingleObject(proc->childHandle, INFINITE);
+	if (!pipe_kept_open) {
+		WaitForSingleObject(proc->childHandle, INFINITE);
+	}
 	GetExitCodeProcess(proc->childHandle, &wstatus);
-	FG(pclose_ret) = wstatus;
+	FG(pclose_ret) = (pipe_kept_open && wstatus == STILL_ACTIVE) ? -1 : wstatus;
 	CloseHandle(proc->childHandle);
 
 #elif HAVE_SYS_WAIT_H
 
 	do {
-		wait_pid = waitpid(proc->child, &wstatus, 0);
+		wait_pid = waitpid(proc->child, &wstatus, pipe_kept_open ? WNOHANG : 0);
 	} while (wait_pid == -1 && errno == EINTR);
 
-	if (wait_pid == -1) {
+	if (wait_pid <= 0) {
 		FG(pclose_ret) = -1;
 	} else {
 		if (WIFEXITED(wstatus))
@@ -318,12 +338,20 @@ PHP_FUNCTION(proc_close)
 {
 	zval *zproc;
 	struct php_process_handle *proc;
+	int i;
 
 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "r", &zproc) == FAILURE) {
 		RETURN_FALSE;
 	}
 
 	ZEND_FETCH_RESOURCE(proc, struct php_process_handle *, &zproc, -1, "process", le_proc_open);
+	for (i = 0; i < proc->npipes; i++) {
+		php_stream *pipe_stream = proc->pipes[i] ? proc_open_get_pipe_stream(proc->pipes[i] TSRMLS_CC) : NULL;
+		if (pipe_stream && (pipe_stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0) {
+			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Cannot close the process while one of its pipes is in a filter callback");
+			RETURN_LONG(-1);
+		}
+	}
 
 	zend_list_delete(Z_LVAL_P(zproc));
 	RETURN_LONG(FG(pclose_ret));
