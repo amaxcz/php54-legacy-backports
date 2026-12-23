@@ -1566,6 +1566,7 @@ static int php_cli_server_client_read_request_on_header_value(php_http_parser *p
 		pefree(client->current_header_name, 1);
 		client->current_header_name_allocated = 0;
 	}
+	client->current_header_name = NULL;
 	return 0;
 }
 
@@ -1590,7 +1591,13 @@ static int php_cli_server_client_read_request_on_body(php_http_parser *parser, c
 		}
 		client->request.content_len = 0;
 	}
-	client->request.content = perealloc(client->request.content, client->request.content_len + length, 1);
+	{
+		char *tmp = perealloc(client->request.content, client->request.content_len + length, 1);
+		if (!tmp) {
+			return -1;
+		}
+		client->request.content = tmp;
+	}
 	memmove(client->request.content + client->request.content_len, at, length);
 	client->request.content_len += length;
 	return 0;
@@ -1759,6 +1766,11 @@ static int php_cli_server_client_ctor(php_cli_server_client *client, php_cli_ser
 
 static void php_cli_server_client_dtor(php_cli_server_client *client) /* {{{ */
 {
+	if (client->current_header_name_allocated) {
+		pefree(client->current_header_name, 1);
+		client->current_header_name_allocated = 0;
+	}
+	client->current_header_name = NULL;
 	php_cli_server_request_dtor(&client->request);
 	if (client->file_fd >= 0) {
 		close(client->file_fd);

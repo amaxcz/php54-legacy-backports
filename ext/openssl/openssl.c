@@ -1524,7 +1524,13 @@ PHP_FUNCTION(openssl_x509_parse)
 	add_assoc_name_entry(return_value, "issuer", 		X509_get_issuer_name(cert), useshortnames TSRMLS_CC);
 	add_assoc_long(return_value, "version", 			X509_get_version(cert));
 
-	add_assoc_string(return_value, "serialNumber", i2s_ASN1_INTEGER(NULL, X509_get_serialNumber(cert)), 1);
+	{
+		char *serial = i2s_ASN1_INTEGER(NULL, X509_get_serialNumber(cert));
+		if (serial) {
+			add_assoc_string(return_value, "serialNumber", serial, 1);
+			OPENSSL_free(serial);
+		}
+	}
 
 	add_assoc_asn1_string(return_value, "validFrom", 	X509_get_notBefore(cert));
 	add_assoc_asn1_string(return_value, "validTo", 		X509_get_notAfter(cert));
@@ -4928,7 +4934,7 @@ PHP_FUNCTION(openssl_decrypt)
 	int data_len, method_len, password_len, iv_len = 0;
 	const EVP_CIPHER *cipher_type;
 	EVP_CIPHER_CTX cipher_ctx;
-	int i, outlen, keylen;
+	int i = 0, outlen, keylen;
 	unsigned char *outbuf, *key;
 	int base64_str_len;
 	char *base64_str = NULL;
@@ -4986,15 +4992,19 @@ PHP_FUNCTION(openssl_decrypt)
 	if (options & OPENSSL_ZERO_PADDING) {
 		EVP_CIPHER_CTX_set_padding(&cipher_ctx, 0);
 	}
-	EVP_DecryptUpdate(&cipher_ctx, outbuf, &i, (unsigned char *)data, data_len);
-	outlen = i;
-	if (EVP_DecryptFinal(&cipher_ctx, (unsigned char *)outbuf + i, &i)) {
-		outlen += i;
-		outbuf[outlen] = '\0';
-		RETVAL_STRINGL((char *)outbuf, outlen, 0);
-	} else {
+	if (!EVP_DecryptUpdate(&cipher_ctx, outbuf, &i, (unsigned char *)data, data_len)) {
 		efree(outbuf);
 		RETVAL_FALSE;
+	} else {
+		outlen = i;
+		if (EVP_DecryptFinal(&cipher_ctx, (unsigned char *)outbuf + i, &i)) {
+			outlen += i;
+			outbuf[outlen] = '\0';
+			RETVAL_STRINGL((char *)outbuf, outlen, 0);
+		} else {
+			efree(outbuf);
+			RETVAL_FALSE;
+		}
 	}
 	if (key != (unsigned char*)password) {
 		efree(key);

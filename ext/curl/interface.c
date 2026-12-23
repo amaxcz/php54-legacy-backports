@@ -1685,6 +1685,7 @@ PHP_FUNCTION(curl_copy_handle)
 	curl_easy_setopt(dupch->cp, CURLOPT_WRITEHEADER,       (void *) dupch);
 	curl_easy_setopt(dupch->cp, CURLOPT_PROGRESSDATA,      (void *) dupch); 
 
+	zend_hash_destroy(dupch->to_free->slist);
 	efree(dupch->to_free->slist);
 	efree(dupch->to_free);
 	dupch->to_free = ch->to_free;
@@ -2098,14 +2099,26 @@ string_copy:
 						char *type, *filename;
 						++postval;
 
-						if ((type = php_memnstr(postval, ";type=", sizeof(";type=") - 1, postval + Z_STRLEN_PP(current)))) {
+						if ((type = php_memnstr(postval, ";type=", sizeof(";type=") - 1, postval + Z_STRLEN_PP(current) - 1))) {
 							*type = '\0';
 						}
-						if ((filename = php_memnstr(postval, ";filename=", sizeof(";filename=") - 1, postval + Z_STRLEN_PP(current)))) {
+						if ((filename = php_memnstr(postval, ";filename=", sizeof(";filename=") - 1, postval + Z_STRLEN_PP(current) - 1))) {
 							*filename = '\0';
 						}
 						/* open_basedir check */
 						if (php_check_open_basedir(postval TSRMLS_CC)) {
+							if (type) {
+								*type = ';';
+							}
+							if (filename) {
+								*filename = ';';
+							}
+							if (numeric_key) {
+								efree(string_key);
+							}
+							if (first) {
+								curl_formfree(first);
+							}
 							RETVAL_FALSE;
 							return 1;
 						}
@@ -2138,6 +2151,9 @@ string_copy:
 
 				SAVE_CURL_ERROR(ch, error);
 				if (error != CURLE_OK) {
+					if (first) {
+						curl_formfree(first);
+					}
 					RETVAL_FALSE;
 					return 1;
 				}
@@ -2188,12 +2204,16 @@ string_copy:
 				SEPARATE_ZVAL(current);
 				convert_to_string_ex(current);
 
-				slist = curl_slist_append(slist, Z_STRVAL_PP(current));
-				if (!slist) {
+				struct curl_slist *tmp_slist = curl_slist_append(slist, Z_STRVAL_PP(current));
+				if (!tmp_slist) {
+					if (slist) {
+						curl_slist_free_all(slist);
+					}
 					php_error_docref(NULL TSRMLS_CC, E_WARNING, "Could not build curl_slist");
 					RETVAL_FALSE;
 					return 1;
 				}
+				slist = tmp_slist;
 			}
 			zend_hash_index_update(ch->to_free->slist, (ulong) option, &slist, sizeof(struct curl_slist *), NULL);
 

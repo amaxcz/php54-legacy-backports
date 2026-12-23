@@ -860,14 +860,14 @@ try_again:
 			if (tmp != NULL) {
 				tmp++;
 				http_status = atoi(tmp);
-			}
-			tmp = strstr(tmp," ");
-			if (tmp != NULL) {
-				tmp++;
-				if (http_msg) {
-					efree(http_msg);
+				tmp = strstr(tmp," ");
+				if (tmp != NULL) {
+					tmp++;
+					if (http_msg) {
+						efree(http_msg);
+					}
+					http_msg = estrdup(tmp);
 				}
-				http_msg = estrdup(tmp);
 			}
 			efree(http_version);
 
@@ -922,7 +922,7 @@ try_again:
 			add_index_stringl(zcookie, 0, eqpos + 1, cookie_len, 1);
 
 			if (sempos != NULL) {
-				char *options = cookie + cookie_len+1;
+				char *options = sempos + 1;
 				while (*options) {
 					while (*options == ' ') {options++;}
 					sempos = strstr(options, ";");
@@ -957,7 +957,7 @@ try_again:
 			smart_str_free(&name);
 		}
 
-		cookie_itt = strstr(cookie_itt + sizeof("Set-Cookie: "), "Set-Cookie: ");
+		cookie_itt = strstr(cookie_itt + sizeof("Set-Cookie: ") - 1, "Set-Cookie: ");
 		efree(cookie);
 	}
 
