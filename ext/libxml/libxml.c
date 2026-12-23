@@ -402,45 +402,56 @@ php_libxml_input_buffer_create_filename(const char *URI, xmlCharEncoding enc)
 			HashTable *ht = Z_ARRVAL_P(s->wrapperdata);
 			zval **header;
 
-			zend_hash_internal_pointer_reset(ht);
+			/* Scan backwards: The header array might contain the headers for multiple responses, if
+			 * a redirect was followed.
+			 */
+			zend_hash_internal_pointer_end(ht);
 			while (zend_hash_get_current_data(ht, (void**)&header) == SUCCESS) {
 				const char buf[] = "Content-Type:";
-				if (Z_TYPE_PP(header) == IS_STRING &&
-						!zend_binary_strncasecmp(Z_STRVAL_PP(header), Z_STRLEN_PP(header), buf, sizeof(buf)-1, sizeof(buf)-1)) {
-					char *needle = estrdup("charset=");
-					char *haystack = estrndup(Z_STRVAL_PP(header), Z_STRLEN_PP(header));
-					char *encoding = php_stristr(haystack, needle, Z_STRLEN_PP(header), sizeof("charset=")-1);
-
-					if (encoding) {
-						char *end;
-						
-						encoding += sizeof("charset=")-1;
-						if (*encoding == '"') {
-							encoding++;
-						}
-						end = strchr(encoding, ';');
-						if (end == NULL) {
-							end = encoding + strlen(encoding);
-						}
-						end--; /* end == encoding-1 isn't a buffer underrun */
-						while (*end == ' ' || *end == '\t') {
-							end--;
-						}
-						if (*end == '"') {
-							end--;
-						}
-						if (encoding >= end) continue;
-						*(end+1) = '\0';
-						enc = xmlParseCharEncoding(encoding);
-						if (enc <= XML_CHAR_ENCODING_NONE) {
-							enc = XML_CHAR_ENCODING_NONE;
-						}
+				if (Z_TYPE_PP(header) == IS_STRING) {
+					/* If no colon is found in the header, we assume it's the HTTP status line and bail out. */
+					char *colon = memchr(Z_STRVAL_PP(header), ':', Z_STRLEN_PP(header));
+					char *space = memchr(Z_STRVAL_PP(header), ' ', Z_STRLEN_PP(header));
+					if (colon == NULL || space < colon) {
+						break;
 					}
-					efree(haystack);
-					efree(needle);
-					break; /* found content-type */
+
+					if (!zend_binary_strncasecmp(Z_STRVAL_PP(header), Z_STRLEN_PP(header), buf, sizeof(buf)-1, sizeof(buf)-1)) {
+						char *needle = estrdup("charset=");
+						char *haystack = estrndup(Z_STRVAL_PP(header), Z_STRLEN_PP(header));
+						char *encoding = php_stristr(haystack, needle, Z_STRLEN_PP(header), sizeof("charset=")-1);
+
+						if (encoding) {
+							char *end;
+
+							encoding += sizeof("charset=")-1;
+							if (*encoding == '"') {
+								encoding++;
+							}
+							end = strchr(encoding, ';');
+							if (end == NULL) {
+								end = encoding + strlen(encoding);
+							}
+							end--; /* end == encoding-1 isn't a buffer underrun */
+							while (*end == ' ' || *end == '\t') {
+								end--;
+							}
+							if (*end == '"') {
+								end--;
+							}
+							if (encoding >= end) continue;
+							*(end+1) = '\0';
+							enc = xmlParseCharEncoding(encoding);
+							if (enc <= XML_CHAR_ENCODING_NONE) {
+								enc = XML_CHAR_ENCODING_NONE;
+							}
+						}
+						efree(haystack);
+						efree(needle);
+						break; /* found content-type */
+					}
 				}
-				zend_hash_move_forward(ht);
+				zend_hash_move_backwards(ht);
 			}
 		}
 	}
