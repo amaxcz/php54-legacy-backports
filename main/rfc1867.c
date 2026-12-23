@@ -196,9 +196,15 @@ static int unlink_filename(char **filename TSRMLS_DC) /* {{{ */
 
 void destroy_uploaded_files_hash(TSRMLS_D) /* {{{ */
 {
-	zend_hash_apply(SG(rfc1867_uploaded_files), (apply_func_t) unlink_filename TSRMLS_CC);
-	zend_hash_destroy(SG(rfc1867_uploaded_files));
-	FREE_HASHTABLE(SG(rfc1867_uploaded_files));
+	HashTable *uploaded_files = SG(rfc1867_uploaded_files);
+
+	if (!uploaded_files) {
+		return;
+	}
+	SG(rfc1867_uploaded_files) = NULL;
+	zend_hash_apply(uploaded_files, (apply_func_t) unlink_filename TSRMLS_CC);
+	zend_hash_destroy(uploaded_files);
+	FREE_HASHTABLE(uploaded_files);
 }
 /* }}} */
 
@@ -693,6 +699,7 @@ SAPI_API SAPI_POST_HANDLER_FUNC(rfc1867_post_handler) /* {{{ */
 	char *boundary, *s = NULL, *boundary_end = NULL, *start_arr = NULL, *array_index = NULL;
 	char *temp_filename = NULL, *lbuf = NULL, *abuf = NULL;
 	int boundary_len = 0, total_bytes = 0, cancel_upload = 0, is_arr_upload = 0;
+	int temp_file_registered = 0;
 	size_t array_len = 0;
 	int max_file_size = 0, skip_upload = 0, anonindex = 0, is_anonymous;
 	zval *http_post_files = NULL;
@@ -995,6 +1002,7 @@ SAPI_API SAPI_POST_HANDLER_FUNC(rfc1867_post_handler) /* {{{ */
 
 			total_bytes = cancel_upload = 0;
 			temp_filename = NULL;
+			temp_file_registered = 0;
 			fd = -1;
 
 			if (!skip_upload && php_rfc1867_callback != NULL) {
@@ -1040,6 +1048,16 @@ SAPI_API SAPI_POST_HANDLER_FUNC(rfc1867_post_handler) /* {{{ */
 					upload_cnt--;
 					if (fd == -1) {
 						sapi_module.sapi_error(E_WARNING, "File upload error - unable to create a temporary file");
+						cancel_upload = UPLOAD_ERROR_E;
+					} else if (SUCCESS == zend_hash_add(SG(rfc1867_uploaded_files), temp_filename, strlen(temp_filename) + 1, &temp_filename, sizeof(char *), NULL)) {
+						/* Track the file before callbacks or later parsing can bail out. */
+						temp_file_registered = 1;
+					} else {
+						close(fd);
+						fd = -1;
+						unlink(temp_filename);
+						efree(temp_filename);
+						temp_filename = NULL;
 						cancel_upload = UPLOAD_ERROR_E;
 					}
 				}
@@ -1127,11 +1145,14 @@ SAPI_API SAPI_POST_HANDLER_FUNC(rfc1867_post_handler) /* {{{ */
 					if (cancel_upload != UPLOAD_ERROR_E) { /* file creation failed */
 						unlink(temp_filename);
 					}
-					efree(temp_filename);
+					if (temp_file_registered) {
+						zend_hash_del(SG(rfc1867_uploaded_files), temp_filename, strlen(temp_filename) + 1);
+						temp_file_registered = 0;
+					} else {
+						efree(temp_filename);
+					}
 				}
 				temp_filename = "";
-			} else {
-				zend_hash_add(SG(rfc1867_uploaded_files), temp_filename, strlen(temp_filename) + 1, &temp_filename, sizeof(char *), NULL);
 			}
 
 			/* is_arr_upload is true when name of file upload field
