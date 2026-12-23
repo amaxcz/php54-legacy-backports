@@ -496,6 +496,14 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
         return 0;
     }
 
+	if (!finish_nested_data(UNSERIALIZE_PASSTHRU)) {
+		/* Do not invoke __wakeup() or a destructor for an incomplete object. */
+		zend_hash_clean(Z_OBJPROP_PP(rval));
+		zend_object_store_ctor_failed(*rval TSRMLS_CC);
+		ZVAL_NULL(*rval);
+		return 0;
+	}
+
 	if (Z_OBJCE_PP(rval) != PHP_IC_ENTRY &&
 		zend_hash_exists(&Z_OBJCE_PP(rval)->function_table, "__wakeup", sizeof("__wakeup"))
 	) {
@@ -509,7 +517,7 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
 		*slot = WITH_WAKEUP_FLAG(zv);
 	}
 
-	return finish_nested_data(UNSERIALIZE_PASSTHRU);
+	return 1;
 
 }
 #ifdef PHP_WIN32
