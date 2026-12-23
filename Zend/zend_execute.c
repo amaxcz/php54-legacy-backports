@@ -1268,6 +1268,24 @@ static void zend_fetch_dimension_address_read(temp_variable *result, zval *conta
 		case IS_STRING: {
 				zval tmp;
 				zval *ptr;
+				zval container_copy, dim_copy;
+				zend_bool container_copied = 0, dim_copied = 0;
+
+				if (dim && Z_TYPE_P(dim) != IS_LONG) {
+					/* Error handlers may release or replace these variables. */
+					ZVAL_STRINGL(&container_copy, Z_STRVAL_P(container), Z_STRLEN_P(container), 1);
+					INIT_PZVAL(&container_copy);
+					container = &container_copy;
+					container_copied = 1;
+
+					if (dim_type != IS_TMP_VAR && dim_type != IS_CONST) {
+						ZVAL_COPY_VALUE(&dim_copy, dim);
+						zval_copy_ctor(&dim_copy);
+						INIT_PZVAL(&dim_copy);
+						dim = &dim_copy;
+						dim_copied = 1;
+					}
+				}
 
 				if (Z_TYPE_P(dim) != IS_LONG) {
 					switch(Z_TYPE_P(dim)) {
