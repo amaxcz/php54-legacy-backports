@@ -70,7 +70,7 @@
 
 static void read_preamble(const unsigned char **tzf, timelib_tzinfo *tz)
 {
-        if (memcmp(tzf, "TZif", 4) == 0) {
+        if (memcmp(*tzf, "TZif", 4) == 0) {
                 *tzf += 20;
                 return;
         }
