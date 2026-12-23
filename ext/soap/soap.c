@@ -4572,6 +4572,10 @@ static sdlFunctionPtr get_doc_function(sdlPtr sdl, xmlNodePtr params)
 
 						zend_hash_internal_pointer_reset((*tmp)->requestParameters);
 						while (zend_hash_get_current_data((*tmp)->requestParameters, (void**)&param) == SUCCESS) {
+							if (node == NULL) {
+								ok = 0;
+								break;
+							}
 							if ((*param)->element) {
 								if (strcmp((*param)->element->name, (char*)node->name) != 0) {
 									ok = 0;

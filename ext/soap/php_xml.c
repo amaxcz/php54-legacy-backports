@@ -53,6 +53,8 @@ static void cleanup_xml_node(xmlNodePtr node)
 				xmlUnlinkNode(trav);
 				xmlFreeNode(trav);
 			}
+		} else if (trav->type == XML_DTD_NODE) {
+			/* The document may still need the DTD for entity references. */
 		} else if ((trav->type != XML_ELEMENT_NODE) &&
 		           (trav->type != XML_CDATA_SECTION_NODE)) {
 			xmlUnlinkNode(trav);
@@ -271,6 +273,10 @@ int attr_is_equal_ex(xmlAttrPtr node, char *name, char *ns)
 
 int node_is_equal_ex(xmlNodePtr node, char *name, char *ns)
 {
+	/* DTD nodes are not elements, even when their names match. */
+	if (node->type != XML_ELEMENT_NODE) {
+		return FALSE;
+	}
 	if (name == NULL || ((node->name) && strcmp((char*)node->name, name) == 0)) {
 		if (ns) {
 			xmlNsPtr nsPtr = node_find_ns(node);
@@ -334,6 +340,9 @@ xmlNodePtr get_node_with_attribute_ex(xmlNodePtr node, char *name, char *name_ns
 			if (node==NULL) {
 				return NULL;
 			}
+		} else if (node->type != XML_ELEMENT_NODE) {
+			node = node->next;
+			continue;
 		}
 
 		attr = get_attribute_ex(node->properties, attribute, attr_ns);

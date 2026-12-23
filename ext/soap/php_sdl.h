@@ -76,6 +76,9 @@ typedef struct sdlCtx {
 
 	HashTable *attributes;       /* array of sdlAttributePtr */
 	HashTable *attributeGroups;  /* array of sdlTypesPtr */
+	HashTable fixupInProgress;
+	HashTable typeDepths;        /* resolved content-model depths by sdlTypePtr */
+	unsigned int fixupDepth;
 	php_stream_context *context;
 	zval               *old_header;
 } sdlCtx;
