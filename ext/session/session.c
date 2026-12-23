@@ -2635,9 +2635,16 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
 				if (PS(rfc1867_cleanup)) {
 					php_session_rfc1867_cleanup(progress TSRMLS_CC);
 				} else {
-					add_assoc_bool_ex(progress->data, "done", sizeof("done"), 1);
-					Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
-					php_session_rfc1867_update(progress, 1 TSRMLS_CC);
+				       /*
+					* Z_ISUNDEF is not available here, but as CVE-2020-7062 is about
+					* null pointer dereference and the given test passes, this should
+					* be fine
+					*/
+                                        if ( progress->data != NULL ) { //ORG: if (!Z_ISUNDEF(progress->data)) {
+                                                add_assoc_bool_ex(progress->data, "done", sizeof("done"), 1);
+                                                Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
+						php_session_rfc1867_update(progress, 1 TSRMLS_CC);
+                                        }
 				}
 				php_rshutdown_session_globals(TSRMLS_C);
 			}
