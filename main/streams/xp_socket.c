@@ -526,6 +526,13 @@ static inline char *parse_ip_address_ex(const char *str, int str_len, int *portn
 	char *colon;
 	char *host = NULL;
 
+	if (memchr(str, '\0', str_len)) {
+		if (get_err) {
+			spprintf(err, 0, "The hostname must not contain null bytes");
+		}
+		return NULL;
+	}
+
 #ifdef HAVE_IPV6
 
 	if (*(str) == '[' && str_len > 1) {
