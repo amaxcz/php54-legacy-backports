@@ -4160,8 +4160,14 @@ PHP_FUNCTION(pg_escape_string)
 	to = (char *) safe_emalloc(from_len, 2, 1);
 #ifdef HAVE_PQESCAPE_CONN
 	if (pgsql_link != NULL || id != -1) {
+		int err = 0;
 		ZEND_FETCH_RESOURCE2(pgsql, PGconn *, &pgsql_link, id, "PostgreSQL link", le_link, le_plink);
-		to_len = (int) PQescapeStringConn(pgsql, to, from, (size_t)from_len, NULL);
+		to_len = (int) PQescapeStringConn(pgsql, to, from, (size_t)from_len, &err);
+		if (err) {
+			efree(to);
+			zend_throw_exception(zend_ce_exception, "Escaping string failed", 0 TSRMLS_CC);
+			return;
+		}
 	} else
 #endif
 		to_len = (int) PQescapeString(to, from, (size_t)from_len);
@@ -4205,6 +4211,11 @@ PHP_FUNCTION(pg_escape_bytea)
 	} else
 #endif
 		to = (char *)PQescapeBytea((unsigned char*)from, from_len, &to_len);
+
+	if (to == NULL) {
+		zend_throw_exception(zend_ce_exception, "Escape failure", 0 TSRMLS_CC);
+		return;
+	}
 
 	RETVAL_STRINGL(to, to_len-1, 1); /* to_len includes addtional '\0' */
 	PQfreemem(to);
@@ -5093,7 +5104,7 @@ PHP_PGSQL_API int php_pgsql_meta_data(PGconn *pg_link, const char *table_name, z
 	char *escaped;
 	smart_str querystr = {0};
 	size_t new_len;
-	int i, num_rows;
+	int i, num_rows, err = 0;
 	zval *elem;
 
 	if (!*table_name) {
@@ -5119,7 +5130,14 @@ PHP_PGSQL_API int php_pgsql_meta_data(PGconn *pg_link, const char *table_name, z
 			"FROM pg_class as c, pg_attribute a, pg_type t, pg_namespace n "
 			"WHERE a.attnum > 0 AND a.attrelid = c.oid AND c.relname = '");
 	escaped = (char *)safe_emalloc(strlen(tmp_name2), 2, 1);
-	new_len = PQescapeStringConn(pg_link, escaped, tmp_name2, strlen(tmp_name2), NULL);
+	new_len = PQescapeStringConn(pg_link, escaped, tmp_name2, strlen(tmp_name2), &err);
+	if (err) {
+		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Escaping table name '%s' failed", table_name);
+		efree(src);
+		efree(escaped);
+		smart_str_free(&querystr);
+		return FAILURE;
+	}
 	if (new_len) {
 		smart_str_appendl(&querystr, escaped, new_len);
 	}
@@ -5127,7 +5145,14 @@ PHP_PGSQL_API int php_pgsql_meta_data(PGconn *pg_link, const char *table_name, z
 
 	smart_str_appends(&querystr, "' AND c.relnamespace = n.oid AND n.nspname = '");
 	escaped = (char *)safe_emalloc(strlen(tmp_name), 2, 1);
-	new_len = PQescapeStringConn(pg_link, escaped, tmp_name, strlen(tmp_name), NULL);
+	new_len = PQescapeStringConn(pg_link, escaped, tmp_name, strlen(tmp_name), &err);
+	if (err) {
+		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Escaping table namespace '%s' failed", table_name);
+		efree(src);
+		efree(escaped);
+		smart_str_free(&querystr);
+		return FAILURE;
+	}
 	if (new_len) {
 		smart_str_appendl(&querystr, escaped, new_len);
 	}
