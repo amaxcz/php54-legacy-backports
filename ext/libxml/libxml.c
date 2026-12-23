@@ -298,7 +298,10 @@ static void *php_libxml_streams_IO_open_wrapper(const char *filename, const char
 	xmlURI *uri;
 
 	if (strstr(filename, "%00")) {
-		php_error_docref(NULL, E_WARNING, "URI must not contain percent-encoded NUL bytes");
+		{
+			TSRMLS_FETCH();
+			php_error_docref(NULL TSRMLS_CC, E_WARNING, "URI must not contain percent-encoded NUL bytes");
+		}
 		return NULL;
 	}
 
@@ -482,7 +485,10 @@ php_libxml_output_buffer_create_filename(const char *URI,
 		return(NULL);
 
 	if (strstr(URI, "%00")) {
-		php_error_docref(NULL, E_WARNING, "URI must not contain percent-encoded NUL bytes");
+		{
+			TSRMLS_FETCH();
+			php_error_docref(NULL TSRMLS_CC, E_WARNING, "URI must not contain percent-encoded NUL bytes");
+		}
 		return NULL;
 	}
 
