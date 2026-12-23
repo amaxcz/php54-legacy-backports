@@ -1,0 +1,208 @@
+diff --git a/ext/curl/interface.c b/ext/curl/interface.c
+index 7f8f2767..4a7eb460 100644
+--- a/ext/curl/interface.c
++++ b/ext/curl/interface.c
+@@ -1685,6 +1685,7 @@ PHP_FUNCTION(curl_copy_handle)
+ 	curl_easy_setopt(dupch->cp, CURLOPT_WRITEHEADER,       (void *) dupch);
+ 	curl_easy_setopt(dupch->cp, CURLOPT_PROGRESSDATA,      (void *) dupch); 
+ 
++	zend_hash_destroy(dupch->to_free->slist);
+ 	efree(dupch->to_free->slist);
+ 	efree(dupch->to_free);
+ 	dupch->to_free = ch->to_free;
+@@ -2098,14 +2099,26 @@ string_copy:
+ 						char *type, *filename;
+ 						++postval;
+ 
+-						if ((type = php_memnstr(postval, ";type=", sizeof(";type=") - 1, postval + Z_STRLEN_PP(current)))) {
++						if ((type = php_memnstr(postval, ";type=", sizeof(";type=") - 1, postval + Z_STRLEN_PP(current) - 1))) {
+ 							*type = '\0';
+ 						}
+-						if ((filename = php_memnstr(postval, ";filename=", sizeof(";filename=") - 1, postval + Z_STRLEN_PP(current)))) {
++						if ((filename = php_memnstr(postval, ";filename=", sizeof(";filename=") - 1, postval + Z_STRLEN_PP(current) - 1))) {
+ 							*filename = '\0';
+ 						}
+ 						/* open_basedir check */
+ 						if (php_check_open_basedir(postval TSRMLS_CC)) {
++							if (type) {
++								*type = ';';
++							}
++							if (filename) {
++								*filename = ';';
++							}
++							if (numeric_key) {
++								efree(string_key);
++							}
++							if (first) {
++								curl_formfree(first);
++							}
+ 							RETVAL_FALSE;
+ 							return 1;
+ 						}
+@@ -2138,6 +2151,9 @@ string_copy:
+ 
+ 				SAVE_CURL_ERROR(ch, error);
+ 				if (error != CURLE_OK) {
++					if (first) {
++						curl_formfree(first);
++					}
+ 					RETVAL_FALSE;
+ 					return 1;
+ 				}
+@@ -2188,12 +2204,16 @@ string_copy:
+ 				SEPARATE_ZVAL(current);
+ 				convert_to_string_ex(current);
+ 
+-				slist = curl_slist_append(slist, Z_STRVAL_PP(current));
+-				if (!slist) {
++				struct curl_slist *tmp_slist = curl_slist_append(slist, Z_STRVAL_PP(current));
++				if (!tmp_slist) {
++					if (slist) {
++						curl_slist_free_all(slist);
++					}
+ 					php_error_docref(NULL TSRMLS_CC, E_WARNING, "Could not build curl_slist");
+ 					RETVAL_FALSE;
+ 					return 1;
+ 				}
++				slist = tmp_slist;
+ 			}
+ 			zend_hash_index_update(ch->to_free->slist, (ulong) option, &slist, sizeof(struct curl_slist *), NULL);
+ 
+diff --git a/ext/openssl/openssl.c b/ext/openssl/openssl.c
+index fed588b9..58b2beb6 100755
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -1524,7 +1524,13 @@ PHP_FUNCTION(openssl_x509_parse)
+ 	add_assoc_name_entry(return_value, "issuer", 		X509_get_issuer_name(cert), useshortnames TSRMLS_CC);
+ 	add_assoc_long(return_value, "version", 			X509_get_version(cert));
+ 
+-	add_assoc_string(return_value, "serialNumber", i2s_ASN1_INTEGER(NULL, X509_get_serialNumber(cert)), 1);
++	{
++		char *serial = i2s_ASN1_INTEGER(NULL, X509_get_serialNumber(cert));
++		if (serial) {
++			add_assoc_string(return_value, "serialNumber", serial, 1);
++			OPENSSL_free(serial);
++		}
++	}
+ 
+ 	add_assoc_asn1_string(return_value, "validFrom", 	X509_get_notBefore(cert));
+ 	add_assoc_asn1_string(return_value, "validTo", 		X509_get_notAfter(cert));
+@@ -4928,7 +4934,7 @@ PHP_FUNCTION(openssl_decrypt)
+ 	int data_len, method_len, password_len, iv_len = 0;
+ 	const EVP_CIPHER *cipher_type;
+ 	EVP_CIPHER_CTX cipher_ctx;
+-	int i, outlen, keylen;
++	int i = 0, outlen, keylen;
+ 	unsigned char *outbuf, *key;
+ 	int base64_str_len;
+ 	char *base64_str = NULL;
+@@ -4986,15 +4992,19 @@ PHP_FUNCTION(openssl_decrypt)
+ 	if (options & OPENSSL_ZERO_PADDING) {
+ 		EVP_CIPHER_CTX_set_padding(&cipher_ctx, 0);
+ 	}
+-	EVP_DecryptUpdate(&cipher_ctx, outbuf, &i, (unsigned char *)data, data_len);
+-	outlen = i;
+-	if (EVP_DecryptFinal(&cipher_ctx, (unsigned char *)outbuf + i, &i)) {
+-		outlen += i;
+-		outbuf[outlen] = '\0';
+-		RETVAL_STRINGL((char *)outbuf, outlen, 0);
+-	} else {
++	if (!EVP_DecryptUpdate(&cipher_ctx, outbuf, &i, (unsigned char *)data, data_len)) {
+ 		efree(outbuf);
+ 		RETVAL_FALSE;
++	} else {
++		outlen = i;
++		if (EVP_DecryptFinal(&cipher_ctx, (unsigned char *)outbuf + i, &i)) {
++			outlen += i;
++			outbuf[outlen] = '\0';
++			RETVAL_STRINGL((char *)outbuf, outlen, 0);
++		} else {
++			efree(outbuf);
++			RETVAL_FALSE;
++		}
+ 	}
+ 	if (key != (unsigned char*)password) {
+ 		efree(key);
+diff --git a/ext/soap/php_http.c b/ext/soap/php_http.c
+index f76ad453..2aead25a 100644
+--- a/ext/soap/php_http.c
++++ b/ext/soap/php_http.c
+@@ -860,14 +860,14 @@ try_again:
+ 			if (tmp != NULL) {
+ 				tmp++;
+ 				http_status = atoi(tmp);
+-			}
+-			tmp = strstr(tmp," ");
+-			if (tmp != NULL) {
+-				tmp++;
+-				if (http_msg) {
+-					efree(http_msg);
++				tmp = strstr(tmp," ");
++				if (tmp != NULL) {
++					tmp++;
++					if (http_msg) {
++						efree(http_msg);
++					}
++					http_msg = estrdup(tmp);
+ 				}
+-				http_msg = estrdup(tmp);
+ 			}
+ 			efree(http_version);
+ 
+@@ -922,7 +922,7 @@ try_again:
+ 			add_index_stringl(zcookie, 0, eqpos + 1, cookie_len, 1);
+ 
+ 			if (sempos != NULL) {
+-				char *options = cookie + cookie_len+1;
++				char *options = sempos + 1;
+ 				while (*options) {
+ 					while (*options == ' ') {options++;}
+ 					sempos = strstr(options, ";");
+@@ -957,7 +957,7 @@ try_again:
+ 			smart_str_free(&name);
+ 		}
+ 
+-		cookie_itt = strstr(cookie_itt + sizeof("Set-Cookie: "), "Set-Cookie: ");
++		cookie_itt = strstr(cookie_itt + sizeof("Set-Cookie: ") - 1, "Set-Cookie: ");
+ 		efree(cookie);
+ 	}
+ 
+diff --git a/sapi/cli/php_cli_server.c b/sapi/cli/php_cli_server.c
+index ba65d03e..384e9f20 100644
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -1566,6 +1566,7 @@ static int php_cli_server_client_read_request_on_header_value(php_http_parser *p
+ 		pefree(client->current_header_name, 1);
+ 		client->current_header_name_allocated = 0;
+ 	}
++	client->current_header_name = NULL;
+ 	return 0;
+ }
+ 
+@@ -1590,7 +1591,13 @@ static int php_cli_server_client_read_request_on_body(php_http_parser *parser, c
+ 		}
+ 		client->request.content_len = 0;
+ 	}
+-	client->request.content = perealloc(client->request.content, client->request.content_len + length, 1);
++	{
++		char *tmp = perealloc(client->request.content, client->request.content_len + length, 1);
++		if (!tmp) {
++			return -1;
++		}
++		client->request.content = tmp;
++	}
+ 	memmove(client->request.content + client->request.content_len, at, length);
+ 	client->request.content_len += length;
+ 	return 0;
+@@ -1759,6 +1766,11 @@ static int php_cli_server_client_ctor(php_cli_server_client *client, php_cli_ser
+ 
+ static void php_cli_server_client_dtor(php_cli_server_client *client) /* {{{ */
+ {
++	if (client->current_header_name_allocated) {
++		pefree(client->current_header_name, 1);
++		client->current_header_name_allocated = 0;
++	}
++	client->current_header_name = NULL;
+ 	php_cli_server_request_dtor(&client->request);
+ 	if (client->file_fd >= 0) {
+ 		close(client->file_fd);
