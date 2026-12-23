@@ -3701,6 +3701,11 @@ PHP_RSHUTDOWN_FUNCTION(phar) /* {{{ */
 		PHAR_G(cwd_len) = 0;
 		PHAR_G(cwd_init) = 0;
 	}
+	if (PHAR_G(openssl_privatekey)) {
+		efree(PHAR_G(openssl_privatekey));
+		PHAR_G(openssl_privatekey) = NULL;
+		PHAR_G(openssl_privatekey_len) = 0;
+	}
 
 	PHAR_GLOBALS->request_done = 1;
 	return SUCCESS;

@@ -3151,6 +3151,12 @@ PHP_METHOD(Phar, setSignatureAlgorithm)
 			}
 			phar_obj->arc.archive->sig_flags = algo;
 			phar_obj->arc.archive->is_modified = 1;
+			if (key) {
+				key = estrndup(key, key_len);
+			}
+			if (PHAR_G(openssl_privatekey)) {
+				efree(PHAR_G(openssl_privatekey));
+			}
 			PHAR_G(openssl_privatekey) = key;
 			PHAR_G(openssl_privatekey_len) = key_len;
 
