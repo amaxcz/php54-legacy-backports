@@ -34,6 +34,11 @@
 
 /* for fileno() */
 #include <stdio.h>
+#ifdef PHP_WIN32
+# include <io.h>
+#else
+# include <unistd.h>
+#endif
 
 /* Internal error constants */
 #define PHP_BZ_ERRNO   0
@@ -131,6 +136,33 @@ struct php_bz2_stream_data_t {
 	BZFILE *bz_file;
 	php_stream *stream;
 };
+
+/* BZ2_bzdopen() takes ownership of its descriptor and closes it from bzclose().
+ * Keep the descriptor owned by the PHP stream separate. */
+static BZFILE *php_bz2_bzdopen(int fd, const char *mode)
+{
+	int dup_fd;
+	BZFILE *bz_file;
+
+#ifdef PHP_WIN32
+	dup_fd = _dup(fd);
+#else
+	dup_fd = dup(fd);
+#endif
+	if (dup_fd == -1) {
+		return NULL;
+	}
+
+	bz_file = BZ2_bzdopen(dup_fd, mode);
+	if (!bz_file) {
+#ifdef PHP_WIN32
+		_close(dup_fd);
+#else
+		close(dup_fd);
+#endif
+	}
+	return bz_file;
+}
 
 /* {{{ BZip2 stream implementation */
 
@@ -257,14 +289,14 @@ PHP_BZ2_API php_stream *_php_stream_bz2open(php_stream_wrapper *wrapper,
 		if (stream) {
 			int fd;
 			if (SUCCESS == php_stream_cast(stream, PHP_STREAM_AS_FD, (void **) &fd, REPORT_ERRORS)) {
-				bz_file = BZ2_bzdopen(fd, mode);
+				bz_file = php_bz2_bzdopen(fd, mode);
 			}
 		}
 
 		/* remove the file created by php_stream_open_wrapper(), it is not needed since BZ2 functions
 		 * failed.
 		 */
-		if (opened_path && !bz_file && mode[0] == 'w') {
+		if (opened_path && *opened_path && !bz_file && mode[0] == 'w') {
 			VCWD_UNLINK(*opened_path);
 		}
 	}
@@ -444,9 +476,13 @@ static PHP_FUNCTION(bzopen)
 			RETURN_FALSE;
 		}
 		
-		bz = BZ2_bzdopen(fd, mode);
+		bz = php_bz2_bzdopen(fd, mode);
 
-		stream = php_stream_bz2open_from_BZFILE(bz, mode, stream);
+		if (bz) {
+			stream = _php_stream_bz2open_from_BZFILE(bz, mode, NULL STREAMS_REL_CC TSRMLS_CC);
+		} else {
+			stream = NULL;
+		}
 	} else {
 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "first parameter has to be string or file-resource");
 		RETURN_FALSE;
