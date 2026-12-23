@@ -1,0 +1,1005 @@
+Description: Deep audit fixes (part 2) for Zend OPcache 7.0.5 (P0-P2 findings from 2026-12-25 audit).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+diff --git a/Optimizer/block_pass.c b/Optimizer/block_pass.c
+--- a/Optimizer/block_pass.c	2026-12-25 02:37:55
++++ b/Optimizer/block_pass.c	2026-12-25 02:40:26
+@@ -329,29 +329,28 @@
+ }
+ 
+ 
+-static inline void replace_source(zend_block_source *list, zend_code_block *old, zend_code_block *new)
++static inline void replace_source(zend_block_source **list, zend_code_block *old, zend_code_block *new)
+ {
+ 	/* replace all references to 'old' in 'list' with 'new' */
+-	zend_block_source **cs;
++	zend_block_source **cs = list;
+ 	int found = 0;
+ 
+-	for (cs = &list; *cs; cs = &((*cs)->next)) {
++	while (*cs) {
+ 		if ((*cs)->from == new) {
+ 			if (found) {
+ 				DEL_SOURCE(cs);
+-			} else {
+-				found = 1;
++				continue;
+ 			}
+-		}
+-
+-		if ((*cs)->from == old) {
++			found = 1;
++		} else if ((*cs)->from == old) {
+ 			if (found) {
+ 				DEL_SOURCE(cs);
+-			} else {
+-				(*cs)->from = new;
+-				found = 1;
++				continue;
+ 			}
++			(*cs)->from = new;
++			found = 1;
+ 		}
++		cs = &((*cs)->next);
+ 	}
+ }
+ 
+@@ -390,6 +389,31 @@
+ 			/* this block follows it's only predecessor - we can join them */
+ 			zend_op *new_to = from_block->start_opline + from_block->len;
+ 			if (new_to != to->start_opline) {
++				/* verify intermediate blocks are dead before overwriting them */
++				zend_code_block *b;
++				for (b = from_block->next; b && b != to; b = b->next) {
++					if (b->access) {
++						return;
++					}
++				}
++				if (b != to) {
++					return;
++				}
++				for (b = from_block->next; b != to; b = b->next) {
++					if (b->start_opline) {
++						zend_op *_opl, *_end = b->start_opline + b->len;
++						for (_opl = b->start_opline; _opl < _end; _opl++) {
++							if (ZEND_OP1_TYPE(_opl) == IS_CONST) {
++								literal_dtor(&ZEND_OP1_LITERAL(_opl));
++							}
++							if (ZEND_OP2_TYPE(_opl) == IS_CONST) {
++								literal_dtor(&ZEND_OP2_LITERAL(_opl));
++							}
++						}
++						b->start_opline = NULL;
++						b->len = 0;
++					}
++				}
+ 				/* move block to new location */
+ 				memmove(new_to, to->start_opline, sizeof(zend_op)*to->len);
+ 			}
+@@ -403,18 +427,18 @@
+ 			from_block->follow_to = to->follow_to;
+ 			if (to->op1_to) {
+ 				from_block->op1_to = to->op1_to;
+-				replace_source(to->op1_to->sources, to, from_block);
++				replace_source(&to->op1_to->sources, to, from_block);
+ 			}
+ 			if (to->op2_to) {
+ 				from_block->op2_to = to->op2_to;
+-				replace_source(to->op2_to->sources, to, from_block);
++				replace_source(&to->op2_to->sources, to, from_block);
+ 			}
+ 			if (to->ext_to) {
+ 				from_block->ext_to = to->ext_to;
+-				replace_source(to->ext_to->sources, to, from_block);
++				replace_source(&to->ext_to->sources, to, from_block);
+ 			}
+ 			if (to->follow_to) {
+-				replace_source(to->follow_to->sources, to, from_block);
++				replace_source(&to->follow_to->sources, to, from_block);
+ 			}
+ 			/* remove "to" from list */
+ 		}
+diff --git a/Optimizer/pass3.c b/Optimizer/pass3.c
+--- a/Optimizer/pass3.c	2026-12-25 02:37:55
++++ b/Optimizer/pass3.c	2026-12-25 02:40:26
+@@ -63,7 +63,10 @@
+ 					}
+ 
+ 					if ((ZEND_OP2_TYPE(opline) == IS_VAR || ZEND_OP2_TYPE(opline) == IS_CV)
+-						&& ZEND_OP2(opline).var == ZEND_OP1(next_opline).var &&
++						&& ZEND_OP2(opline).var == ZEND_OP1(next_opline).var
++						&& ZEND_OP2_TYPE(opline) == ZEND_OP1_TYPE(next_opline)
++						&& ZEND_OP2_TYPE(next_opline) == IS_TMP_VAR
++						&& ZEND_OP2(next_opline).var == ZEND_RESULT(opline).var &&
+ 						(opline->opcode == ZEND_ADD ||
+ 						 opline->opcode == ZEND_MUL ||
+ 						 opline->opcode == ZEND_BW_OR ||
+diff --git a/Optimizer/zend_optimizer.c b/Optimizer/zend_optimizer.c
+--- a/Optimizer/zend_optimizer.c	2026-12-25 02:37:55
++++ b/Optimizer/zend_optimizer.c	2026-12-25 02:40:26
+@@ -304,25 +304,37 @@
+ 			 * and allows its reuse. The number of ZEND_CASE instructions
+ 			 * usually terminated by ZEND_FREE that finally kills the value.
+ 			 */
+-			if (opline->opcode == ZEND_CASE ||  opline->opcode == ZEND_FREE
++			if (opline->opcode == ZEND_FREE
+ #if ZEND_EXTENSION_API_NO < PHP_5_3_X_API_NO
+ 					|| opline->opcode == ZEND_SWITCH_FREE
+ #endif
+ 				) {
++				MAKE_NOP(opline);
++				zval_dtor(val);
++				break;
++			} else if (opline->opcode == ZEND_CASE) {
+ 				zend_op *m, *n;
+ 				int brk = op_array->last_brk_cont;
+ 				zend_bool in_switch = 0;
++				int op_idx = opline - op_array->opcodes;
+ 				while (brk--) {
+-					if (op_array->brk_cont_array[brk].start <= (opline - op_array->opcodes) &&
+-							op_array->brk_cont_array[brk].brk > (opline - op_array->opcodes)) {
++					int b_start = op_array->brk_cont_array[brk].start;
++					int b_brk = op_array->brk_cont_array[brk].brk;
++					if (b_start >= 0 && b_start <= op_idx && b_brk > op_idx &&
++						(op_array->opcodes[b_brk].opcode == ZEND_FREE
++#if ZEND_EXTENSION_API_NO < PHP_5_3_X_API_NO
++							|| op_array->opcodes[b_brk].opcode == ZEND_SWITCH_FREE
++#endif
++						) &&
++						ZEND_OP1_TYPE(&op_array->opcodes[b_brk]) == IS_TMP_VAR &&
++						ZEND_OP1(&op_array->opcodes[b_brk]).var == var) {
+ 						in_switch = 1;
+ 						break;
+ 					}
+ 				}
+ 
+ 				if (!in_switch) {
+-					MAKE_NOP(opline);
+-					zval_dtor(val);
++					update_op1_const(op_array, opline, val TSRMLS_CC);
+ 					break;
+ 				}
+ 
+diff --git a/ZendAccelerator.c b/ZendAccelerator.c
+--- a/ZendAccelerator.c	2026-12-25 02:37:55
++++ b/ZendAccelerator.c	2026-12-25 02:40:26
+@@ -289,6 +289,7 @@
+ 	if (ZCSG(interned_strings).pListTail) {
+ 		ZCSG(interned_strings).pListTail->pListNext = NULL;
+ 	}
++	ZCSG(interned_strings).nNumOfElements = ZCSG(interned_strings_saved_state).nNumOfElements;
+ 	ZCSG(interned_strings_top) = ZCSG(interned_strings_saved_state).top;
+ }
+ 
+@@ -302,6 +303,7 @@
+ 	ZCSG(interned_strings_saved_state).pListHead = ZCSG(interned_strings).pListHead;
+ 	ZCSG(interned_strings_saved_state).pListTail = ZCSG(interned_strings).pListTail;
+ 	ZCSG(interned_strings_saved_state).top = ZCSG(interned_strings_top);
++	ZCSG(interned_strings_saved_state).nNumOfElements = ZCSG(interned_strings).nNumOfElements;
+ }
+ #endif
+ 
+@@ -313,6 +315,10 @@
+ 	uint nIndex;
+ 	Bucket *p;
+ 
++	if (!ZCSG(interned_strings_start)) {
++		return arKey;
++	}
++
+ 	if (arKey >= ZCSG(interned_strings_start) && arKey < ZCSG(interned_strings_end)) {
+ 		/* this is already an interned string */
+ 		return arKey;
+@@ -520,6 +526,11 @@
+ 	return 0;
+ }
+ 
++#if !defined(ZEND_WIN32) && defined(ZTS)
++static int zts_mem_usage = 0;
++static MUTEX_T zts_mem_usage_lock = NULL;
++#endif
++
+ /* Creates a read lock for SHM access */
+ static inline void accel_activate_add(TSRMLS_D)
+ {
+@@ -528,9 +539,24 @@
+ #else
+ 	static const FLOCK_STRUCTURE(mem_usage_lock, F_RDLCK, SEEK_SET, 1, 1);
+ 
++# ifdef ZTS
++	if (zts_mem_usage_lock) {
++		tsrm_mutex_lock(zts_mem_usage_lock);
++		zts_mem_usage++;
++		if (zts_mem_usage > 1) {
++			tsrm_mutex_unlock(zts_mem_usage_lock);
++			return;
++		}
++	}
++# endif
+ 	if (fcntl(lock_file, F_SETLK, &mem_usage_lock) == -1) {
+ 		zend_accel_error(ACCEL_LOG_DEBUG, "UpdateC(+1):  %s (%d)", strerror(errno), errno);
+ 	}
++# ifdef ZTS
++	if (zts_mem_usage_lock) {
++		tsrm_mutex_unlock(zts_mem_usage_lock);
++	}
++# endif
+ #endif
+ }
+ 
+@@ -545,9 +571,26 @@
+ #else
+ 	static const FLOCK_STRUCTURE(mem_usage_unlock, F_UNLCK, SEEK_SET, 1, 1);
+ 
++# ifdef ZTS
++	if (zts_mem_usage_lock) {
++		tsrm_mutex_lock(zts_mem_usage_lock);
++		if (zts_mem_usage > 0) {
++			zts_mem_usage--;
++		}
++		if (zts_mem_usage > 0) {
++			tsrm_mutex_unlock(zts_mem_usage_lock);
++			return;
++		}
++	}
++# endif
+ 	if (fcntl(lock_file, F_SETLK, &mem_usage_unlock) == -1) {
+ 		zend_accel_error(ACCEL_LOG_DEBUG, "UpdateC(-1):  %s (%d)", strerror(errno), errno);
+ 	}
++# ifdef ZTS
++	if (zts_mem_usage_lock) {
++		tsrm_mutex_unlock(zts_mem_usage_lock);
++	}
++# endif
+ #endif
+ }
+ 
+@@ -556,10 +599,9 @@
+ #ifdef ZEND_WIN32
+ 	accel_deactivate_sub(TSRMLS_C);
+ #else
+-	static const FLOCK_STRUCTURE(mem_usage_unlock_all, F_UNLCK, SEEK_SET, 0, 0);
+-
+-	if (fcntl(lock_file, F_SETLK, &mem_usage_unlock_all) == -1) {
+-		zend_accel_error(ACCEL_LOG_DEBUG, "UnlockAll:  %s (%d)", strerror(errno), errno);
++	if (ZCG(counted)) {
++		accel_deactivate_sub(TSRMLS_C);
++		ZCG(counted) = 0;
+ 	}
+ #endif
+ }
+@@ -630,6 +672,17 @@
+ #else
+ 	FLOCK_STRUCTURE(mem_usage_check, F_WRLCK, SEEK_SET, 1, 1);
+ 
++# ifdef ZTS
++	if (zts_mem_usage_lock) {
++		int in_use;
++		tsrm_mutex_lock(zts_mem_usage_lock);
++		in_use = (zts_mem_usage > 0);
++		tsrm_mutex_unlock(zts_mem_usage_lock);
++		if (in_use) {
++			return FAILURE;
++		}
++	}
++# endif
+ 	mem_usage_check.l_pid = -1;
+ 	if (fcntl(lock_file, F_GETLK, &mem_usage_check) == -1) {
+ 		zend_accel_error(ACCEL_LOG_DEBUG, "UpdateC:  %s (%d)", strerror(errno), errno);
+@@ -725,7 +778,7 @@
+ 		ftime /= 10000000L;
+ 
+ 		if (size) {
+-			*size = (size_t)(((unsigned __int64)fdata.nFileSizeHigh) << 32 + (unsigned __int64)fdata.nFileSizeLow);
++			*size = (size_t)((((unsigned __int64)fdata.nFileSizeHigh) << 32) + (unsigned __int64)fdata.nFileSizeLow);
+ 		}
+ 		return (accel_time_t)ftime;
+ 	}
+@@ -968,7 +1021,12 @@
+ 			if (ZCG(include_path_check) &&
+ 			    ZCG(enabled) && accel_startup_ok &&
+ 			    (ZCG(counted) || ZCSG(accelerator_enabled)) &&
+-			    !zend_accel_hash_find(&ZCSG(include_paths), ZCG(include_path), ZCG(include_path_len) + 1) &&
++			    (ZCG(include_path_key) = zend_accel_hash_find(&ZCSG(include_paths), ZCG(include_path), ZCG(include_path_len) + 1)) != NULL) {
++				include_path = ZCG(include_path_key);
++				include_path_len = 1;
++			} else if (ZCG(include_path_check) &&
++			    ZCG(enabled) && accel_startup_ok &&
++			    (ZCG(counted) || ZCSG(accelerator_enabled)) &&
+ 			    !zend_accel_hash_is_full(&ZCSG(include_paths))) {
+ 
+ 				SHM_UNPROTECT();
+@@ -1487,8 +1545,12 @@
+      * each execution)
+      */
+ 	if (!ZCG(counted)) {
++		if (accelerator_shm_read_lock(TSRMLS_C) != SUCCESS) {
++			ZCG(cache_opline) = NULL;
++			ZCG(cache_persistent_script) = NULL;
++			return accelerator_orig_compile_file(file_handle, type TSRMLS_CC);
++		}
+ 		ZCG(counted) = 1;
+-		accel_activate_add(TSRMLS_C);
+ 	}
+ 
+ 	/* In case this callback is called from include_once, require_once or it's
+@@ -2003,6 +2065,15 @@
+ 			zend_accel_hash_entry *bucket;
+ 			zend_persistent_script *persistent_script;
+ 
++			if (!ZCG(counted)) {
++				if (accelerator_shm_read_lock(TSRMLS_C) != SUCCESS) {
++					ZCG(cache_opline) = NULL;
++					ZCG(cache_persistent_script) = NULL;
++					return accelerator_orig_zend_resolve_path(filename, filename_len TSRMLS_CC);
++				}
++				ZCG(counted) = 1;
++			}
++
+ 		    /* Check if requested file already cached (by full name) */
+ 		    if ((IS_ABSOLUTE_PATH(filename, filename_len) ||
+ 		         is_stream_path(filename)) &&
+@@ -2091,7 +2162,8 @@
+ 	ZCG(request_time) = (time_t)sapi_get_request_time(TSRMLS_C);
+ 	ZCG(cache_opline) = NULL;
+ 	ZCG(cache_persistent_script) = NULL;
+-	ZCG(include_path_check) = !ZCG(include_path_key);
++	ZCG(include_path_key) = NULL;
++	ZCG(include_path_check) = 1;
+ 
+ 	if (ZCG(counted)) {
+ #ifdef ZTS
+@@ -2566,6 +2638,11 @@
+ /********************************************/
+ /* End of non-SHM dependent initializations */
+ /********************************************/
++#if !defined(ZEND_WIN32) && defined(ZTS)
++	if (!zts_mem_usage_lock) {
++		zts_mem_usage_lock = tsrm_mutex_alloc();
++	}
++#endif
+ 	switch (zend_shared_alloc_startup(ZCG(accel_directives).memory_consumption)) {
+ 		case ALLOC_SUCCESS:
+ 			if (zend_accel_init_shm(TSRMLS_C) == FAILURE) {
+@@ -2732,6 +2809,12 @@
+ 	accel_startup_ok = 0;
+ 	accel_free_ts_resources();
+ 	zend_shared_alloc_shutdown();
++#if !defined(ZEND_WIN32) && defined(ZTS)
++	if (zts_mem_usage_lock) {
++		tsrm_mutex_free(zts_mem_usage_lock);
++		zts_mem_usage_lock = NULL;
++	}
++#endif
+ 	zend_compile_file = accelerator_orig_compile_file;
+ 	zend_stream_open_function = accelerator_orig_zend_stream_open_function;
+ 	zend_resolve_path = accelerator_orig_zend_resolve_path;
+diff --git a/ZendAccelerator.h b/ZendAccelerator.h
+--- a/ZendAccelerator.h	2015-04-14 07:30:47
++++ b/ZendAccelerator.h	2026-12-25 02:40:26
+@@ -268,6 +268,8 @@
+ 	/* cache to save hash lookup on the same INCLUDE opcode */
+ 	zend_op                *cache_opline;
+ 	zend_persistent_script *cache_persistent_script;
++	/* per-thread protected refcount for cached op_arrays */
++	zend_uint               refcount;
+ 	/* preallocated buffer for keys */
+ 	int                     key_len;
+ 	char                    key[MAXPATHLEN * 8];
+@@ -308,6 +310,7 @@
+ 		Bucket  *pListHead;
+ 		Bucket  *pListTail;
+ 		char    *top;
++		uint     nNumOfElements;
+ 	} interned_strings_saved_state;
+ #endif
+ } zend_accel_shared_globals;
+diff --git a/shared_alloc_posix.c b/shared_alloc_posix.c
+--- a/shared_alloc_posix.c	2015-04-14 07:30:47
++++ b/shared_alloc_posix.c	2026-12-25 02:40:26
+@@ -59,6 +59,7 @@
+ 
+ 	if (ftruncate(shared_segment->shm_fd, requested_size) != 0) {
+ 		*error_in = "ftruncate";
++		close(shared_segment->shm_fd);
+ 		shm_unlink(shared_segment_name);
+ 		return ALLOC_FAILURE;
+ 	}
+@@ -66,6 +67,7 @@
+ 	shared_segment->common.p = mmap(0, requested_size, PROT_READ | PROT_WRITE, MAP_SHARED, shared_segment->shm_fd, 0);
+ 	if (shared_segment->common.p == MAP_FAILED) {
+ 		*error_in = "mmap";
++		close(shared_segment->shm_fd);
+ 		shm_unlink(shared_segment_name);
+ 		return ALLOC_FAILURE;
+ 	}
+diff --git a/shared_alloc_shm.c b/shared_alloc_shm.c
+--- a/shared_alloc_shm.c	2026-12-25 02:37:55
++++ b/shared_alloc_shm.c	2026-12-25 02:40:26
+@@ -108,6 +108,7 @@
+ 		}
+ 
+ 		if (shared_segments[i].shm_id == -1) {
++			*error_in = "shmget";
+ 			return ALLOC_FAILURE;
+ 		}
+ 
+diff --git a/shared_alloc_win32.c b/shared_alloc_win32.c
+--- a/shared_alloc_win32.c	2015-04-14 07:30:47
++++ b/shared_alloc_win32.c	2026-12-25 02:40:26
+@@ -71,7 +71,7 @@
+ 
+ 	LocalFree( lpMsgBuf );
+ 
+-	zend_accel_error(type, msg);
++	zend_accel_error(type, "%s", msg);
+ }
+ 
+ static char *create_name_with_username(char *name)
+@@ -138,7 +138,7 @@
+ 		*error_in="fopen";
+ 		return ALLOC_FAILURE;
+ 	}
+-	if (!fscanf(fp, "%p", &wanted_mapping_base)) {
++	if (fscanf(fp, "%p", &wanted_mapping_base) != 1) {
+ 		err = GetLastError();
+ 		zend_win_error_message(ACCEL_LOG_FATAL, "Unable to read base address", err);
+ 		*error_in="read mapping base";
+@@ -233,8 +233,14 @@
+ 	shared_segment = (zend_shared_segment *)((char *)(*shared_segments_p) + sizeof(void *));
+ 	(*shared_segments_p)[0] = shared_segment;
+ 
++#ifdef _WIN64
++	memfile	= CreateFileMapping(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
++								(DWORD)(requested_size >> 32), (DWORD)(requested_size & 0xFFFFFFFF),
++								create_name_with_username(ACCEL_FILEMAP_NAME));
++#else
+ 	memfile	= CreateFileMapping(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, requested_size,
+ 								create_name_with_username(ACCEL_FILEMAP_NAME));
++#endif
+ 	err = GetLastError();
+ 	if (memfile == NULL) {
+ 		zend_shared_alloc_unlock_win32();
+@@ -294,6 +300,8 @@
+ 
+ 	err = GetLastError();
+ 	if (mapping_base == NULL) {
++		CloseHandle(memfile);
++		memfile = NULL;
+ 		zend_shared_alloc_unlock_win32();
+ 		zend_win_error_message(ACCEL_LOG_FATAL, "Unable to create view for file mapping", err);
+ 		*error_in = "MapViewOfFile";
+@@ -303,6 +311,9 @@
+ 		FILE *fp = fopen(mmap_base_file, "w");
+ 		err = GetLastError();
+ 		if (!fp) {
++			UnmapViewOfFile(mapping_base);
++			CloseHandle(memfile);
++			memfile = NULL;
+ 			zend_shared_alloc_unlock_win32();
+ 			zend_win_error_message(ACCEL_LOG_WARNING, mmap_base_file, err);
+ 			zend_win_error_message(ACCEL_LOG_FATAL, "Unable to write base address", err);
+diff --git a/zend_accelerator_blacklist.c b/zend_accelerator_blacklist.c
+--- a/zend_accelerator_blacklist.c	2026-12-25 02:37:55
++++ b/zend_accelerator_blacklist.c	2026-12-25 02:40:26
+@@ -240,8 +240,14 @@
+ static inline void zend_accel_blacklist_allocate(zend_blacklist *blacklist)
+ {
+ 	if (blacklist->pos == blacklist->size) {
+-		blacklist->size += ZEND_BLACKLIST_BLOCK_SIZE;
+-		blacklist->entries = (zend_blacklist_entry *) realloc(blacklist->entries, sizeof(zend_blacklist_entry)*blacklist->size);
++		unsigned int new_size = blacklist->size + ZEND_BLACKLIST_BLOCK_SIZE;
++		zend_blacklist_entry *new_entries = (zend_blacklist_entry *) realloc(blacklist->entries, sizeof(zend_blacklist_entry) * new_size);
++		if (!new_entries) {
++			zend_accel_error(ACCEL_LOG_ERROR, "Blacklist realloc: no memory\n");
++			return;
++		}
++		blacklist->entries = new_entries;
++		blacklist->size = new_size;
+ 	}
+ }
+ 
+@@ -326,11 +332,17 @@
+ 		free(path_dup);
+ 
+ 		zend_accel_blacklist_allocate(blacklist);
++		if (blacklist->pos == blacklist->size) {
++			break;
++		}
+ 		blacklist->entries[blacklist->pos].path_length = path_length;
+ 		blacklist->entries[blacklist->pos].path = (char *)malloc(path_length + 1);
+ 		if (!blacklist->entries[blacklist->pos].path) {
+-			zend_accel_error(ACCEL_LOG_ERROR, "malloc() failed\n");
++			if (blacklist_path) {
++				free(blacklist_path);
++			}
+ 			fclose(fp);
++			zend_accel_error(ACCEL_LOG_ERROR, "malloc() failed\n");
+ 			return;
+ 		}
+ 		blacklist->entries[blacklist->pos].id = blacklist->pos;
+@@ -341,7 +353,9 @@
+ 	if (blacklist_path) {
+ 		free(blacklist_path);
+ 	}
++#ifndef HAVE_GLOB
+ 	zend_accel_blacklist_update_regexp(blacklist);
++#endif
+ }
+ 
+ #ifdef HAVE_GLOB
+@@ -365,6 +379,7 @@
+ 			zend_accel_blacklist_loadone(blacklist, globbuf.gl_pathv[i]);
+ 		}
+ 		globfree(&globbuf);
++		zend_accel_blacklist_update_regexp(blacklist);
+ 	}
+ }
+ #endif
+diff --git a/zend_accelerator_debug.c b/zend_accelerator_debug.c
+--- a/zend_accelerator_debug.c	2026-12-25 02:37:55
++++ b/zend_accelerator_debug.c	2026-12-25 02:40:26
+@@ -32,15 +32,20 @@
+ {
+     va_list args;
+ 	time_t timestamp;
+-	char *time_string;
++	struct tm tmbuf, *ta;
++	char time_string[64];
+ 	FILE * fLog = NULL;
+ 	TSRMLS_FETCH();
+ 
+ 	if (type <= ZCG(accel_directives).log_verbosity_level) {
+ 
+ 	timestamp = time(NULL);
+-	time_string = asctime(localtime(&timestamp));
+-	time_string[24] = 0;
++	ta = php_localtime_r(&timestamp, &tmbuf);
++	if (ta) {
++		strftime(time_string, sizeof(time_string), "%a %b %e %H:%M:%S %Y", ta);
++	} else {
++		time_string[0] = '\0';
++	}
+ 
+ 	if (!ZCG(accel_directives).error_log ||
+ 	    !*ZCG(accel_directives).error_log ||
+diff --git a/zend_accelerator_hash.c b/zend_accelerator_hash.c
+--- a/zend_accelerator_hash.c	2026-12-25 02:37:55
++++ b/zend_accelerator_hash.c	2026-12-25 02:40:26
+@@ -95,25 +95,29 @@
+ 			&& entry->key_length == key_length
+ 			&& !memcmp(entry->key, key, key_length)) {
+ 
+-			if (entry->indirect) {
+-				if (indirect_bucket) {
+-					entry->data = indirect_bucket;
+-				} else {
+-					((zend_accel_hash_entry*)entry->data)->data = data;
++			if (entry->indirect == (indirect_bucket != NULL)) {
++				entry->data = indirect_bucket ? (void*)indirect_bucket : data;
++				return entry;
++			}
++			/* Do not mutate direct <-> indirect in-place for lock-free readers;
++			 * unlink the old entry (leaving its slot intact until restart) and
++			 * allocate a new one below. */
++			if (accel_hash->num_entries == accel_hash->max_num_entries) {
++				return NULL;
++			}
++			{
++				zend_accel_hash_entry **pp = &accel_hash->hash_table[index];
++				while (*pp && *pp != entry) {
++					pp = &(*pp)->next;
+ 				}
+-			} else {
+-				if (indirect_bucket) {
++				if (*pp == entry) {
++					*pp = entry->next;
++				}
++				if (!entry->indirect) {
+ 					accel_hash->num_direct_entries--;
+-					entry->data = indirect_bucket;
+-#if defined(__GNUC__) && !defined(__STRICT_ANSI__)
+-					__sync_synchronize();
+-#endif
+-					entry->indirect = 1;
+-				} else {
+-					entry->data = data;
+ 				}
+ 			}
+-			return entry;
++			break;
+ 		}
+ 		entry = entry->next;
+ 	}
+diff --git a/zend_accelerator_module.c b/zend_accelerator_module.c
+--- a/zend_accelerator_module.c	2026-12-25 02:37:55
++++ b/zend_accelerator_module.c	2026-12-25 02:40:26
+@@ -113,7 +113,7 @@
+ 	(void)entry; (void)new_value_length; (void)mh_arg2; (void)mh_arg3; (void)stage;
+ 
+ 	p = (long *) (base + (size_t)mh_arg1);
+-	memsize = atoi(new_value);
++	memsize = strtol(new_value, NULL, 10);
+ 	/* sanity check we must use at least 8 MB */
+ 	if (memsize < 8) {
+ 		const char *new_new_value = "8";
+@@ -133,6 +133,10 @@
+ 		ini_entry->value = strdup(new_new_value);
+ 		ini_entry->value_length = strlen(new_new_value);
+ 	}
++	if (memsize > (LONG_MAX / (1024 * 1024))) {
++		memsize = LONG_MAX / (1024 * 1024);
++		zend_accel_error(ACCEL_LOG_WARNING, "opcache.memory_consumption exceeds platform maximum, clamping.\n");
++	}
+ 	*p = memsize * (1024 * 1024);
+ 	return SUCCESS;
+ }
+@@ -311,29 +315,51 @@
+ {
+ 	char *key;
+ 	int key_length;
++	int ret = 0;
+ 	zend_file_handle handle = {0};
+ 	zend_persistent_script *persistent_script;
+ 
++	if (!ZCG(enabled) || !accel_startup_ok ||
++	    (!ZCG(counted) && !ZCSG(accelerator_enabled)) ||
++	    accelerator_shm_read_lock(TSRMLS_C) != SUCCESS) {
++		return 0;
++	}
++
+ 	handle.filename = filename;
+ 	handle.type = ZEND_HANDLE_FILENAME;
+ 
+ 	if (IS_ABSOLUTE_PATH(filename, filename_len)) {
+ 		persistent_script = zend_accel_hash_find(&ZCSG(hash), filename, filename_len + 1);
+ 		if (persistent_script) {
+-			return !persistent_script->corrupted &&
+-				(!ZCG(accel_directives).validate_timestamps ||
+-				validate_timestamp_and_record(persistent_script, &handle TSRMLS_CC) == SUCCESS);
++			if (!persistent_script->corrupted) {
++				if (!ZCG(accel_directives).validate_timestamps) {
++					ret = 1;
++				} else {
++					SHM_UNPROTECT();
++					ret = (validate_timestamp_and_record(persistent_script, &handle TSRMLS_CC) == SUCCESS);
++					SHM_PROTECT();
++				}
++			}
++			accelerator_shm_read_unlock(TSRMLS_C);
++			return ret;
+ 		}
+ 	}
+ 
+ 	if ((key = accel_make_persistent_key_ex(&handle, filename_len, &key_length TSRMLS_CC)) != NULL) {
+ 		persistent_script = zend_accel_hash_find(&ZCSG(hash), key, key_length + 1);
+-		return persistent_script && !persistent_script->corrupted &&
+-			(!ZCG(accel_directives).validate_timestamps ||
+-			validate_timestamp_and_record(persistent_script, &handle TSRMLS_CC) == SUCCESS);
++		if (persistent_script && !persistent_script->corrupted) {
++			if (!ZCG(accel_directives).validate_timestamps) {
++				ret = 1;
++			} else {
++				SHM_UNPROTECT();
++				ret = (validate_timestamp_and_record(persistent_script, &handle TSRMLS_CC) == SUCCESS);
++				SHM_PROTECT();
++			}
++		}
+ 	}
+ 
+-	return 0;
++	accelerator_shm_read_unlock(TSRMLS_C);
++	return ret;
+ }
+ 
+ static int accel_file_in_cache(INTERNAL_FUNCTION_PARAMETERS)
+@@ -437,35 +463,35 @@
+ 			char buf[32];
+ 			php_info_print_table_row(2, "Startup", "OK");
+ 			php_info_print_table_row(2, "Shared memory model", zend_accel_get_shared_model());
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(hits));
++			snprintf(buf, sizeof(buf), "%lu", ZCSG(hits));
+ 			php_info_print_table_row(2, "Cache hits", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZSMMG(memory_exhausted)?ZCSG(misses):ZCSG(misses)-ZCSG(blacklist_misses));
++			snprintf(buf, sizeof(buf), "%lu", ZSMMG(memory_exhausted)?ZCSG(misses):ZCSG(misses)-ZCSG(blacklist_misses));
+ 			php_info_print_table_row(2, "Cache misses", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZCG(accel_directives).memory_consumption-zend_shared_alloc_get_free_memory()-ZSMMG(wasted_shared_memory));
++			snprintf(buf, sizeof(buf), "%zu", (size_t)ZCG(accel_directives).memory_consumption-zend_shared_alloc_get_free_memory()-ZSMMG(wasted_shared_memory));
+ 			php_info_print_table_row(2, "Used memory", buf);
+-			snprintf(buf, sizeof(buf), "%ld", zend_shared_alloc_get_free_memory());
++			snprintf(buf, sizeof(buf), "%zu", zend_shared_alloc_get_free_memory());
+ 			php_info_print_table_row(2, "Free memory", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZSMMG(wasted_shared_memory));
++			snprintf(buf, sizeof(buf), "%zu", ZSMMG(wasted_shared_memory));
+ 			php_info_print_table_row(2, "Wasted memory", buf);
+ #if ZEND_EXTENSION_API_NO > PHP_5_3_X_API_NO
+ 			if (ZCSG(interned_strings_start) && ZCSG(interned_strings_end) && ZCSG(interned_strings_top)) {
+-				snprintf(buf, sizeof(buf), "%ld", ZCSG(interned_strings_top) - ZCSG(interned_strings_start));
++				snprintf(buf, sizeof(buf), "%td", ZCSG(interned_strings_top) - ZCSG(interned_strings_start));
+ 				php_info_print_table_row(2, "Interned Strings Used memory", buf);
+-				snprintf(buf, sizeof(buf), "%ld", ZCSG(interned_strings_end) - ZCSG(interned_strings_top));
++				snprintf(buf, sizeof(buf), "%td", ZCSG(interned_strings_end) - ZCSG(interned_strings_top));
+ 				php_info_print_table_row(2, "Interned Strings Free memory", buf);
+ 			}
+ #endif
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(hash).num_direct_entries);
++			snprintf(buf, sizeof(buf), "%u", ZCSG(hash).num_direct_entries);
+ 			php_info_print_table_row(2, "Cached scripts", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(hash).num_entries);
++			snprintf(buf, sizeof(buf), "%u", ZCSG(hash).num_entries);
+ 			php_info_print_table_row(2, "Cached keys", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(hash).max_num_entries);
++			snprintf(buf, sizeof(buf), "%u", ZCSG(hash).max_num_entries);
+ 			php_info_print_table_row(2, "Max keys", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(oom_restarts));
++			snprintf(buf, sizeof(buf), "%lu", ZCSG(oom_restarts));
+ 			php_info_print_table_row(2, "OOM restarts", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(hash_restarts));
++			snprintf(buf, sizeof(buf), "%lu", ZCSG(hash_restarts));
+ 			php_info_print_table_row(2, "Hash keys restarts", buf);
+-			snprintf(buf, sizeof(buf), "%ld", ZCSG(manual_restarts));
++			snprintf(buf, sizeof(buf), "%lu", ZCSG(manual_restarts));
+ 			php_info_print_table_row(2, "Manual restarts", buf);
+ 		}
+ 	}
+@@ -524,11 +550,18 @@
+ 			add_assoc_stringl(persistent_script_report, "full_path", script->full_path, script->full_path_len, 1);
+ 			add_assoc_long(persistent_script_report, "hits", script->dynamic_members.hits);
+ 			add_assoc_long(persistent_script_report, "memory_consumption", script->dynamic_members.memory_consumption);
+-			ta = localtime(&script->dynamic_members.last_used);
+-			str = asctime(ta);
+-			len = strlen(str);
+-			if (len > 0 && str[len - 1] == '\n') len--;
+-			add_assoc_stringl(persistent_script_report, "last_used", str, len, 1);
++			{
++				struct tm tmbuf;
++				char tstr[64];
++				ta = php_localtime_r(&script->dynamic_members.last_used, &tmbuf);
++				if (ta) {
++					len = strftime(tstr, sizeof(tstr), "%a %b %e %H:%M:%S %Y", ta);
++				} else {
++					len = 0;
++					tstr[0] = '\0';
++				}
++				add_assoc_stringl(persistent_script_report, "last_used", tstr, len, 1);
++			}
+ 			add_assoc_long(persistent_script_report, "last_used_timestamp", script->dynamic_members.last_used);
+ 			if (ZCG(accel_directives).validate_timestamps) {
+ 				add_assoc_long(persistent_script_report, "timestamp", (long)script->timestamp);
+@@ -737,6 +770,10 @@
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s|b", &script_name, &script_name_len, &force) == FAILURE) {
+ 		return;
++	}
++
++	if (strlen(script_name) != (size_t)script_name_len) {
++		RETURN_FALSE;
+ 	}
+ 
+ 	if (!validate_api_restriction(TSRMLS_C)) {
+diff --git a/zend_accelerator_util_funcs.c b/zend_accelerator_util_funcs.c
+--- a/zend_accelerator_util_funcs.c	2026-12-25 02:37:55
++++ b/zend_accelerator_util_funcs.c	2026-12-25 02:40:26
+@@ -27,7 +27,6 @@
+ 
+ #define ZEND_PROTECTED_REFCOUNT	(1<<30)
+ 
+-static zend_uint zend_accel_refcount = ZEND_PROTECTED_REFCOUNT;
+ 
+ #if SIZEOF_SIZE_T <= SIZEOF_LONG
+ /* If sizeof(void*) == sizeof(ulong) we can use zend_hash index functions */
+@@ -197,17 +196,18 @@
+ 	src->pDestructor = orig_dtor;
+ }
+ 
+-static int copy_internal_function(zend_function *function, HashTable *function_table TSRMLS_DC)
++static int copy_internal_function(zend_function *function TSRMLS_DC, int num_args, va_list args, zend_hash_key *hash_key)
+ {
++	HashTable *function_table = va_arg(args, HashTable*);
+ 	if (function->type == ZEND_INTERNAL_FUNCTION) {
+-		zend_hash_update(function_table, function->common.function_name, strlen(function->common.function_name) + 1, function, sizeof(zend_function), NULL);
++		zend_hash_quick_update(function_table, hash_key->arKey, hash_key->nKeyLength, hash_key->h, function, sizeof(zend_function), NULL);
+ 	}
+-	return 0;
++	return ZEND_HASH_APPLY_KEEP;
+ }
+ 
+ void zend_accel_copy_internal_functions(TSRMLS_D)
+ {
+-	zend_hash_apply_with_argument(CG(function_table), (apply_func_arg_t)copy_internal_function, &ZCG(function_table) TSRMLS_CC);
++	zend_hash_apply_with_arguments(CG(function_table) TSRMLS_CC, (apply_func_args_t)copy_internal_function, 1, &ZCG(function_table));
+ 	ZCG(internal_functions_count) = zend_hash_num_elements(&ZCG(function_table));
+ }
+ 
+@@ -599,8 +599,9 @@
+ {
+ 	HashTable *shared_statics = op_array->static_variables;
+ 
++	TSRMLS_FETCH();
+ 	/* protect reference count */
+-	op_array->refcount = &zend_accel_refcount;
++	op_array->refcount = &ZCG(refcount);
+ 	(*op_array->refcount) = ZEND_PROTECTED_REFCOUNT;
+ 
+ 	/* copy statics */
+diff --git a/zend_persist.c b/zend_persist.c
+--- a/zend_persist.c	2015-04-14 07:30:47
++++ b/zend_persist.c	2026-12-25 02:40:26
+@@ -424,7 +424,7 @@
+ 		if ((persist_ptr = zend_shared_alloc_get_xlat_entry(op_array->prototype))) {
+ 			op_array->prototype = (union _zend_function*)persist_ptr;
+ 			/* we use refcount to show that op_array is referenced from several places */
+-			op_array->prototype->op_array.refcount++;
++			op_array->prototype->op_array.refcount = (zend_uint *)((zend_uintptr_t)op_array->prototype->op_array.refcount + 1);
+ 		}
+ 	} else {
+ 		op_array->prototype = NULL;
+@@ -607,52 +607,52 @@
+ 	if (ce->constructor) {
+ 		ce->constructor = zend_shared_alloc_get_xlat_entry(ce->constructor);
+ 		/* we use refcount to show that op_array is referenced from several places */
+-		ce->constructor->op_array.refcount++;
++		ce->constructor->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->constructor->op_array.refcount + 1);
+ 	}
+ 	if (ce->destructor) {
+ 		ce->destructor = zend_shared_alloc_get_xlat_entry(ce->destructor);
+-		ce->destructor->op_array.refcount++;
++		ce->destructor->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->destructor->op_array.refcount + 1);
+ 	}
+ 	if (ce->clone) {
+ 		ce->clone = zend_shared_alloc_get_xlat_entry(ce->clone);
+-		ce->clone->op_array.refcount++;
++		ce->clone->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->clone->op_array.refcount + 1);
+ 	}
+ 	if (ce->__get) {
+ 		ce->__get = zend_shared_alloc_get_xlat_entry(ce->__get);
+-		ce->__get->op_array.refcount++;
++		ce->__get->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->__get->op_array.refcount + 1);
+ 	}
+ 	if (ce->__set) {
+ 		ce->__set = zend_shared_alloc_get_xlat_entry(ce->__set);
+-		ce->__set->op_array.refcount++;
++		ce->__set->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->__set->op_array.refcount + 1);
+ 	}
+ 	if (ce->__call) {
+ 		ce->__call = zend_shared_alloc_get_xlat_entry(ce->__call);
+-		ce->__call->op_array.refcount++;
++		ce->__call->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->__call->op_array.refcount + 1);
+ 	}
+ 	if (ce->serialize_func) {
+ 		ce->serialize_func = zend_shared_alloc_get_xlat_entry(ce->serialize_func);
+-		ce->serialize_func->op_array.refcount++;
++		ce->serialize_func->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->serialize_func->op_array.refcount + 1);
+ 	}
+ 	if (ce->unserialize_func) {
+ 		ce->unserialize_func = zend_shared_alloc_get_xlat_entry(ce->unserialize_func);
+-		ce->unserialize_func->op_array.refcount++;
++		ce->unserialize_func->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->unserialize_func->op_array.refcount + 1);
+ 	}
+ 	if (ce->__isset) {
+ 		ce->__isset = zend_shared_alloc_get_xlat_entry(ce->__isset);
+-		ce->__isset->op_array.refcount++;
++		ce->__isset->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->__isset->op_array.refcount + 1);
+ 	}
+ 	if (ce->__unset) {
+ 		ce->__unset = zend_shared_alloc_get_xlat_entry(ce->__unset);
+-		ce->__unset->op_array.refcount++;
++		ce->__unset->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->__unset->op_array.refcount + 1);
+ 	}
+ 	if (ce->__tostring) {
+ 		ce->__tostring = zend_shared_alloc_get_xlat_entry(ce->__tostring);
+-		ce->__tostring->op_array.refcount++;
++		ce->__tostring->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->__tostring->op_array.refcount + 1);
+ 	}
+ #if ZEND_EXTENSION_API_NO >= PHP_5_3_X_API_NO
+ 	if (ce->__callstatic) {
+ 		ce->__callstatic = zend_shared_alloc_get_xlat_entry(ce->__callstatic);
+-		ce->__callstatic->op_array.refcount++;
++		ce->__callstatic->op_array.refcount = (zend_uint *)((zend_uintptr_t)ce->__callstatic->op_array.refcount + 1);
+ 	}
+ #endif
+ 	zend_hash_apply(&ce->properties_info, (apply_func_t) zend_update_property_info_ce TSRMLS_CC);
+diff --git a/zend_shared_alloc.c b/zend_shared_alloc.c
+--- a/zend_shared_alloc.c	2026-12-25 02:37:55
++++ b/zend_shared_alloc.c	2026-12-25 02:40:26
+@@ -233,7 +233,7 @@
+ 	free(ZSMMG(shared_segments));
+ 	ZSMMG(shared_segments) = tmp_shared_segments;
+ 
+-	ZSMMG(shared_memory_state).positions = (int *)zend_shared_alloc(sizeof(int) * ZSMMG(shared_segments_count));
++	ZSMMG(shared_memory_state).positions = (size_t *)zend_shared_alloc(sizeof(size_t) * ZSMMG(shared_segments_count));
+ 	if (!ZSMMG(shared_memory_state).positions) {
+ 		zend_accel_error(ACCEL_LOG_FATAL, "Insufficient shared memory!");
+ 		return ALLOC_FAILURE;;
+@@ -266,6 +266,12 @@
+ 	g_shared_alloc_handler = NULL;
+ #ifndef ZEND_WIN32
+ 	close(lock_file);
++# ifdef ZTS
++	if (zts_lock) {
++		tsrm_mutex_free(zts_lock);
++		zts_lock = NULL;
++	}
++# endif
+ #endif
+ }
+ 
+@@ -296,7 +302,7 @@
+ void *zend_shared_alloc(size_t size)
+ {
+ 	int i;
+-	unsigned int block_size = ZEND_ALIGNED_SIZE(size);
++	size_t block_size = ZEND_ALIGNED_SIZE(size);
+ 	TSRMLS_FETCH();
+ 
+ #if 1
+@@ -322,11 +328,19 @@
+ 	return NULL;
+ }
+ 
++#if SIZEOF_SIZE_T <= SIZEOF_LONG
++# define shm_xlat_set(old, new) zend_hash_index_update(&xlat_table, (ulong)(zend_uintptr_t)(old), (void*)&(new), sizeof(void *), NULL)
++# define shm_xlat_get(old, new) zend_hash_index_find(&xlat_table, (ulong)(zend_uintptr_t)(old), (void **)&(new))
++#else
++# define shm_xlat_set(old, new) zend_hash_quick_update(&xlat_table, (char*)&(old), sizeof(void *), (ulong)(zend_uintptr_t)(old), (void*)&(new), sizeof(void *), NULL)
++# define shm_xlat_get(old, new) zend_hash_quick_find(&xlat_table, (char*)&(old), sizeof(void *), (ulong)(zend_uintptr_t)(old), (void **)&(new))
++#endif
++
+ int zend_shared_memdup_size(void *source, size_t size)
+ {
+ 	void **old_p;
+ 
+-	if (zend_hash_index_find(&xlat_table, (ulong)source, (void **)&old_p) == SUCCESS) {
++	if (shm_xlat_get(source, old_p) == SUCCESS) {
+ 		/* we already duplicated this pointer */
+ 		return 0;
+ 	}
+@@ -338,7 +352,7 @@
+ {
+ 	void **old_p, *retval;
+ 
+-	if (zend_hash_index_find(&xlat_table, (ulong)source, (void **)&old_p) == SUCCESS) {
++	if (shm_xlat_get(source, old_p) == SUCCESS) {
+ 		/* we already duplicated this pointer */
+ 		return *old_p;
+ 	}
+@@ -430,14 +444,14 @@
+ 
+ void zend_shared_alloc_register_xlat_entry(const void *old, const void *new)
+ {
+-	zend_hash_index_update(&xlat_table, (ulong)old, (void*)&new, sizeof(void *), NULL);
++	shm_xlat_set(old, new);
+ }
+ 
+ void *zend_shared_alloc_get_xlat_entry(const void *old)
+ {
+ 	void **retval;
+ 
+-	if (zend_hash_index_find(&xlat_table, (ulong)old, (void **)&retval) == FAILURE) {
++	if (shm_xlat_get(old, retval) == FAILURE) {
+ 		return NULL;
+ 	}
+ 	return *retval;
+diff --git a/zend_shared_alloc.h b/zend_shared_alloc.h
+--- a/zend_shared_alloc.h	2015-04-14 07:30:47
++++ b/zend_shared_alloc.h	2026-12-25 02:40:26
+@@ -90,7 +90,7 @@
+ } zend_shared_memory_handler_entry;
+ 
+ typedef struct _zend_shared_memory_state {
+-	int *positions;   /* current positions for each segment */
++	size_t *positions;   /* current positions for each segment */
+ 	size_t shared_free; /* amount of free shared memory */
+ } zend_shared_memory_state;
+ 
+@@ -102,7 +102,7 @@
+     /* Amount of free shared memory */
+     size_t                     shared_free;
+     /* Amount of shared memory allocated by garbage */
+-    int                        wasted_shared_memory;
++    size_t                     wasted_shared_memory;
+     /* No more shared memory flag */
+     zend_bool                  memory_exhausted;
+     /* Saved Shared Allocator State */

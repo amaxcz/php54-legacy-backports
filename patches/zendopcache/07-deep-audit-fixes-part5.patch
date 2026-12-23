@@ -1,0 +1,291 @@
+Description: Deep audit fixes (part 5) for Zend OPcache 7.0.5.
+ Addresses verified findings from the 2026-12-25 thinking-trace audit:
+ - ZendAccelerator.c: guard fcntl(F_GETLK) F_UNLCK under ZTS in
+   accel_restart_is_active(), reset ZTS counters on shutdown, and save key
+   across validate_timestamp_and_record() / consistency_checks.
+ - zend_shared_alloc.c: zero-initialize tmp_shared_globals before copying to
+   SHM and reset zts_unprotect_count on shutdown.
+ - zend_accelerator_module.c: remove strdup() leak on ini_entry->value, use
+   strtol() instead of atoi(), reject post-startup opcache.protect_memory
+   changes, preserve ZCG(shm_unprotected) nesting depth on bailout in
+   opcache_compile_file(), and wrap %zu/%td with MSVC < 1900 macros.
+ - Optimizer/pass1_5.c: guard ZEND_MOD and double 0.0 division by zero; check
+   IS_STRING and avoid mutating IS_INTERNED literals in ZEND_INIT_FCALL_BY_NAME.
+ - Optimizer/block_pass.c: mark catch target blocks as protected.
+ - zend_accelerator_blacklist.c: discard trailing characters of overlong lines
+   after fgets() so comment/path tails are not parsed as separate entries.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+--- a/Optimizer/block_pass.c	2026-12-25 11:31:22
++++ b/Optimizer/block_pass.c	2026-12-25 11:34:54
+@@ -177,6 +177,7 @@
+ 			START_BLOCK_OP(op_array->try_catch_array[i].try_op);
+ 			START_BLOCK_OP(op_array->try_catch_array[i].catch_op);
+ 			blocks[op_array->try_catch_array[i].try_op].protected = 1;
++			blocks[op_array->try_catch_array[i].catch_op].protected = 1;
+ 		}
+ 	}
+ 	/* Currently, we don't optimize op_arrays with BRK/CONT/GOTO opcodes,
+--- a/Optimizer/pass1_5.c	2026-12-25 11:31:21
++++ b/Optimizer/pass1_5.c	2026-12-25 11:34:54
+@@ -39,10 +39,10 @@
+ 				zval result;
+ 				int er;
+ 
+-				if (opline->opcode == ZEND_DIV &&
+-					Z_TYPE(ZEND_OP2_LITERAL(opline)) == IS_LONG &&
+-					Z_LVAL(ZEND_OP2_LITERAL(opline)) == 0) {
+-					/* div by 0 */
++				if ((opline->opcode == ZEND_DIV || opline->opcode == ZEND_MOD) &&
++					((Z_TYPE(ZEND_OP2_LITERAL(opline)) == IS_LONG && Z_LVAL(ZEND_OP2_LITERAL(opline)) == 0) ||
++					 (opline->opcode == ZEND_DIV && Z_TYPE(ZEND_OP2_LITERAL(opline)) == IS_DOUBLE && Z_DVAL(ZEND_OP2_LITERAL(opline)) == 0.0))) {
++					/* div/mod by 0 */
+ 					break;
+ 				}
+ 				er = EG(error_reporting);
+@@ -274,12 +274,19 @@
+ 		case ZEND_INIT_FCALL_BY_NAME:
+ 			if (opline->extended_value == 0 /* not method */ &&
+ 				ZEND_OP1_TYPE(opline) == IS_UNUSED &&
+-				ZEND_OP2_TYPE(opline) == IS_CONST) {
++				ZEND_OP2_TYPE(opline) == IS_CONST &&
++				Z_TYPE(ZEND_OP2_LITERAL(opline)) == IS_STRING) {
+ 				if ((opline + 1)->opcode == ZEND_DO_FCALL_BY_NAME &&
+ 					(opline + 1)->extended_value == 0) {
+ 					(opline + 1)->opcode = ZEND_DO_FCALL;
+ 					COPY_NODE((opline + 1)->op1, opline->op2);
+-					zend_str_tolower(Z_STRVAL(ZEND_OP1_LITERAL(opline + 1)), Z_STRLEN(ZEND_OP1_LITERAL(opline + 1)));
++					if (IS_INTERNED(Z_STRVAL(ZEND_OP1_LITERAL(opline + 1)))) {
++						zval lc;
++						ZVAL_STRINGL(&lc, zend_str_tolower_dup(Z_STRVAL(ZEND_OP1_LITERAL(opline + 1)), Z_STRLEN(ZEND_OP1_LITERAL(opline + 1))), Z_STRLEN(ZEND_OP1_LITERAL(opline + 1)), 0);
++						update_op1_const(op_array, opline + 1, &lc TSRMLS_CC);
++					} else {
++						zend_str_tolower(Z_STRVAL(ZEND_OP1_LITERAL(opline + 1)), Z_STRLEN(ZEND_OP1_LITERAL(opline + 1)));
++					}
+ #if ZEND_EXTENSION_API_NO > PHP_5_3_X_API_NO
+ 					Z_HASH_P(&ZEND_OP1_LITERAL(opline + 1)) = zend_hash_func(Z_STRVAL(ZEND_OP1_LITERAL(opline + 1)), Z_STRLEN(ZEND_OP1_LITERAL(opline + 1)) + 1);
+ 					op_array->literals[(opline + 1)->op1.constant].cache_slot = op_array->last_cache_slot++;
+--- a/ZendAccelerator.c	2026-12-25 11:31:22
++++ b/ZendAccelerator.c	2026-12-25 11:34:54
+@@ -556,6 +556,20 @@
+ 			return FAILURE;
+ 		}
+ 		if (restart_check.l_type == F_UNLCK) {
++#ifdef ZTS
++			/* On POSIX, fcntl(F_GETLK) reports F_UNLCK for locks held by this
++			 * same process (another thread). Re-check zts_restart_in_progress
++			 * before clearing ZCSG(restart_in_progress). */
++			if (zts_mem_usage_lock) {
++				int active;
++				tsrm_mutex_lock(zts_mem_usage_lock);
++				active = zts_restart_in_progress;
++				tsrm_mutex_unlock(zts_mem_usage_lock);
++				if (active) {
++					return 1;
++				}
++			}
++#endif
+ 			SHM_UNPROTECT();
+ 			ZCSG(restart_in_progress) = 0;
+ 			SHM_PROTECT();
+@@ -1705,6 +1719,13 @@
+ 
+ 	SHM_UNPROTECT();
+ 
++	/* Save key across revalidation in case stream/stat hooks re-enter OPcache */
++	if (persistent_script && !saved_key &&
++	    (ZCG(accel_directives).validate_timestamps || ZCG(accel_directives).consistency_checks)) {
++		saved_key = estrndup(key, key_length);
++		key = saved_key;
++	}
++
+ 	/* If script is found then validate_timestamps if option is enabled */
+ 	if (persistent_script && ZCG(accel_directives).validate_timestamps) {
+ 		if (validate_timestamp_and_record(persistent_script, file_handle TSRMLS_CC) == FAILURE) {
+@@ -2904,6 +2925,8 @@
+ 	accel_free_ts_resources();
+ 	zend_shared_alloc_shutdown();
+ #if !defined(ZEND_WIN32) && defined(ZTS)
++	zts_mem_usage = 0;
++	zts_restart_in_progress = 0;
+ 	if (zts_mem_usage_lock) {
+ 		tsrm_mutex_free(zts_mem_usage_lock);
+ 		zts_mem_usage_lock = NULL;
+--- a/zend_accelerator_blacklist.c	2026-12-25 11:31:22
++++ b/zend_accelerator_blacklist.c	2026-12-25 11:34:54
+@@ -283,6 +283,12 @@
+ 	while (fgets(buf, MAXPATHLEN, fp) != NULL) {
+ 		char *path_dup, *pbuf;
+ 		path_length = strlen(buf);
++		if (path_length > 0 && buf[path_length - 1] != '\n' && !feof(fp)) {
++			int ch;
++			while ((ch = fgetc(fp)) != '\n' && ch != EOF) {
++			}
++			continue;
++		}
+ 		if (path_length > 0 && buf[path_length - 1] == '\n') {
+ 			buf[--path_length] = 0;
+ 			if (path_length > 0 && buf[path_length - 1] == '\r') {
+--- a/zend_accelerator_module.c	2026-12-25 11:31:22
++++ b/zend_accelerator_module.c	2026-12-25 11:34:54
+@@ -175,13 +175,8 @@
+ 			return FAILURE;
+ 		}
+ 
+-		{
+-			char *dup = strdup(new_new_value);
+-			if (dup) {
+-				ini_entry->value = dup;
+-				ini_entry->value_length = strlen(new_new_value);
+-			}
+-		}
++		(void)new_new_value;
++		(void)ini_entry;
+ 	}
+ 	if (memsize > (LONG_MAX / (1024 * 1024))) {
+ 		memsize = LONG_MAX / (1024 * 1024);
+@@ -210,7 +205,7 @@
+ 	}
+ 
+ 	p = (long *) (base + (size_t)mh_arg1);
+-	size = atoi(new_value);
++	size = strtol(new_value, NULL, 10);
+ 	/* sanity check we must use a value between MIN_ACCEL_FILES and MAX_ACCEL_FILES */
+ 
+ 	if (size < MIN_ACCEL_FILES || size > MAX_ACCEL_FILES) {
+@@ -235,13 +230,8 @@
+ 					(void *) &ini_entry) == FAILURE) {
+ 			return FAILURE;
+ 		}
+-		{
+-			char *dup = strdup(new_new_value);
+-			if (dup) {
+-				ini_entry->value = dup;
+-				ini_entry->value_length = strlen(new_new_value);
+-			}
+-		}
++		(void)new_new_value;
++		(void)ini_entry;
+ 	}
+ 	*p = size;
+ 	return SUCCESS;
+@@ -261,7 +251,7 @@
+ 	(void)entry; (void)new_value_length; (void)mh_arg2; (void)mh_arg3; (void)stage;
+ 
+ 	p = (double *) (base + (size_t)mh_arg1);
+-	percentage = atoi(new_value);
++	percentage = strtol(new_value, NULL, 10);
+ 
+ 	if (percentage <= 0 || percentage > 50) {
+ 		const char *new_new_value = "5";
+@@ -276,18 +266,22 @@
+ 					(void *) &ini_entry) == FAILURE) {
+ 			return FAILURE;
+ 		}
+-		{
+-			char *dup = strdup(new_new_value);
+-			if (dup) {
+-				ini_entry->value = dup;
+-				ini_entry->value_length = strlen(new_new_value);
+-			}
+-		}
++		(void)new_new_value;
++		(void)ini_entry;
+ 	}
+ 	*p = (double)percentage / 100.0;
+ 	return SUCCESS;
+ }
+ 
++static ZEND_INI_MH(OnUpdateProtectMemory)
++{
++	if (accel_startup_ok && stage != ZEND_INI_STAGE_STARTUP && stage != ZEND_INI_STAGE_SHUTDOWN) {
++		zend_accel_error(ACCEL_LOG_WARNING, "opcache.protect_memory cannot be changed after startup");
++		return FAILURE;
++	}
++	return OnUpdateBool(entry, new_value, new_value_length, mh_arg1, mh_arg2, mh_arg3, stage TSRMLS_CC);
++}
++
+ static ZEND_INI_MH(OnEnable)
+ {
+ 	if (stage == ZEND_INI_STAGE_STARTUP ||
+@@ -340,7 +334,7 @@
+ 	STD_PHP_INI_ENTRY("opcache.blacklist_filename"    , ""    , PHP_INI_SYSTEM, OnUpdateString,	             accel_directives.user_blacklist_filename,   zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.max_file_size"         , "0"   , PHP_INI_SYSTEM, OnUpdateLong,	             accel_directives.max_file_size,             zend_accel_globals, accel_globals)
+ 
+-	STD_PHP_INI_ENTRY("opcache.protect_memory"        , "0"  , PHP_INI_SYSTEM, OnUpdateBool,                  accel_directives.protect_memory,            zend_accel_globals, accel_globals)
++	STD_PHP_INI_ENTRY("opcache.protect_memory"        , "0"  , PHP_INI_SYSTEM, OnUpdateProtectMemory,                  accel_directives.protect_memory,            zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.save_comments"         , "1"  , PHP_INI_SYSTEM, OnUpdateBool,                  accel_directives.save_comments,             zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.load_comments"         , "1"  , PHP_INI_ALL,    OnUpdateBool,                  accel_directives.load_comments,             zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.fast_shutdown"         , "0"  , PHP_INI_SYSTEM, OnUpdateBool,                  accel_directives.fast_shutdown,             zend_accel_globals, accel_globals)
+@@ -532,20 +526,29 @@
+ 			php_info_print_table_row(2, "Cache hits", buf);
+ 			snprintf(buf, sizeof(buf), "%lu", ZSMMG(memory_exhausted)?ZCSG(misses):ZCSG(misses)-ZCSG(blacklist_misses));
+ 			php_info_print_table_row(2, "Cache misses", buf);
+-			snprintf(buf, sizeof(buf), "%zu", (size_t)ZCG(accel_directives).memory_consumption-zend_shared_alloc_get_free_memory()-ZSMMG(wasted_shared_memory));
++#if defined(_MSC_VER) && _MSC_VER < 1900
++# define OP_FMT_ZU "%Iu"
++# define OP_FMT_TD "%Id"
++#else
++# define OP_FMT_ZU "%zu"
++# define OP_FMT_TD "%td"
++#endif
++			snprintf(buf, sizeof(buf), OP_FMT_ZU, (size_t)ZCG(accel_directives).memory_consumption-zend_shared_alloc_get_free_memory()-ZSMMG(wasted_shared_memory));
+ 			php_info_print_table_row(2, "Used memory", buf);
+-			snprintf(buf, sizeof(buf), "%zu", zend_shared_alloc_get_free_memory());
++			snprintf(buf, sizeof(buf), OP_FMT_ZU, zend_shared_alloc_get_free_memory());
+ 			php_info_print_table_row(2, "Free memory", buf);
+-			snprintf(buf, sizeof(buf), "%zu", ZSMMG(wasted_shared_memory));
++			snprintf(buf, sizeof(buf), OP_FMT_ZU, ZSMMG(wasted_shared_memory));
+ 			php_info_print_table_row(2, "Wasted memory", buf);
+ #if ZEND_EXTENSION_API_NO > PHP_5_3_X_API_NO
+ 			if (ZCSG(interned_strings_start) && ZCSG(interned_strings_end) && ZCSG(interned_strings_top)) {
+-				snprintf(buf, sizeof(buf), "%td", ZCSG(interned_strings_top) - ZCSG(interned_strings_start));
++				snprintf(buf, sizeof(buf), OP_FMT_TD, ZCSG(interned_strings_top) - ZCSG(interned_strings_start));
+ 				php_info_print_table_row(2, "Interned Strings Used memory", buf);
+-				snprintf(buf, sizeof(buf), "%td", ZCSG(interned_strings_end) - ZCSG(interned_strings_top));
++				snprintf(buf, sizeof(buf), OP_FMT_TD, ZCSG(interned_strings_end) - ZCSG(interned_strings_top));
+ 				php_info_print_table_row(2, "Interned Strings Free memory", buf);
+ 			}
+ #endif
++#undef OP_FMT_ZU
++#undef OP_FMT_TD
+ 			snprintf(buf, sizeof(buf), "%u", ZCSG(hash).num_direct_entries);
+ 			php_info_print_table_row(2, "Cached scripts", buf);
+ 			snprintf(buf, sizeof(buf), "%u", ZCSG(hash).num_entries);
+@@ -887,6 +890,7 @@
+ 	handle.opened_path = NULL;
+ 	handle.type = ZEND_HANDLE_FILENAME;
+ 
++	int orig_shm_unprotected = ZCG(shm_unprotected);
+ 	orig_execute_data = EG(current_execute_data);
+ 	orig_in_compilation = CG(in_compilation);
+ 	orig_compiled_filename = CG(compiled_filename);
+@@ -895,7 +899,7 @@
+ 		op_array = persistent_compile_file(&handle, ZEND_INCLUDE TSRMLS_CC);
+ 	} zend_catch {
+ 		zend_shared_alloc_safe_unlock(TSRMLS_C);
+-		while (ZCG(shm_unprotected) > 0) {
++		while (ZCG(shm_unprotected) > orig_shm_unprotected) {
+ 			SHM_PROTECT();
+ 		}
+ 		EG(current_execute_data) = orig_execute_data;
+--- a/zend_shared_alloc.c	2026-12-25 11:31:22
++++ b/zend_shared_alloc.c	2026-12-25 11:34:54
+@@ -164,6 +164,7 @@
+ 	/* shared_free must be valid before we call zend_shared_alloc()
+ 	 * - make it temporarily point to a local variable
+ 	 */
++	memset(&tmp_shared_globals, 0, sizeof(tmp_shared_globals));
+ 	smm_shared_globals = &tmp_shared_globals;
+ 	ZSMMG(shared_free) = requested_size; /* goes to tmp_shared_globals.shared_free */
+ 
+@@ -279,6 +280,7 @@
+ 		tsrm_mutex_free(zts_protect_lock);
+ 		zts_protect_lock = NULL;
+ 	}
++	zts_unprotect_count = 0;
+ # endif
+ #endif
+ }

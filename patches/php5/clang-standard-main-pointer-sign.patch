@@ -1,0 +1,729 @@
+Description: Fix remaining -Wpointer-sign warnings in ext/standard, ext/filter, ext/iconv, main, Zend/zend_ini_scanner, and sapi/cgi (including real signed/unsigned local variable fixes in iconv.c, filters.c, and snprintf.c).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/Zend/zend_ini_scanner.c b/Zend/zend_ini_scanner.c
+index ed26e6eb..c0713d03 100644
+--- a/Zend/zend_ini_scanner.c
++++ b/Zend/zend_ini_scanner.c
+@@ -1911,7 +1911,7 @@ yy140:
+ 				break;
+ 			case ';':
+ 				if (sc == NULL) {
+-					sc = YYCURSOR;
++					sc = (char *) YYCURSOR;
+ 				}
+ 				/* no break */
+ 			default:
+@@ -1932,7 +1932,7 @@ end_raw_value_chars:
+ 		SCNG(yy_text)++;
+ 		yyleng = yyleng - 2;
+ 	} else if (sc) {
+-		YYCURSOR = sc;
++		YYCURSOR = (unsigned char *) sc;
+ 		yyleng = YYCURSOR - SCNG(yy_text);
+ 	}
+ 	RETURN_TOKEN(TC_RAW, yytext, yyleng);
+diff --git a/Zend/zend_ini_scanner.l b/Zend/zend_ini_scanner.l
+index b2794c03..b08709d4 100644
+--- a/Zend/zend_ini_scanner.l
++++ b/Zend/zend_ini_scanner.l
+@@ -456,7 +456,7 @@ SECTION_VALUE_CHARS ([^$\n\r;"'\]\\]|("\\"{ANY_CHAR})|{LITERAL_DOLLAR})
+ 				break;
+ 			case ';':
+ 				if (sc == NULL) {
+-					sc = YYCURSOR;
++					sc = (char *) YYCURSOR;
+ 				}
+ 				/* no break */
+ 			default:
+@@ -477,7 +477,7 @@ end_raw_value_chars:
+ 		SCNG(yy_text)++;
+ 		yyleng = yyleng - 2;
+ 	} else if (sc) {
+-		YYCURSOR = sc;
++		YYCURSOR = (unsigned char *) sc;
+ 		yyleng = YYCURSOR - SCNG(yy_text);
+ 	}
+ 	RETURN_TOKEN(TC_RAW, yytext, yyleng);
+diff --git a/ext/filter/sanitizing_filters.c b/ext/filter/sanitizing_filters.c
+index 082cb937..6e75da50 100644
+--- a/ext/filter/sanitizing_filters.c
++++ b/ext/filter/sanitizing_filters.c
+@@ -258,7 +258,7 @@ void php_filter_full_special_chars(PHP_INPUT_FILTER_PARAM_DECL)
+ 	} else {
+ 		quotes = ENT_NOQUOTES;
+ 	}
+-	buf = php_escape_html_entities_ex(Z_STRVAL_P(value), Z_STRLEN_P(value), &len, 1, quotes, SG(default_charset), 0 TSRMLS_CC);
++	buf = php_escape_html_entities_ex((unsigned char *) Z_STRVAL_P(value), Z_STRLEN_P(value), &len, 1, quotes, SG(default_charset), 0 TSRMLS_CC);
+ 	str_efree(Z_STRVAL_P(value));
+ 	Z_STRVAL_P(value) = buf;
+ 	Z_STRLEN_P(value) = len;
+diff --git a/ext/iconv/iconv.c b/ext/iconv/iconv.c
+index 2a19dfd8..1eb8a5e9 100644
+--- a/ext/iconv/iconv.c
++++ b/ext/iconv/iconv.c
+@@ -740,7 +740,7 @@ static php_iconv_err_t _php_iconv_substr(smart_str *pretval,
+ 	size_t out_left;
+ 
+ 	unsigned int cnt;
+-	int total_len;
++	unsigned int total_len;
+ 
+ 	err = _php_iconv_strlen(&total_len, str, nbytes, enc);
+ 	if (err != PHP_ICONV_ERR_SUCCESS) {
+diff --git a/ext/standard/crypt_freesec.c b/ext/standard/crypt_freesec.c
+index 0a5c3ba5..6cfa798d 100644
+--- a/ext/standard/crypt_freesec.c
++++ b/ext/standard/crypt_freesec.c
+@@ -633,7 +633,7 @@ _crypt_extended_r(const char *key, const char *setting,
+ 		if (*key)
+ 			key++;
+ 	}
+-	if (des_setkey((u_char *) keybuf, data))
++	if (des_setkey(keybuf, data))
+ 		return(NULL);
+ 
+ 	if (*setting == _PASSWORD_EFMT1) {
+@@ -662,7 +662,7 @@ _crypt_extended_r(const char *key, const char *setting,
+ 			/*
+ 			 * Encrypt the key with itself.
+ 			 */
+-			if (des_cipher((u_char *) keybuf, (u_char *) keybuf,
++			if (des_cipher(keybuf, keybuf,
+ 			    0, 1, data))
+ 				return(NULL);
+ 			/*
+@@ -672,7 +672,7 @@ _crypt_extended_r(const char *key, const char *setting,
+ 			while (q - (u_char *) keybuf < sizeof(keybuf) && *key)
+ 				*q++ ^= *key++ << 1;
+ 
+-			if (des_setkey((u_char *) keybuf, data))
++			if (des_setkey(keybuf, data))
+ 				return(NULL);
+ 		}
+ 		memcpy(data->output, setting, 9);
+diff --git a/ext/standard/dns.c b/ext/standard/dns.c
+index 3ece48bd..62a682b6 100644
+--- a/ext/standard/dns.c
++++ b/ext/standard/dns.c
+@@ -552,7 +552,7 @@ static u_char *php_parserr(u_char *cp, u_char *end, querybuf *answer, int type_t
+ 					}
+ 					if (n) {
+ 						memcpy(tp + l2 , cp + l1 + 1, n);
+-						add_next_index_stringl(entries, cp + l1 + 1, n, 1);
++						add_next_index_stringl(entries, (const char *) (cp + l1 + 1), n, 1);
+ 					}
+ 					l1 = l1 + n + 1;
+ 					l2 = l2 + n;
+@@ -560,7 +560,7 @@ static u_char *php_parserr(u_char *cp, u_char *end, querybuf *answer, int type_t
+ 				tp[l2] = '\0';
+ 				cp += dlen;
+ 
+-				add_assoc_stringl(*subarray, "txt", tp, l2, 0);
++				add_assoc_stringl(*subarray, "txt", (char *) tp, l2, 0);
+ 				add_assoc_zval(*subarray, "entries", entries);
+ 			}
+ 			break;
+diff --git a/ext/standard/filters.c b/ext/standard/filters.c
+index b0efca47..4c54f54e 100644
+--- a/ext/standard/filters.c
++++ b/ext/standard/filters.c
+@@ -1341,7 +1341,7 @@ static int php_conv_get_int_prop_ex(const HashTable *ht, int *pretval, char *fie
+ 
+ static int php_conv_get_uint_prop_ex(const HashTable *ht, unsigned int *pretval, char *field_name, size_t field_name_len)
+ {
+-	long l;
++	unsigned long l;
+ 	php_conv_err_t err;
+ 
+ 	*pretval = 0;
+diff --git a/ext/standard/ftp_fopen_wrapper.c b/ext/standard/ftp_fopen_wrapper.c
+index 53c0e48b..f4756d9d 100644
+--- a/ext/standard/ftp_fopen_wrapper.c
++++ b/ext/standard/ftp_fopen_wrapper.c
+@@ -232,7 +232,7 @@ static php_stream *php_ftp_fopen_connect(php_stream_wrapper *wrapper, char *path
+ 	}
+ 
+ #define PHP_FTP_CNTRL_CHK(val, val_len, err_msg) {	\
+-	unsigned char *s = val, *e = s + val_len;	\
++	unsigned char *s = (unsigned char *) val, *e = s + val_len;	\
+ 	while (s < e) {	\
+ 		if (iscntrl(*s)) {	\
+ 			php_stream_wrapper_log_error(wrapper, options TSRMLS_CC, err_msg, val);	\
+diff --git a/ext/standard/html.c b/ext/standard/html.c
+index c5f4e33b..69338935 100644
+--- a/ext/standard/html.c
++++ b/ext/standard/html.c
+@@ -1012,9 +1012,9 @@ static void traverse_for_entities(
+ 				goto invalid_code; /* not representable in target charset */
+ 		}
+ 
+-		q += write_octet_sequence(q, charset, code);
++		q += write_octet_sequence((unsigned char *) q, charset, code);
+ 		if (code2) {
+-			q += write_octet_sequence(q, charset, code2);
++			q += write_octet_sequence((unsigned char *) q, charset, code2);
+ 		}
+ 
+ 		/* jump over the valid entity; may go beyond size of buffer; np */
+@@ -1115,7 +1115,7 @@ PHPAPI char *php_unescape_html_entities(unsigned char *old, size_t oldlen, size_
+ 	inverse_map = unescape_inverse_map(all, flags);
+ 
+ 	/* replace numeric entities */
+-	traverse_for_entities(old, oldlen, ret, &retlen, all, flags, inverse_map, charset);
++	traverse_for_entities((const char *) old, oldlen, ret, &retlen, all, flags, inverse_map, charset);
+ 
+ empty_source:
+ 	*newlen = retlen;
+@@ -1176,7 +1176,7 @@ static inline void find_entity_for_char(
+ 			 * at most two entries... */
+ 			for ( ; s <= e; s++) {
+ 				if (s->normal_entry.second_cp == next_char) {
+-					*entity     = s->normal_entry.entity;
++					*entity     = (const unsigned char *) s->normal_entry.entity;
+ 					*entity_len = s->normal_entry.entity_len;
+ 					return;
+ 				}
+@@ -1204,7 +1204,7 @@ static inline void find_entity_for_char_basic(
+ 		return;
+ 	}
+ 
+-	*entity     = table[k].data.ent.entity;
++	*entity     = (const unsigned char *) table[k].data.ent.entity;
+ 	*entity_len = table[k].data.ent.entity_len;
+ }
+ /* }}} */
+@@ -1390,7 +1390,7 @@ encode_amp:
+ 					ent_len = pos - (char*)&old[cursor];
+ 				} else { /* named entity */
+ 					/* check for vality of named entity */
+-					const char *start = &old[cursor],
++					const char *start = (const char *) &old[cursor],
+ 							   *next = start;
+ 					unsigned   dummy1, dummy2;
+ 
+@@ -1448,7 +1448,7 @@ static void php_html_entities(INTERNAL_FUNCTION_PARAMETERS, int all)
+ 		return;
+ 	}
+ 
+-	replaced = php_escape_html_entities_ex(str, str_len, &new_len, all, (int) flags, hint_charset, double_encode TSRMLS_CC);
++	replaced = php_escape_html_entities_ex((unsigned char *) str, str_len, &new_len, all, (int) flags, hint_charset, double_encode TSRMLS_CC);
+ 	RETVAL_STRINGL(replaced, (int)new_len, 0);
+ }
+ /* }}} */
+@@ -1497,7 +1497,7 @@ PHP_FUNCTION(htmlspecialchars_decode)
+ 		return;
+ 	}
+ 
+-	replaced = php_unescape_html_entities(str, str_len, &new_len, 0 /*!all*/, quote_style, NULL TSRMLS_CC);
++	replaced = php_unescape_html_entities((unsigned char *) str, str_len, &new_len, 0 /*!all*/, quote_style, NULL TSRMLS_CC);
+ 	if (replaced) {
+ 		RETURN_STRINGL(replaced, (int)new_len, 0);
+ 	}
+@@ -1520,7 +1520,7 @@ PHP_FUNCTION(html_entity_decode)
+ 		return;
+ 	}
+ 
+-	replaced = php_unescape_html_entities(str, str_len, &new_len, 1 /*all*/, quote_style, hint_charset TSRMLS_CC);
++	replaced = php_unescape_html_entities((unsigned char *) str, str_len, &new_len, 1 /*all*/, quote_style, hint_charset TSRMLS_CC);
+ 	if (replaced) {
+ 		RETURN_STRINGL(replaced, (int)new_len, 0);
+ 	}
+@@ -1548,7 +1548,7 @@ static inline void write_s3row_data(
+ 	char entity[LONGEST_ENTITY_LENGTH + 2] = {'&'};
+ 	size_t written_k1;
+ 
+-	written_k1 = write_octet_sequence(key, charset, orig_cp);
++	written_k1 = write_octet_sequence((unsigned char *) key, charset, orig_cp);
+ 
+ 	if (!r->ambiguous) {
+ 		size_t l = r->data.ent.entity_len;
+@@ -1583,7 +1583,7 @@ static inline void write_s3row_data(
+ 				spe_cp = uni_cp;
+ 			}
+ 
+-			written_k2 = write_octet_sequence(&key[written_k1], charset, spe_cp);
++			written_k2 = write_octet_sequence((unsigned char *) &key[written_k1], charset, spe_cp);
+ 			memcpy(&entity[1], mcpr[i].normal_entry.entity, l);
+ 			entity[l + 1] = ';';
+ 			entity[l + 1] = '\0';
+diff --git a/ext/standard/image.c b/ext/standard/image.c
+index f4ccdf7a..225fc6c4 100644
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -108,7 +108,7 @@ static struct gfxinfo *php_handle_gif (php_stream * stream TSRMLS_DC)
+ 	if (php_stream_seek(stream, 3, SEEK_CUR))
+ 		return NULL;
+ 
+-	if (php_stream_read(stream, dim, sizeof(dim)) != sizeof(dim))
++	if (php_stream_read(stream, (char *) dim, sizeof(dim)) != sizeof(dim))
+ 		return NULL;
+ 
+ 	result = (struct gfxinfo *) ecalloc(1, sizeof(struct gfxinfo));
+@@ -131,7 +131,7 @@ static struct gfxinfo *php_handle_psd (php_stream * stream TSRMLS_DC)
+ 	if (php_stream_seek(stream, 11, SEEK_CUR))
+ 		return NULL;
+ 
+-	if (php_stream_read(stream, dim, sizeof(dim)) != sizeof(dim))
++	if (php_stream_read(stream, (char *) dim, sizeof(dim)) != sizeof(dim))
+ 		return NULL;
+ 
+ 	result = (struct gfxinfo *) ecalloc(1, sizeof(struct gfxinfo));
+@@ -153,7 +153,7 @@ static struct gfxinfo *php_handle_bmp (php_stream * stream TSRMLS_DC)
+ 	if (php_stream_seek(stream, 11, SEEK_CUR))
+ 		return NULL;
+ 
+-	if (php_stream_read(stream, dim, sizeof(dim)) != sizeof(dim))
++	if (php_stream_read(stream, (char *) dim, sizeof(dim)) != sizeof(dim))
+ 		return NULL;
+ 
+ 	size   = (((unsigned int)dim[ 3]) << 24) + (((unsigned int)dim[ 2]) << 16) + (((unsigned int)dim[ 1]) << 8) + ((unsigned int) dim[ 0]);
+@@ -211,10 +211,10 @@ static struct gfxinfo *php_handle_swc(php_stream * stream TSRMLS_DC)
+ 	if (php_stream_seek(stream, 5, SEEK_CUR))
+ 		return NULL;
+ 
+-	if (php_stream_read(stream, a, sizeof(a)) != sizeof(a))
++	if (php_stream_read(stream, (char *) a, sizeof(a)) != sizeof(a))
+ 		return NULL;
+ 
+-	if (uncompress(b, &len, a, sizeof(a)) != Z_OK) {
++	if (uncompress((Bytef *) b, &len, a, sizeof(a)) != Z_OK) {
+ 		/* failed to decompress the file, will try reading the rest of the file */
+ 		if (php_stream_seek(stream, 8, SEEK_SET))
+ 			return NULL;
+@@ -232,7 +232,7 @@ static struct gfxinfo *php_handle_swc(php_stream * stream TSRMLS_DC)
+ 		do {
+ 			szlength=slength*(1<<factor++);
+ 			buf = (char *) erealloc(buf,szlength);
+-			status = uncompress(buf, &szlength, bufz, slength);
++			status = uncompress((Bytef *) buf, &szlength, (const Bytef *) bufz, slength);
+ 		} while ((status==Z_BUF_ERROR)&&(factor<maxfactor));
+ 		
+ 		if (bufz) {
+@@ -250,11 +250,11 @@ static struct gfxinfo *php_handle_swc(php_stream * stream TSRMLS_DC)
+ 	
+ 	if (!status) {
+ 		result = (struct gfxinfo *) ecalloc (1, sizeof (struct gfxinfo));
+-		bits = php_swf_get_bits (b, 0, 5);
+-		result->width = (php_swf_get_bits (b, 5 + bits, bits) -
+-			php_swf_get_bits (b, 5, bits)) / 20;
+-		result->height = (php_swf_get_bits (b, 5 + (3 * bits), bits) -
+-			php_swf_get_bits (b, 5 + (2 * bits), bits)) / 20;
++		bits = php_swf_get_bits ((unsigned char *) b, 0, 5);
++		result->width = (php_swf_get_bits ((unsigned char *) b, 5 + bits, bits) -
++			php_swf_get_bits ((unsigned char *) b, 5, bits)) / 20;
++		result->height = (php_swf_get_bits ((unsigned char *) b, 5 + (3 * bits), bits) -
++			php_swf_get_bits ((unsigned char *) b, 5 + (2 * bits), bits)) / 20;
+ 	} else {
+ 		result = NULL;
+ 	}	
+@@ -276,7 +276,7 @@ static struct gfxinfo *php_handle_swf (php_stream * stream TSRMLS_DC)
+ 	if (php_stream_seek(stream, 5, SEEK_CUR))
+ 		return NULL;
+ 
+-	if (php_stream_read(stream, a, sizeof(a)) != sizeof(a))
++	if (php_stream_read(stream, (char *) a, sizeof(a)) != sizeof(a))
+ 		return NULL;
+ 
+ 	result = (struct gfxinfo *) ecalloc (1, sizeof (struct gfxinfo));
+@@ -309,7 +309,7 @@ static struct gfxinfo *php_handle_png (php_stream * stream TSRMLS_DC)
+ 	if (php_stream_seek(stream, 8, SEEK_CUR))
+ 		return NULL;
+ 
+-	if((php_stream_read(stream, dim, sizeof(dim))) < sizeof(dim))
++	if((php_stream_read(stream, (char *) dim, sizeof(dim))) < sizeof(dim))
+ 		return NULL;
+ 
+ 	result = (struct gfxinfo *) ecalloc(1, sizeof(struct gfxinfo));
+@@ -366,7 +366,7 @@ static unsigned short php_read2(php_stream * stream TSRMLS_DC)
+ 	unsigned char a[2];
+ 
+ 	/* just return 0 if we hit the end-of-file */
+-	if((php_stream_read(stream, a, sizeof(a))) <= 0) return 0;
++	if((php_stream_read(stream, (char *) a, sizeof(a))) <= 0) return 0;
+ 
+ 	return (((unsigned short)a[0]) << 8) + ((unsigned short)a[1]);
+ }
+@@ -441,7 +441,7 @@ static int php_read_APP(php_stream * stream, unsigned int marker, zval *info TSR
+ {
+ 	unsigned short length;
+ 	unsigned char *buffer;
+-	unsigned char markername[16];
++	char markername[16];
+ 	zval *tmp;
+ 
+ 	length = php_read2(stream TSRMLS_CC);
+@@ -452,7 +452,7 @@ static int php_read_APP(php_stream * stream, unsigned int marker, zval *info TSR
+ 
+ 	buffer = emalloc(length);
+ 
+-	if (php_stream_read(stream, buffer, (long) length) <= 0) {
++	if (php_stream_read(stream, (char *) buffer, (long) length) <= 0) {
+ 		efree(buffer);
+ 		return 0;
+ 	}
+@@ -461,7 +461,7 @@ static int php_read_APP(php_stream * stream, unsigned int marker, zval *info TSR
+ 
+ 	if (zend_hash_find(Z_ARRVAL_P(info), markername, strlen(markername)+1, (void **) &tmp) == FAILURE) {
+ 		/* XXX we onyl catch the 1st tag of it's kind! */
+-		add_assoc_stringl(info, markername, buffer, length, 1);
++		add_assoc_stringl(info, markername, (const char *) buffer, length, 1);
+ 	}
+ 
+ 	efree(buffer);
+@@ -565,7 +565,7 @@ static unsigned int php_read4(php_stream * stream TSRMLS_DC)
+ 	unsigned char a[4];
+ 
+ 	/* just return 0 if we hit the end-of-file */
+-	if ((php_stream_read(stream, a, sizeof(a))) != sizeof(a)) return 0;
++	if ((php_stream_read(stream, (char *) a, sizeof(a))) != sizeof(a)) return 0;
+ 
+ 	return (((unsigned int)a[0]) << 24)
+ 	     + (((unsigned int)a[1]) << 16)
+@@ -830,7 +830,7 @@ static struct gfxinfo *php_handle_tiff (php_stream * stream, zval *info, int mot
+ 	/* now we have the directory we can look how long it should be */
+ 	ifd_size = dir_size;
+ 	for(i=0;i<num_entries;i++) {
+-		dir_entry 	 = ifd_data+2+i*12;
++		dir_entry 	 = (unsigned char *) (ifd_data+2+i*12);
+ 		entry_tag    = php_ifd_get16u(dir_entry+0, motorola_intel);
+ 		entry_type   = php_ifd_get16u(dir_entry+2, motorola_intel);
+ 		switch(entry_type) {
+@@ -888,16 +888,16 @@ static struct gfxinfo *php_handle_iff(php_stream * stream TSRMLS_DC)
+ 	int size;
+ 	short width, height, bits;
+ 
+-	if (php_stream_read(stream, a, 8) != 8) {
++	if (php_stream_read(stream, (char *) a, 8) != 8) {
+ 		return NULL;
+ 	}
+-	if (strncmp(a+4, "ILBM", 4) && strncmp(a+4, "PBM ", 4)) {
++	if (strncmp((const char *) (a+4), "ILBM", 4) && strncmp((const char *) (a+4), "PBM ", 4)) {
+ 		return NULL;
+ 	}
+ 
+ 	/* loop chunks to find BMHD chunk */
+ 	do {
+-		if (php_stream_read(stream, a, 8) != 8) {
++		if (php_stream_read(stream, (char *) a, 8) != 8) {
+ 			return NULL;
+ 		}
+ 		chunkId = php_ifd_get32s(a+0, 1);
+@@ -909,7 +909,7 @@ static struct gfxinfo *php_handle_iff(php_stream * stream TSRMLS_DC)
+ 			size++;
+ 		}
+ 		if (chunkId == 0x424d4844) { /* BMHD chunk */
+-			if (size < 9 || php_stream_read(stream, a, 9) != 9) {
++			if (size < 9 || php_stream_read(stream, (char *) a, 9) != 9) {
+ 				return NULL;
+ 			}
+ 			width  = php_ifd_get16s(a+0, 1);
+@@ -1087,7 +1087,7 @@ static struct gfxinfo *php_handle_ico(php_stream * stream TSRMLS_DC)
+ 	unsigned char dim[16];
+ 	int num_icons = 0;
+ 
+-	if (php_stream_read(stream, dim, 2) != 2)
++	if (php_stream_read(stream, (char *) dim, 2) != 2)
+ 		return NULL;
+ 
+ 	num_icons = (((unsigned int)dim[1]) << 8) + ((unsigned int) dim[0]);
+@@ -1099,7 +1099,7 @@ static struct gfxinfo *php_handle_ico(php_stream * stream TSRMLS_DC)
+ 
+ 	while (num_icons > 0)
+ 	{
+-		if (php_stream_read(stream, dim, sizeof(dim)) != sizeof(dim))
++		if (php_stream_read(stream, (char *) dim, sizeof(dim)) != sizeof(dim))
+ 			break;
+ 
+ 		if ((((unsigned int)dim[7]) <<  8) +  ((unsigned int)dim[6]) >= result->bits)
+diff --git a/ext/standard/iptc.c b/ext/standard/iptc.c
+index 5b60b314..e9fe5a8a 100644
+--- a/ext/standard/iptc.c
++++ b/ext/standard/iptc.c
+@@ -78,8 +78,10 @@
+  */
+ static int php_iptc_put1(FILE *fp, int spool, unsigned char c, unsigned char **spoolbuf TSRMLS_DC)
+ { 
+-	if (spool > 0)
+-		PUTC(c);
++	if (spool > 0) {
++		char ch = (char) c;
++		PUTC(ch);
++	}
+ 
+ 	if (spoolbuf) *(*spoolbuf)++ = c;
+ 
+@@ -291,7 +293,7 @@ PHP_FUNCTION(iptcembed)
+ 	fclose(fp);
+ 
+ 	if (spool < 2) {
+-		RETVAL_STRINGL(spoolbuf, poi - spoolbuf, 0);
++		RETVAL_STRINGL((char *) spoolbuf, poi - spoolbuf, 0);
+ 	} else {
+ 		RETURN_TRUE;
+ 	}
+@@ -304,7 +306,8 @@ PHP_FUNCTION(iptcparse)
+ {
+ 	int inx = 0, len;
+ 	unsigned int tagsfound = 0;
+-	unsigned char *buffer, recnum, dataset, key[ 16 ];
++	unsigned char *buffer, recnum, dataset;
++	char key[ 16 ];
+ 	char *str;
+ 	int str_len;
+ 	zval *values, **element;
+@@ -363,7 +366,7 @@ PHP_FUNCTION(iptcparse)
+ 			zend_hash_update(Z_ARRVAL_P(return_value), key, strlen(key) + 1, (void *) &values, sizeof(zval*), (void **) &element);
+ 		} 
+ 			
+-		add_next_index_stringl(*element, buffer+inx, len, 1);
++		add_next_index_stringl(*element, (const char *) (buffer+inx), len, 1);
+ 		inx += len;
+ 		tagsfound++;
+ 	}
+diff --git a/ext/standard/md5.c b/ext/standard/md5.c
+index 134b6502..f52c744e 100644
+--- a/ext/standard/md5.c
++++ b/ext/standard/md5.c
+@@ -62,7 +62,7 @@ PHP_NAMED_FUNCTION(php_if_md5)
+ 	PHP_MD5Update(&context, arg, arg_len);
+ 	PHP_MD5Final(digest, &context);
+ 	if (raw_output) {
+-		RETURN_STRINGL(digest, 16, 1);
++		RETURN_STRINGL((const char *) digest, 16, 1);
+ 	} else {
+ 		make_digest_ex(md5str, digest, 16);
+ 		RETVAL_STRING(md5str, 1);
+@@ -96,7 +96,7 @@ PHP_NAMED_FUNCTION(php_if_md5_file)
+ 
+ 	PHP_MD5Init(&context);
+ 
+-	while ((n = php_stream_read(stream, buf, sizeof(buf))) > 0) {
++	while ((n = php_stream_read(stream, (char *) buf, sizeof(buf))) > 0) {
+ 		PHP_MD5Update(&context, buf, n);
+ 	}
+ 
+@@ -109,7 +109,7 @@ PHP_NAMED_FUNCTION(php_if_md5_file)
+ 	}
+ 
+ 	if (raw_output) {
+-		RETURN_STRINGL(digest, 16, 1);
++		RETURN_STRINGL((const char *) digest, 16, 1);
+ 	} else {
+ 		make_digest_ex(md5str, digest, 16);
+ 		RETVAL_STRING(md5str, 1);
+diff --git a/ext/standard/metaphone.c b/ext/standard/metaphone.c
+index 5035813a..fe0019cb 100644
+--- a/ext/standard/metaphone.c
++++ b/ext/standard/metaphone.c
+@@ -119,7 +119,7 @@ char _codes[26] =
+ /* Look two letters down.  It makes sure you don't walk off the string. */
+ #define After_Next_Letter	(Next_Letter != '\0' ? toupper(word[w_idx+2]) \
+ 											     : '\0')
+-#define Look_Ahead_Letter(n) (toupper(Lookahead(word+w_idx, n)))
++#define Look_Ahead_Letter(n) (toupper(Lookahead((char *) word+w_idx, n)))
+ 
+ 
+ /* Allows us to safely look ahead an arbitrary # of letters */
+diff --git a/ext/standard/sha1.c b/ext/standard/sha1.c
+index 24e50930..295787df 100644
+--- a/ext/standard/sha1.c
++++ b/ext/standard/sha1.c
+@@ -47,10 +47,10 @@ PHP_FUNCTION(sha1)
+ 
+ 	sha1str[0] = '\0';
+ 	PHP_SHA1Init(&context);
+-	PHP_SHA1Update(&context, arg, arg_len);
++	PHP_SHA1Update(&context, (const unsigned char *) arg, arg_len);
+ 	PHP_SHA1Final(digest, &context);
+ 	if (raw_output) {
+-		RETURN_STRINGL(digest, 20, 1);
++		RETURN_STRINGL((const char *) digest, 20, 1);
+ 	} else {
+ 		make_digest_ex(sha1str, digest, 20);
+ 		RETVAL_STRING(sha1str, 1);
+@@ -86,7 +86,7 @@ PHP_FUNCTION(sha1_file)
+ 
+ 	PHP_SHA1Init(&context);
+ 
+-	while ((n = php_stream_read(stream, buf, sizeof(buf))) > 0) {
++	while ((n = php_stream_read(stream, (char *) buf, sizeof(buf))) > 0) {
+ 		PHP_SHA1Update(&context, buf, n);
+ 	}
+ 
+@@ -99,7 +99,7 @@ PHP_FUNCTION(sha1_file)
+ 	}
+ 
+ 	if (raw_output) {
+-		RETURN_STRINGL(digest, 20, 1);
++		RETURN_STRINGL((const char *) digest, 20, 1);
+ 	} else {
+ 		make_digest_ex(sha1str, digest, 20);
+ 		RETVAL_STRING(sha1str, 1);
+diff --git a/ext/standard/var_unserializer.c b/ext/standard/var_unserializer.c
+index 313b2cd2..a1332128 100644
+--- a/ext/standard/var_unserializer.c
++++ b/ext/standard/var_unserializer.c
+@@ -1432,11 +1432,11 @@ yy74:
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+ 
+-	if (!strncmp(start + 2, "NAN", 3)) {
++	if (!strncmp((const char *) (start + 2), "NAN", 3)) {
+ 		ZVAL_DOUBLE(*rval, php_get_nan());
+-	} else if (!strncmp(start + 2, "INF", 3)) {
++	} else if (!strncmp((const char *) (start + 2), "INF", 3)) {
+ 		ZVAL_DOUBLE(*rval, php_get_inf());
+-	} else if (!strncmp(start + 2, "-INF", 4)) {
++	} else if (!strncmp((const char *) (start + 2), "-INF", 4)) {
+ 		ZVAL_DOUBLE(*rval, -php_get_inf());
+ 	}
+ 
+diff --git a/ext/standard/var_unserializer.re b/ext/standard/var_unserializer.re
+index 42d0f117..bd72e125 100644
+--- a/ext/standard/var_unserializer.re
++++ b/ext/standard/var_unserializer.re
+@@ -645,11 +645,11 @@ PHPAPI int php_var_unserialize(UNSERIALIZE_PARAMETER)
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+ 
+-	if (!strncmp(start + 2, "NAN", 3)) {
++	if (!strncmp((const char *) (start + 2), "NAN", 3)) {
+ 		ZVAL_DOUBLE(*rval, php_get_nan());
+-	} else if (!strncmp(start + 2, "INF", 3)) {
++	} else if (!strncmp((const char *) (start + 2), "INF", 3)) {
+ 		ZVAL_DOUBLE(*rval, php_get_inf());
+-	} else if (!strncmp(start + 2, "-INF", 4)) {
++	} else if (!strncmp((const char *) (start + 2), "-INF", 4)) {
+ 		ZVAL_DOUBLE(*rval, -php_get_inf());
+ 	}
+ 
+diff --git a/main/main.c b/main/main.c
+index 38a0a8b8..94ba5eee 100644
+--- a/main/main.c
++++ b/main/main.c
+@@ -710,7 +710,7 @@ PHPAPI void php_verror(const char *docref, const char *params, int type, const c
+ 
+ 	if (PG(html_errors)) {
+ 		size_t len;
+-		char *replace = php_escape_html_entities(buffer, buffer_len, &len, 0, ENT_COMPAT, NULL TSRMLS_CC);
++		char *replace = php_escape_html_entities((unsigned char *) buffer, buffer_len, &len, 0, ENT_COMPAT, NULL TSRMLS_CC);
+ 		efree(buffer);
+ 		buffer = replace;
+ 		buffer_len = len;
+@@ -768,7 +768,7 @@ PHPAPI void php_verror(const char *docref, const char *params, int type, const c
+ 
+ 	if (PG(html_errors)) {
+ 		size_t len;
+-		char *replace = php_escape_html_entities(origin, origin_len, &len, 0, ENT_COMPAT, NULL TSRMLS_CC);
++		char *replace = php_escape_html_entities((unsigned char *) origin, origin_len, &len, 0, ENT_COMPAT, NULL TSRMLS_CC);
+ 		efree(origin);
+ 		origin = replace;
+ 	}
+@@ -1078,7 +1078,7 @@ static void php_error_cb(int type, const char *error_filename, const uint error_
+ 				if (PG(html_errors)) {
+ 					if (type == E_ERROR || type == E_PARSE) {
+ 						size_t len;
+-						char *buf = php_escape_html_entities(buffer, buffer_len, &len, 0, ENT_COMPAT, NULL TSRMLS_CC);
++						char *buf = php_escape_html_entities((unsigned char *) buffer, buffer_len, &len, 0, ENT_COMPAT, NULL TSRMLS_CC);
+ 						php_printf("%s<br />\n<b>%s</b>:  %s in <b>%s</b> on line <b>%d</b><br />\n%s", STR_PRINT(prepend_string), error_type_str, buf, error_filename, error_lineno, STR_PRINT(append_string));
+ 						efree(buf);
+ 					} else {
+@@ -2579,7 +2579,7 @@ PHPAPI int php_handle_auth_data(const char *auth TSRMLS_DC)
+ 		char *pass;
+ 		char *user;
+ 
+-		user = php_base64_decode(auth + 6, strlen(auth) - 6, NULL);
++		user = (char *) php_base64_decode((const unsigned char *) (auth + 6), strlen(auth) - 6, NULL);
+ 		if (user) {
+ 			pass = strchr(user, ':');
+ 			if (pass) {
+diff --git a/main/snprintf.c b/main/snprintf.c
+index 890828af..3547b1de 100644
+--- a/main/snprintf.c
++++ b/main/snprintf.c
+@@ -1224,13 +1224,13 @@ static void strx_printv(int *ccp, char *buf, size_t len, const char *format, va_
+ 
+ PHPAPI int ap_php_slprintf(char *buf, size_t len, const char *format,...) /* {{{ */
+ {
+-	unsigned int cc;
++	int cc;
+ 	va_list ap;
+ 
+ 	va_start(ap, format);
+ 	strx_printv(&cc, buf, len, format, ap);
+ 	va_end(ap);
+-	if (cc >= len) {
++	if (len > 0 && (cc < 0 || (size_t) cc >= len)) {
+ 		cc = len -1;
+ 		buf[cc] = '\0';
+ 	}
+@@ -1240,10 +1240,10 @@ PHPAPI int ap_php_slprintf(char *buf, size_t len, const char *format,...) /* {{{
+ 
+ PHPAPI int ap_php_vslprintf(char *buf, size_t len, const char *format, va_list ap) /* {{{ */
+ {
+-	unsigned int cc;
++	int cc;
+ 
+ 	strx_printv(&cc, buf, len, format, ap);
+-	if (cc >= len) {
++	if (len > 0 && (cc < 0 || (size_t) cc >= len)) {
+ 		cc = len -1;
+ 		buf[cc] = '\0';
+ 	}
+diff --git a/main/streams/streams.c b/main/streams/streams.c
+index a33ffe9e..89c03c64 100644
+--- a/main/streams/streams.c
++++ b/main/streams/streams.c
+@@ -693,7 +693,7 @@ PHPAPI void _php_stream_fill_read_buffer(php_stream *stream, size_t size TSRMLS_
+ 						stream->is_persistent);
+ 			}
+ 
+-			justread = stream->ops->read(stream, stream->readbuf + stream->writepos,
++			justread = stream->ops->read(stream, (char *) (stream->readbuf + stream->writepos),
+ 					stream->readbuflen - stream->writepos
+ 					TSRMLS_CC);
+ 
+@@ -795,7 +795,7 @@ PHPAPI int _php_stream_putc(php_stream *stream, int c TSRMLS_DC)
+ {
+ 	unsigned char buf = c;
+ 
+-	if (php_stream_write(stream, &buf, 1) > 0) {
++	if (php_stream_write(stream, (const char *) &buf, 1) > 0) {
+ 		return 1;
+ 	}
+ 	return EOF;
+@@ -850,7 +850,7 @@ PHPAPI char *php_stream_locate_eol(php_stream *stream, char *buf, size_t buf_len
+ 	char *readptr;
+ 
+ 	if (!buf) {
+-		readptr = stream->readbuf + stream->readpos;
++		readptr = (char *) (stream->readbuf + stream->readpos);
+ 		avail = stream->writepos - stream->readpos;
+ 	} else {
+ 		readptr = buf;
+@@ -922,7 +922,7 @@ PHPAPI char *_php_stream_get_line(php_stream *stream, char *buf, size_t maxlen,
+ 			char *eol;
+ 			int done = 0;
+ 
+-			readptr = stream->readbuf + stream->readpos;
++			readptr = (char *) (stream->readbuf + stream->readpos);
+ 			eol = php_stream_locate_eol(stream, NULL, 0 TSRMLS_CC);
+ 
+ 			if (eol) {
+diff --git a/sapi/cgi/cgi_main.c b/sapi/cgi/cgi_main.c
+index 28edc075..4406d4c8 100644
+--- a/sapi/cgi/cgi_main.c
++++ b/sapi/cgi/cgi_main.c
+@@ -1820,7 +1820,7 @@ int main(int argc, char *argv[])
+ 		decoded_query_string = strdup(query_string);
+ 		if (decoded_query_string) {
+ 			php_url_decode(decoded_query_string, strlen(decoded_query_string));
+-			for (p = decoded_query_string; *p &&  *p <= ' '; p++) {
++			for (p = (unsigned char *) decoded_query_string; *p &&  *p <= ' '; p++) {
+ 				/* skip all leading spaces */
+ 			}
+ 			if(*p == '-') {

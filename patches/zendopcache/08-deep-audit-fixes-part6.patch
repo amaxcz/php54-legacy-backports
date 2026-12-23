@@ -1,0 +1,109 @@
+Description: Deep audit fixes (part 6) for Zend OPcache 7.0.5.
+ Verified directly against PHP 5.4.45 core sources:
+ - Optimizer/block_pass.c: do not clear access on the entry block (blocks[0])
+   in del_source() when its sources list becomes empty; otherwise
+   zend_rebuild_access_path(..., find_start=1) can drop the entry block.
+ - zend_accelerator_module.c: move orig_shm_unprotected declaration to top of
+   opcache_compile_file() to restore C89 / MSVC < 2013 compatibility.
+ - Optimizer/pass2.c: use long for nest_levels and guard <= 0 in
+   ZEND_BRK/ZEND_CONT to avoid LP64 truncation turning invalid break values
+   into valid jumps.
+ - ZendAccelerator.c: clear ZEND_HANDLE_FP/type after zend_file_handle_dtor()
+   in persistent_compile_file() to prevent double-fclose() when caller runs
+   zend_destroy_file_handle(); document accel_clean_non_persistent_function()
+   contract vs Zend/zend_execute_API.c clean_non_persistent_function().
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+--- a/Optimizer/block_pass.c	2026-12-25 12:38:20
++++ b/Optimizer/block_pass.c	2026-12-25 12:42:01
+@@ -361,7 +361,9 @@
+ 	zend_block_source **cs = &to->sources;
+ 
+ 	if (to->sources == NULL) {
+-		to->access = 0;
++		if (to->start_opline != op_array->opcodes) {
++			to->access = 0;
++		}
+ 		return;
+ 	}
+ 
+@@ -374,8 +376,10 @@
+ 	}
+ 
+ 	if (to->sources == NULL) {
+-		/* 'to' has no more sources - it's unused, will be stripped */
+-		to->access = 0;
++		/* 'to' has no more sources - it's unused, will be stripped (unless entry block) */
++		if (to->start_opline != op_array->opcodes) {
++			to->access = 0;
++		}
+ 		return;
+ 	}
+ 
+--- a/Optimizer/pass2.c	2026-12-25 12:38:20
++++ b/Optimizer/pass2.c	2026-12-25 12:42:01
+@@ -162,7 +162,7 @@
+ 				{
+ 				    zend_brk_cont_element *jmp_to;
+ 					int array_offset;
+-					int nest_levels;
++					long nest_levels;
+ 					int dont_optimize = 0;
+ 
+ 					if (ZEND_OP2_TYPE(opline) != IS_CONST) {
+@@ -170,6 +170,9 @@
+ 					}
+ 					convert_to_long(&ZEND_OP2_LITERAL(opline));
+ 					nest_levels = ZEND_OP2_LITERAL(opline).value.lval;
++					if (nest_levels <= 0) {
++						break;
++					}
+ 
+ 					array_offset = ZEND_OP1(opline).opline_num;
+ 					while (1) {
+--- a/ZendAccelerator.c	2026-12-25 12:38:20
++++ b/ZendAccelerator.c	2026-12-25 12:42:01
+@@ -1845,6 +1845,12 @@
+ #else
+ 		zend_file_handle_dtor(file_handle TSRMLS_CC);
+ #endif
++		/* zend_file_handle_dtor() closes ZEND_HANDLE_FP without resetting type/fp;
++		 * clear type so caller's zend_destroy_file_handle() cannot double-fclose. */
++		if (file_handle->type == ZEND_HANDLE_FP) {
++			file_handle->handle.fp = NULL;
++			file_handle->type = ZEND_HANDLE_FILENAME;
++		}
+ 		from_shared_memory = 1;
+ 	}
+ 
+@@ -2427,6 +2433,9 @@
+ 			accel_fast_hash_destroy(function->op_array.static_variables);
+ 			function->op_array.static_variables = NULL;
+ 		}
++		/* Safe to return KEEP when refcount is still protected: shutdown_executor()
++		 * subsequently runs clean_non_persistent_function() (Zend/zend_execute_API.c)
++		 * which unconditionally removes remaining user functions. */
+ 		return (--(*function->op_array.refcount) <= 0) ?
+ 			ZEND_HASH_APPLY_REMOVE :
+ 			ZEND_HASH_APPLY_KEEP;
+--- a/zend_accelerator_module.c	2026-12-25 12:38:20
++++ b/zend_accelerator_module.c	2026-12-25 12:42:01
+@@ -868,6 +868,7 @@
+ 	zend_execute_data *orig_execute_data = NULL;
+ 	zend_bool orig_in_compilation;
+ 	char *orig_compiled_filename;
++	int orig_shm_unprotected;
+ 
+ 	if (!validate_api_restriction(TSRMLS_C)) {
+ 		RETURN_FALSE;
+@@ -890,7 +891,7 @@
+ 	handle.opened_path = NULL;
+ 	handle.type = ZEND_HANDLE_FILENAME;
+ 
+-	int orig_shm_unprotected = ZCG(shm_unprotected);
++	orig_shm_unprotected = ZCG(shm_unprotected);
+ 	orig_execute_data = EG(current_execute_data);
+ 	orig_in_compilation = CG(in_compilation);
+ 	orig_compiled_filename = CG(compiled_filename);

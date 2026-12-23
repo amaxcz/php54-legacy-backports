@@ -1,0 +1,2 @@
+# Known legacy PHP 5.4 UBSan findings (normalized relative path:line:col: runtime error: ...).
+# Any UBSan finding NOT listed here fails sanitizer CI.

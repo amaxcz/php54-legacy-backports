@@ -1,0 +1,74 @@
+Description: Add UTF-8 decoded Hebrew comments next to ISO-8859-8 \xNN escapes in ext/calendar/calendar.c and ext/calendar/jewish.c to preserve source readability.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/ext/calendar/calendar.c b/ext/calendar/calendar.c
+index 4cbb0b11..84bc94f3 100644
+--- a/ext/calendar/calendar.c
++++ b/ext/calendar/calendar.c
+@@ -214,7 +214,7 @@ enum { CAL_MONTH_GREGORIAN_SHORT, CAL_MONTH_GREGORIAN_LONG,
+ };
+ 
+ /* for heb_number_to_chars */
+-static char alef_bet[25] = "0\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xeb\xec\xee\xf0\xf1\xf2\xf4\xf6\xf7\xf8\xf9\xfa";
++static char alef_bet[25] = "0\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xeb\xec\xee\xf0\xf1\xf2\xf4\xf6\xf7\xf8\xf9\xfa"; /* ISO-8859-8: "0אבגדהוזחטיכלמנסעפצקרשת" */
+ 
+ #define CAL_JEWISH_ADD_ALAFIM_GERESH 0x2
+ #define CAL_JEWISH_ADD_ALAFIM 0x4
+@@ -492,7 +492,7 @@ PHP_FUNCTION(juliantojd)
+ /* {{{ heb_number_to_chars*/
+ /*
+ caution: the Hebrew format produces non unique result.
+-for example both: year '5' and year '5000' produce '\xe4'.
++for example both: year '5' and year '5000' produce '\xe4' (ה).
+ use the numeric one for calculations. 
+  */
+ static char *heb_number_to_chars(int n, int fl, char **ret)
+@@ -519,7 +519,7 @@ static char *heb_number_to_chars(int n, int fl, char **ret)
+ 			p++;
+ 		}
+ 		if (CAL_JEWISH_ADD_ALAFIM & fl) {
+-			strcpy(p, " \xe0\xec\xf4\xe9\xed ");
++			strcpy(p, " \xe0\xec\xf4\xe9\xed "); /* ISO-8859-8: " אלפים " */
+ 			p += 7;
+ 		}
+ 
+diff --git a/ext/calendar/jewish.c b/ext/calendar/jewish.c
+index 745bd476..5aa455e5 100644
+--- a/ext/calendar/jewish.c
++++ b/ext/calendar/jewish.c
+@@ -319,19 +319,19 @@ char *JewishMonthName[14] =
+ char *JewishMonthHebName[14] =
+ {
+ 	"",
+-	"\xfa\xf9\xf8\xe9",
+-	"\xe7\xf9\xe5\xef",
+-	"\xeb\xf1\xec\xe5",
+-	"\xe8\xe1\xfa",
+-	"\xf9\xe1\xe8",
+-	"\xe0\xe3\xf8",
+-	"'\xe0\xe3\xf8 \xe1",
+-	"\xf0\xe9\xf1\xef",
+-	"\xe0\xe9\xe9\xf8",
+-	"\xf1\xe9\xe5\xef",
+-	"\xfa\xee\xe5\xe6",
+-	"\xe0\xe1",
+-	"\xe0\xec\xe5\xec"
++	"\xfa\xf9\xf8\xe9", /* תשרי */
++	"\xe7\xf9\xe5\xef", /* חשון */
++	"\xeb\xf1\xec\xe5", /* כסלו */
++	"\xe8\xe1\xfa", /* טבת */
++	"\xf9\xe1\xe8", /* שבט */
++	"\xe0\xe3\xf8", /* אדר */
++	"'\xe0\xe3\xf8 \xe1", /* 'אדר ב */
++	"\xf0\xe9\xf1\xef", /* ניסן */
++	"\xe0\xe9\xe9\xf8", /* אייר */
++	"\xf1\xe9\xe5\xef", /* סיון */
++	"\xfa\xee\xe5\xe6", /* תמוז */
++	"\xe0\xe1", /* אב */
++	"\xe0\xec\xe5\xec" /* אלול */
+ };
+ 
+ /************************************************************************

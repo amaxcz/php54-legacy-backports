@@ -1,0 +1,3 @@
+# Known PHP 5.4.45 Debian 7 Wheezy PHPT failures.
+# All previously baselined Wheezy/Debian/OPcache PHPT diffs are fixed or properly skipped.
+# Any failure listed in CI run output is now a real regression.

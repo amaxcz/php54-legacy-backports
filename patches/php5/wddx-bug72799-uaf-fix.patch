@@ -1,0 +1,29 @@
+Description: Fix use-after-free in php_wddx_pop_element() (Bug #72799)
+ Always decrement stack->top when freeing an entry with NULL data so
+ stack->elements[0] never becomes a dangling pointer read by
+ wddx_deserialize() after XML_Parse(). Also free ent1->varname before
+ freeing ent1 to prevent a leak.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+
+--- a/ext/wddx/wddx.c
++++ b/ext/wddx/wddx.c
+@@ -946,11 +946,13 @@
+ 		wddx_stack_top(stack, (void**)&ent1);
+ 
+ 		if (!ent1->data) {
+-			if (stack->top > 1) {
+-				stack->top--;
+-			} else {
++			if (stack->top == 1) {
+ 				stack->done = 1;
+ 			}
++			if (ent1->varname) {
++				efree(ent1->varname);
++			}
++			stack->top--;
+ 			efree(ent1);
+ 			return;
+ 		}

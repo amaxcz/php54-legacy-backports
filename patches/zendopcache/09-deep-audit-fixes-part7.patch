@@ -1,0 +1,446 @@
+Description: Deep audit fixes (part 7) for Zend OPcache 7.0.5 (B1-B13).
+ Addresses confirmed findings from Gemini-План аудита кода-20261225-1416.md:
+ - B1 (P0) ZendAccelerator.c: always return ZEND_HASH_APPLY_REMOVE in
+   accel_clean_non_persistent_function() to prevent double-decrement/UAF of
+   uncached Closure objects stored in static class properties.
+ - B2 (P0) Optimizer/zend_optimizer.c, Optimizer/block_pass.c: add
+   zend_optimizer_op2_needs_string_const() to reject folding non-string
+   constants into op2 of method/property/class opcodes.
+ - B3 (P0) Optimizer/zend_optimizer.c: handle ZEND_FREE inside switch blocks
+   with default-before-case identically to ZEND_CASE in replace_tmp_by_const().
+ - B4 (P1) ZendAccelerator.c: also clear ZEND_HANDLE_FD/fd after
+   zend_file_handle_dtor() in persistent_compile_file().
+ - B5 (P1) ZendAccelerator.c: wrap function_table/class_table reverse apply
+   in zend_try/zend_end_try inside zend_accel_fast_shutdown().
+ - B6 (P1) ZendAccelerator.c: add allow_force parameter to accel_is_inactive()
+   and apply backoff on EPERM/!died in kill_all_lockers().
+ - B7 (P1) Optimizer/block_pass.c: protect cfg->loop_cont, check !to->protected
+   in del_source(), check b->protected before merging, guard memcpy length > 0.
+ - B8 (P2) Optimizer/pass1_5.c, Optimizer/pass2.c: avoid LC_NUMERIC-dependent
+   IS_DOUBLE -> IS_STRING folding during compile-time optimization.
+ - B9 (P2) Optimizer/zend_optimizer.c: mutate literal in place in
+   update_op2_const() check_numeric branch to preserve refcount/is_ref and
+   reset hash_value.
+ - B10 (P2) ZendAccelerator.c: save key before compile_and_cache_file() when
+   it still references ZCG(key).
+ - B11 (P2) zend_accelerator_blacklist.c: fix init/shutdown order, skip single
+   overlong regexp entry instead of aborting, check buffer fill length rather
+   than strlen() before discarding overlong lines.
+ - B12 (P2) zend_accelerator_module.c: use double reqs in opcache_get_status()
+   and OnUpdateLongGEZero for revalidate_freq/file_update_protection.
+ - B13 (P2) Optimizer/pass3.c: require IS_TMP_VAR before comparing op1.var to
+   result.var in ZEND_JMPZ_EX/ZEND_JMPNZ_EX folding.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+--- a/Optimizer/block_pass.c	2026-12-25 14:17:14
++++ b/Optimizer/block_pass.c	2026-12-25 14:17:50
+@@ -218,6 +218,7 @@
+ 					START_BLOCK_OP(new_arr[k].cont);
+ 					START_BLOCK_OP(new_arr[k].brk);
+ 					blocks[new_arr[k].start].protected = 1;
++					blocks[new_arr[k].cont].protected = 1;
+ 					blocks[new_arr[k].brk].protected = 1;
+ 				}
+ 			}
+@@ -361,7 +362,7 @@
+ 	zend_block_source **cs = &to->sources;
+ 
+ 	if (to->sources == NULL) {
+-		if (to->start_opline != op_array->opcodes) {
++		if (to->start_opline != op_array->opcodes && !to->protected) {
+ 			to->access = 0;
+ 		}
+ 		return;
+@@ -376,8 +377,8 @@
+ 	}
+ 
+ 	if (to->sources == NULL) {
+-		/* 'to' has no more sources - it's unused, will be stripped (unless entry block) */
+-		if (to->start_opline != op_array->opcodes) {
++		/* 'to' has no more sources - it's unused, will be stripped (unless entry/protected) */
++		if (to->start_opline != op_array->opcodes && !to->protected) {
+ 			to->access = 0;
+ 		}
+ 		return;
+@@ -397,7 +398,7 @@
+ 				/* verify intermediate blocks are dead before overwriting them */
+ 				zend_code_block *b;
+ 				for (b = from_block->next; b && b != to; b = b->next) {
+-					if (b->access) {
++					if (b->access || b->protected) {
+ 						return;
+ 					}
+ 				}
+@@ -704,7 +705,8 @@
+ 
+ 		if (ZEND_OP2_TYPE(opline) == IS_TMP_VAR &&
+ 			VAR_SOURCE(opline->op2) &&
+-			VAR_SOURCE(opline->op2)->opcode == ZEND_PRINT) {
++			VAR_SOURCE(opline->op2)->opcode == ZEND_PRINT &&
++			!zend_optimizer_op2_needs_string_const(opline)) {
+ 			ZEND_OP2_TYPE(opline) = IS_CONST;
+ 			LITERAL_LONG(opline->op2, 1);
+ 		}
+@@ -1234,7 +1236,9 @@
+ 	/* Copy code of reachable blocks into a single buffer */
+ 	while (cur_block) {
+ 		if (cur_block->access) {
+-			memcpy(opline, cur_block->start_opline, cur_block->len * sizeof(zend_op));
++			if (cur_block->len > 0) {
++				memcpy(opline, cur_block->start_opline, cur_block->len * sizeof(zend_op));
++			}
+ 			cur_block->start_opline = opline;
+ 			opline += cur_block->len;
+ 			if (cur_block->len > 0 && (opline - 1)->opcode == ZEND_JMP) {
+--- a/Optimizer/pass1_5.c	2026-12-25 14:17:14
++++ b/Optimizer/pass1_5.c	2026-12-25 14:17:50
+@@ -73,7 +73,8 @@
+ 			if (ZEND_OP1_TYPE(opline) == IS_CONST &&
+ 				opline->extended_value != IS_ARRAY &&
+ 				opline->extended_value != IS_OBJECT &&
+-				opline->extended_value != IS_RESOURCE) {
++				opline->extended_value != IS_RESOURCE &&
++				!(opline->extended_value == IS_STRING && Z_TYPE(ZEND_OP1_LITERAL(opline)) == IS_DOUBLE)) {
+ 				/* cast of constant operand */
+ 				zend_uint tv = ZEND_RESULT(opline).var;		/* temporary variable */
+ 				zval res;
+--- a/Optimizer/pass2.c	2026-12-25 14:17:14
++++ b/Optimizer/pass2.c	2026-12-25 14:17:50
+@@ -61,7 +61,8 @@
+ 
+ 			case ZEND_CONCAT:
+ 				if (ZEND_OP1_TYPE(opline) == IS_CONST) {
+-					if (ZEND_OP1_LITERAL(opline).type != IS_STRING) {
++					if (ZEND_OP1_LITERAL(opline).type != IS_STRING &&
++					    ZEND_OP1_LITERAL(opline).type != IS_DOUBLE) {
+ 						convert_to_string(&ZEND_OP1_LITERAL(opline));
+ 					}
+ 				}
+--- a/Optimizer/pass3.c	2026-12-25 14:17:14
++++ b/Optimizer/pass3.c	2026-12-25 14:17:50
+@@ -262,7 +262,8 @@
+ 					/* convert L: T = JMPZ_EX X,L+1 to T = BOOL(X) */
+ 					/* convert L: T = JMPZ_EX T,L+1 to NOP */
+ 					if (ZEND_OP2(opline).opline_num == opline_num + 1) {
+-						if (ZEND_OP1(opline).var == ZEND_RESULT(opline).var) {
++						if (ZEND_OP1_TYPE(opline) == IS_TMP_VAR &&
++						    ZEND_OP1(opline).var == ZEND_RESULT(opline).var) {
+ 							MAKE_NOP(opline);
+ 						} else {
+ 							opline->opcode = ZEND_BOOL;
+--- a/Optimizer/zend_optimizer.c	2026-12-25 14:17:13
++++ b/Optimizer/zend_optimizer.c	2026-12-25 14:17:50
+@@ -160,6 +160,54 @@
+ 	}
+ }
+ 
++static int zend_optimizer_op2_needs_string_const(const zend_op *opline)
++{
++	switch (opline->opcode) {
++		case ZEND_FETCH_R:
++		case ZEND_FETCH_W:
++		case ZEND_FETCH_RW:
++		case ZEND_FETCH_IS:
++		case ZEND_FETCH_UNSET:
++		case ZEND_FETCH_FUNC_ARG:
++		case ZEND_FETCH_CLASS:
++		case ZEND_INIT_FCALL_BY_NAME:
++		case ZEND_UNSET_VAR:
++		case ZEND_ISSET_ISEMPTY_VAR:
++		case ZEND_ADD_INTERFACE:
++		case ZEND_ADD_TRAIT:
++		case ZEND_INIT_METHOD_CALL:
++		case ZEND_INIT_STATIC_METHOD_CALL:
++		case ZEND_ASSIGN_OBJ:
++		case ZEND_FETCH_OBJ_R:
++		case ZEND_FETCH_OBJ_W:
++		case ZEND_FETCH_OBJ_RW:
++		case ZEND_FETCH_OBJ_IS:
++		case ZEND_FETCH_OBJ_UNSET:
++		case ZEND_FETCH_OBJ_FUNC_ARG:
++		case ZEND_UNSET_OBJ:
++		case ZEND_PRE_INC_OBJ:
++		case ZEND_PRE_DEC_OBJ:
++		case ZEND_POST_INC_OBJ:
++		case ZEND_POST_DEC_OBJ:
++		case ZEND_ISSET_ISEMPTY_PROP_OBJ:
++			return 1;
++		case ZEND_ASSIGN_ADD:
++		case ZEND_ASSIGN_SUB:
++		case ZEND_ASSIGN_MUL:
++		case ZEND_ASSIGN_DIV:
++		case ZEND_ASSIGN_MOD:
++		case ZEND_ASSIGN_SL:
++		case ZEND_ASSIGN_SR:
++		case ZEND_ASSIGN_CONCAT:
++		case ZEND_ASSIGN_BW_OR:
++		case ZEND_ASSIGN_BW_AND:
++		case ZEND_ASSIGN_BW_XOR:
++			return (opline->extended_value == ZEND_ASSIGN_OBJ);
++		default:
++			return 0;
++	}
++}
++
+ static void update_op2_const(zend_op_array *op_array,
+                              zend_op       *opline,
+                              zval          *val TSRMLS_DC)
+@@ -270,9 +318,9 @@
+ 
+ 					ZEND_HANDLE_NUMERIC_EX(Z_STRVAL_P(val), Z_STRLEN_P(val)+1, index, numeric = 1);
+ 					if (numeric) {
+-						zval_dtor(val);
+-						ZVAL_LONG(val, index);
+-						op_array->literals[opline->op2.constant].constant = *val;
++						zval_dtor(&op_array->literals[opline->op2.constant].constant);
++						ZVAL_LONG(&op_array->literals[opline->op2.constant].constant, index);
++						op_array->literals[opline->op2.constant].hash_value = 0;
+ 		        	}
+ 				}
+ 				break;
+@@ -304,15 +352,11 @@
+ 			 * and allows its reuse. The number of ZEND_CASE instructions
+ 			 * usually terminated by ZEND_FREE that finally kills the value.
+ 			 */
+-			if (opline->opcode == ZEND_FREE
++			if (opline->opcode == ZEND_FREE || opline->opcode == ZEND_CASE
+ #if ZEND_EXTENSION_API_NO < PHP_5_3_X_API_NO
+ 					|| opline->opcode == ZEND_SWITCH_FREE
+ #endif
+ 				) {
+-				MAKE_NOP(opline);
+-				zval_dtor(val);
+-				break;
+-			} else if (opline->opcode == ZEND_CASE) {
+ 				zend_op *m, *n;
+ 				int brk = op_array->last_brk_cont;
+ 				zend_bool in_switch = 0;
+@@ -320,7 +364,7 @@
+ 				while (brk--) {
+ 					int b_start = op_array->brk_cont_array[brk].start;
+ 					int b_brk = op_array->brk_cont_array[brk].brk;
+-					if (b_start >= 0 && b_start <= op_idx && b_brk > op_idx &&
++					if (b_start >= 0 && b_start <= op_idx && b_brk >= op_idx &&
+ 						(op_array->opcodes[b_brk].opcode == ZEND_FREE
+ #if ZEND_EXTENSION_API_NO < PHP_5_3_X_API_NO
+ 							|| op_array->opcodes[b_brk].opcode == ZEND_SWITCH_FREE
+@@ -334,11 +378,16 @@
+ 				}
+ 
+ 				if (!in_switch) {
+-					update_op1_const(op_array, opline, val TSRMLS_CC);
++					if (opline->opcode == ZEND_CASE) {
++						update_op1_const(op_array, opline, val TSRMLS_CC);
++					} else {
++						MAKE_NOP(opline);
++						zval_dtor(val);
++					}
+ 					break;
+ 				}
+ 
+-				m = opline;
++				m = op_array->opcodes + op_array->brk_cont_array[brk].start;
+ 				n = op_array->opcodes + op_array->brk_cont_array[brk].brk + 1;
+ 				while (m < n) {
+ 					if (ZEND_OP1_TYPE(m) == IS_TMP_VAR &&
+@@ -374,7 +423,9 @@
+ 
+ 		if (ZEND_OP2_TYPE(opline) == IS_TMP_VAR &&
+ 			ZEND_OP2(opline).var == var) {
+-
++			if (Z_TYPE_P(val) != IS_STRING && zend_optimizer_op2_needs_string_const(opline)) {
++				return 0;
++			}
+ 			update_op2_const(op_array, opline, val TSRMLS_CC);
+ 			/* TMP_VAR may be used only once */
+ 			break;
+--- a/ZendAccelerator.c	2026-12-25 14:17:14
++++ b/ZendAccelerator.c	2026-12-25 14:17:50
+@@ -678,8 +678,9 @@
+ 		while (tries--) {
+ 			if (kill(mem_usage_check->l_pid, SIGKILL)) {
+ 				if (errno == EPERM) {
++					long backoff = ZCG(accel_directives).force_restart_timeout;
+ 					zend_accel_error(ACCEL_LOG_WARNING, "Cannot kill locker %d: %s", mem_usage_check->l_pid, strerror(errno));
+-					ZCSG(force_restart_time) = time(NULL);
++					ZCSG(force_restart_time) = time(NULL) + (backoff > 0 ? backoff : 1);
+ 					return;
+ 				}
+ 				died = 1;
+@@ -699,8 +700,9 @@
+ 			usleep(10000);
+ 		}
+ 		if (!died) {
++			long backoff = ZCG(accel_directives).force_restart_timeout;
+ 			zend_accel_error(ACCEL_LOG_WARNING, "Can't kill %d after 10 tries!", mem_usage_check->l_pid);
+-			ZCSG(force_restart_time) = time(NULL); /* restore forced restart request */
++			ZCSG(force_restart_time) = time(NULL) + (backoff > 0 ? backoff : 1); /* backoff to prevent lock convoy */
+ 			break;
+ 		}
+ 
+@@ -721,7 +723,7 @@
+ }
+ #endif
+ 
+-static inline int accel_is_inactive(TSRMLS_D)
++static inline int accel_is_inactive(int allow_force TSRMLS_DC)
+ {
+ #ifdef ZEND_WIN32
+ 	if (LOCKVAL(mem_usage) == 0) {
+@@ -750,7 +752,7 @@
+ 		return SUCCESS;
+ 	}
+ 
+-	if (ZCG(accel_directives).force_restart_timeout
++	if (allow_force && ZCG(accel_directives).force_restart_timeout > 0
+ 		&& ZCSG(force_restart_time)
+ 		&& time(NULL) >= ZCSG(force_restart_time)) {
+ 		zend_accel_error(ACCEL_LOG_WARNING, "Forced restart at %ld (after %ld seconds), locked by %ld", (long)time(NULL), ZCG(accel_directives).force_restart_timeout, (long)mem_usage_check.l_pid);
+@@ -1789,6 +1791,10 @@
+ 		/* Try and cache the script and assume that it is returned from_shared_memory.
+          * If it isn't compile_and_cache_file() changes the flag to 0
+          */
++		if (!saved_key && key == ZCG(key)) {
++			saved_key = estrndup(key, key_length);
++			key = saved_key;
++		}
+        	from_shared_memory = 0;
+ 		persistent_script = compile_and_cache_file(file_handle, type, key, key_length, &op_array, &from_shared_memory TSRMLS_CC);
+ 		if (saved_key) {
+@@ -1850,6 +1856,9 @@
+ 		if (file_handle->type == ZEND_HANDLE_FP) {
+ 			file_handle->handle.fp = NULL;
+ 			file_handle->type = ZEND_HANDLE_FILENAME;
++		} else if (file_handle->type == ZEND_HANDLE_FD) {
++			file_handle->handle.fd = -1;
++			file_handle->type = ZEND_HANDLE_FILENAME;
+ 		}
+ 		from_shared_memory = 1;
+ 	}
+@@ -2283,12 +2292,12 @@
+ 	if (ZCSG(restart_pending)) {
+ 		zend_shared_alloc_lock(TSRMLS_C);
+ 		if (ZCSG(restart_pending) != 0) { /* check again, to ensure that the cache wasn't already cleaned by another process */
+-			if (accel_is_inactive(TSRMLS_C) == SUCCESS) {
++			if (accel_is_inactive(1 TSRMLS_CC) == SUCCESS) {
+ 				accel_restart_enter(TSRMLS_C);
+ #if defined(__GNUC__)
+ 				__sync_synchronize();
+ #endif
+-				if (accel_is_inactive(TSRMLS_C) != SUCCESS) {
++				if (accel_is_inactive(0 TSRMLS_CC) != SUCCESS) {
+ 					accel_restart_leave(TSRMLS_C);
+ 				} else {
+ 					zend_accel_error(ACCEL_LOG_DEBUG, "Restarting!");
+@@ -2433,12 +2442,11 @@
+ 			accel_fast_hash_destroy(function->op_array.static_variables);
+ 			function->op_array.static_variables = NULL;
+ 		}
+-		/* Safe to return KEEP when refcount is still protected: shutdown_executor()
+-		 * subsequently runs clean_non_persistent_function() (Zend/zend_execute_API.c)
+-		 * which unconditionally removes remaining user functions. */
+-		return (--(*function->op_array.refcount) <= 0) ?
+-			ZEND_HASH_APPLY_REMOVE :
+-			ZEND_HASH_APPLY_KEEP;
++		/* Always remove from EG(function_table) once we decrement refcount (pDestructor
++		 * is NULL during this pass). Returning KEEP for an uncached Closure with
++		 * refcount==2 causes double-decrement / UAF in shutdown_executor(). */
++		--(*function->op_array.refcount);
++		return ZEND_HASH_APPLY_REMOVE;
+ 	}
+ }
+ 
+@@ -2518,11 +2526,15 @@
+ 		zend_hash_init(&EG(symbol_table), 0, NULL, NULL, 0);
+ 		old_destructor = EG(function_table)->pDestructor;
+ 		EG(function_table)->pDestructor = NULL;
+-		zend_hash_reverse_apply(EG(function_table), (apply_func_t) accel_clean_non_persistent_function TSRMLS_CC);
++		zend_try {
++			zend_hash_reverse_apply(EG(function_table), (apply_func_t) accel_clean_non_persistent_function TSRMLS_CC);
++		} zend_end_try();
+ 		EG(function_table)->pDestructor = old_destructor;
+ 		old_destructor = EG(class_table)->pDestructor;
+ 		EG(class_table)->pDestructor = NULL;
+-		zend_hash_reverse_apply(EG(class_table), (apply_func_t) accel_clean_non_persistent_class TSRMLS_CC);
++		zend_try {
++			zend_hash_reverse_apply(EG(class_table), (apply_func_t) accel_clean_non_persistent_class TSRMLS_CC);
++		} zend_end_try();
+ 		EG(class_table)->pDestructor = old_destructor;
+ 		old_destructor = EG(zend_constants)->pDestructor;
+ 		EG(zend_constants)->pDestructor = NULL;
+--- a/zend_accelerator_blacklist.c	2026-12-25 14:17:14
++++ b/zend_accelerator_blacklist.c	2026-12-25 14:17:50
+@@ -59,13 +59,13 @@
+ 
+ void zend_accel_blacklist_init(zend_blacklist *blacklist)
+ {
+-	blacklist->pos = 0;
+-	blacklist->size = ZEND_BLACKLIST_BLOCK_SIZE;
+-
+ 	if (blacklist->entries != NULL) {
+ 		zend_accel_blacklist_shutdown(blacklist);
+ 	}
+ 
++	blacklist->pos = 0;
++	blacklist->size = ZEND_BLACKLIST_BLOCK_SIZE;
++
+ 	blacklist->entries = (zend_blacklist_entry *) calloc(sizeof(zend_blacklist_entry), blacklist->size);
+ 	if (!blacklist->entries) {
+ 		zend_accel_error(ACCEL_LOG_FATAL, "Blacklist initialization: no memory\n");
+@@ -178,7 +178,9 @@
+ 			if (*c) {
+ 				if (!backtrack) {
+ 					zend_accel_error(ACCEL_LOG_WARNING, "Too long blacklist entry\n");
+-					return;
++					i++;
++					p = regexp + 2;
++					continue;
+ 				}
+ 				p = backtrack;
+ 			} else {
+@@ -283,7 +285,7 @@
+ 	while (fgets(buf, MAXPATHLEN, fp) != NULL) {
+ 		char *path_dup, *pbuf;
+ 		path_length = strlen(buf);
+-		if (path_length > 0 && buf[path_length - 1] != '\n' && !feof(fp)) {
++		if (path_length == MAXPATHLEN - 1 && buf[path_length - 1] != '\n' && !feof(fp)) {
+ 			int ch;
+ 			while ((ch = fgetc(fp)) != '\n' && ch != EOF) {
+ 			}
+--- a/zend_accelerator_module.c	2026-12-25 14:17:14
++++ b/zend_accelerator_module.c	2026-12-25 14:17:50
+@@ -328,8 +328,8 @@
+ 	STD_PHP_INI_ENTRY("opcache.max_wasted_percentage" , "5"   , PHP_INI_SYSTEM, OnUpdateMaxWastedPercentage,	 accel_directives.max_wasted_percentage,     zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.consistency_checks"    , "0"   , PHP_INI_ALL   , OnUpdateLong,	             accel_directives.consistency_checks,        zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.force_restart_timeout" , "180" , PHP_INI_SYSTEM, OnUpdateLong,	             accel_directives.force_restart_timeout,     zend_accel_globals, accel_globals)
+-	STD_PHP_INI_ENTRY("opcache.revalidate_freq"       , "2"   , PHP_INI_ALL   , OnUpdateLong,	             accel_directives.revalidate_freq,           zend_accel_globals, accel_globals)
+-	STD_PHP_INI_ENTRY("opcache.file_update_protection", "2"   , PHP_INI_ALL   , OnUpdateLong,                accel_directives.file_update_protection,    zend_accel_globals, accel_globals)
++	STD_PHP_INI_ENTRY("opcache.revalidate_freq"       , "2"   , PHP_INI_ALL   , OnUpdateLongGEZero,	         accel_directives.revalidate_freq,           zend_accel_globals, accel_globals)
++	STD_PHP_INI_ENTRY("opcache.file_update_protection", "2"   , PHP_INI_ALL   , OnUpdateLongGEZero,          accel_directives.file_update_protection,    zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.preferred_memory_model", ""    , PHP_INI_SYSTEM, OnUpdateStringUnempty,       accel_directives.memory_model,              zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.blacklist_filename"    , ""    , PHP_INI_SYSTEM, OnUpdateString,	             accel_directives.user_blacklist_filename,   zend_accel_globals, accel_globals)
+ 	STD_PHP_INI_ENTRY("opcache.max_file_size"         , "0"   , PHP_INI_SYSTEM, OnUpdateLong,	             accel_directives.max_file_size,             zend_accel_globals, accel_globals)
+@@ -653,7 +653,7 @@
+    Obtain statistics information regarding code acceleration */
+ static ZEND_FUNCTION(opcache_get_status)
+ {
+-	long reqs;
++	double reqs;
+ 	zval *memory_usage,*statistics,*scripts;
+ 	zend_bool fetch_scripts = 1;
+ 
+@@ -717,9 +717,9 @@
+ 	add_assoc_long(statistics, "manual_restarts", ZCSG(manual_restarts));
+ 	add_assoc_long(statistics, "misses", ZSMMG(memory_exhausted)?ZCSG(misses):ZCSG(misses)-ZCSG(blacklist_misses));
+ 	add_assoc_long(statistics, "blacklist_misses", ZCSG(blacklist_misses));
+-	reqs = ZCSG(hits)+ZCSG(misses);
+-	add_assoc_double(statistics, "blacklist_miss_ratio", reqs?(((double) ZCSG(blacklist_misses))/reqs)*100.0:0);
+-	add_assoc_double(statistics, "opcache_hit_rate", reqs?(((double) ZCSG(hits))/reqs)*100.0:0);
++	reqs = (double)ZCSG(hits) + (double)ZCSG(misses);
++	add_assoc_double(statistics, "blacklist_miss_ratio", (reqs > 0.0) ? (((double) ZCSG(blacklist_misses)) / reqs) * 100.0 : 0);
++	add_assoc_double(statistics, "opcache_hit_rate", (reqs > 0.0) ? (((double) ZCSG(hits)) / reqs) * 100.0 : 0);
+ 	add_assoc_zval(return_value, "opcache_statistics", statistics);
+ 
+ 	if (fetch_scripts) {

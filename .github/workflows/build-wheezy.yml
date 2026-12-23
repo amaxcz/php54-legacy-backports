@@ -1,0 +1,127 @@
+name: Build Wheezy Packages (debootstrap)
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-wheezy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Derive shared package stamp from commit time
+        id: package-stamp
+        run: |
+          commit_epoch=$(git -C repo show -s --format=%ct "$GITHUB_SHA")
+          stamp=$(date -u -d "@$commit_epoch" +%Y%m%d.%H%M)
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+
+      - name: Read pinned upstream tarballs revision
+        id: upstream
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+          [ "${#sha}" -eq 40 ]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout upstream-tarballs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.upstream.outputs.sha }}
+          path: tarballs
+
+      - name: Verify historical Debian archive and start local APT proxy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debootstrap debian-archive-keyring gnupg
+          nohup python3 repo/scripts/serve_legacy_archive.py wheezy "$RUNNER_TEMP/archive.gpg" \
+            > "$RUNNER_TEMP/archive.log" 2>&1 < /dev/null &
+          archive_pid=$!
+          for attempt in {1..45}; do
+            if curl -fsS http://127.0.0.1:17822/ready > /dev/null 2>&1; then
+              exit 0
+            fi
+            if ! kill -0 "$archive_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/archive.log"
+          exit 1
+
+      - name: Bootstrap Wheezy chroot and build PHP 5.4.45
+        run: |
+          sudo mkdir -p /srv/wheezy
+          sudo debootstrap --arch=amd64 --variant=buildd --force-check-gpg \
+            --keyring="$RUNNER_TEMP/archive.gpg" wheezy /srv/wheezy http://127.0.0.1:17822/debian/
+          sudo install -m 0644 "$RUNNER_TEMP/archive.gpg" /srv/wheezy/etc/apt/trusted.gpg
+          sudo tee /srv/wheezy/etc/apt/sources.list >/dev/null << 'EOF'
+          deb http://127.0.0.1:17822/debian/ wheezy main
+          deb http://127.0.0.1:17822/debian-security/ wheezy/updates main
+          EOF
+          sudo tee /srv/wheezy/etc/apt/apt.conf.d/99archive >/dev/null << 'EOF'
+          Acquire::Check-Valid-Until "false";
+          EOF
+          sudo tee /srv/wheezy/usr/sbin/policy-rc.d >/dev/null << 'EOF'
+          #!/bin/sh
+          exit 101
+          EOF
+          sudo chmod +x /srv/wheezy/usr/sbin/policy-rc.d
+          sudo mount --bind /proc /srv/wheezy/proc
+          sudo mount --bind /sys /srv/wheezy/sys
+          sudo mount --bind /dev /srv/wheezy/dev
+          sudo mount --bind /dev/pts /srv/wheezy/dev/pts
+          sudo chroot /srv/wheezy apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive chroot /srv/wheezy apt-get install -y --no-install-recommends \
+            apache2-prefork-dev autoconf automake1.11 bison chrpath debhelper dpkg-dev fakeroot \
+            flex freetds-dev hardening-wrapper lemon libapr1-dev libbz2-dev libc-client2007e-dev \
+            libcurl4-openssl-dev libdb-dev libenchant-dev libevent-dev libexpat1-dev libfreetype6-dev \
+            libgcrypt11-dev libgd2-xpm-dev libgmp-dev libgmp3-dev libicu-dev libjpeg8-dev \
+            libkrb5-dev libldap2-dev libltdl-dev libmagic-dev libmcrypt-dev libmhash-dev \
+            libmysqlclient-dev libonig-dev libpcre3-dev libpng12-dev libpq-dev libpspell-dev \
+            libqdbm-dev librecode-dev libsasl2-dev libsnmp-dev libsqlite3-dev libssl-dev \
+            libt1-dev libtidy-dev libtool libvpx-dev libxml2-dev libxmlrpc-epi-dev libxmltok1-dev \
+            libxpm-dev libxslt1-dev locales-all lsof mysql-server net-tools netbase netcat-traditional \
+            patch perl pkg-config procps python quilt re2c shtool unixodbc-dev xz-utils zlib1g-dev \
+            firebird-dev
+
+          sudo mkdir -p /srv/wheezy/build/repo /srv/wheezy/build/tarballs /srv/wheezy/build/dist
+          sudo mount --bind "${PWD}/repo" /srv/wheezy/build/repo
+          sudo mount --bind "${PWD}/tarballs" /srv/wheezy/build/tarballs
+          mkdir -p "${PWD}/dist"
+          sudo mount --bind "${PWD}/dist" /srv/wheezy/build/dist
+          chmod +x "${PWD}/repo/scripts/"*.sh
+
+          BUILD_STAMP="${{ steps.package-stamp.outputs.stamp }}"
+          sudo chroot /srv/wheezy /usr/bin/env BUILD_STAMP="$BUILD_STAMP" \
+            /build/repo/scripts/build_wheezy.sh /build/repo /build/tarballs /build/dist
+
+          sudo umount /srv/wheezy/build/dist /srv/wheezy/build/tarballs /srv/wheezy/build/repo
+          sudo umount /srv/wheezy/dev/pts /srv/wheezy/dev /srv/wheezy/sys /srv/wheezy/proc
+
+      - name: Check PHPT results against baseline
+        run: python3 repo/scripts/check_phpt_baseline.py dist/phpt-results.txt repo/tests/phpt-baseline.txt
+
+      - name: Upload Wheezy packages and PHPT log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wheezy-php54-packages
+          path: |
+            dist/*.deb
+            dist/*.changes
+            dist/SHA256SUMS
+            dist/phpt-results.txt
+            dist/phpt-results.txt
+          if-no-files-found: error

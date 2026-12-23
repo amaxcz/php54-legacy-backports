@@ -1,0 +1,63 @@
+# Publishes checksum-verified Wheezy and Precise GitHub Releases.
+name: Publish GitHub Releases (Wheezy & Precise)
+
+on:
+  workflow_dispatch:
+    inputs:
+      wheezy_run_id:
+        description: "build-wheezy.yml run ID containing wheezy-php54-packages"
+        required: true
+        type: string
+      precise_run_id:
+        description: "Optional build-precise.yml run ID containing precise-php54-packages"
+        required: false
+        type: string
+      tag_suffix:
+        description: "Release version suffix (e.g. 5.4.45-1+amaxcz.20261224.0145)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-releases:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download and verify build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHEEZY_RUN: ${{ inputs.wheezy_run_id }}
+          PRECISE_RUN: ${{ inputs.precise_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/wheezy
+          gh run download "$WHEEZY_RUN" -R "$GITHUB_REPOSITORY" -n wheezy-php54-packages -D dist/wheezy
+          (cd dist/wheezy && sha256sum -c SHA256SUMS)
+          if [ -n "$PRECISE_RUN" ]; then
+            mkdir -p dist/precise
+            gh run download "$PRECISE_RUN" -R "$GITHUB_REPOSITORY" -n precise-php54-packages -D dist/precise
+            (cd dist/precise && sha256sum -c SHA256SUMS)
+          fi
+
+      - name: Publish Wheezy (and optional Precise) GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_SUFFIX: ${{ inputs.tag_suffix }}
+          PRECISE_RUN: ${{ inputs.precise_run_id }}
+        run: |
+          set -euo pipefail
+          TAG_SAFE="${TAG_SUFFIX//+/.}"
+          gh release create "wheezy-${TAG_SAFE}" dist/wheezy/*.deb dist/wheezy/*.changes dist/wheezy/SHA256SUMS \
+            -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "PHP 5.4.45 Wheezy (${TAG_SUFFIX})" \
+            --notes "Verified Debian 7 Wheezy build of PHP 5.4.45 (default system OpenSSL 1.0)."
+          if [ -n "$PRECISE_RUN" ]; then
+            gh release create "precise-${TAG_SAFE}" dist/precise/*.deb dist/precise/*.changes dist/precise/SHA256SUMS \
+              -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "PHP 5.4.45 Precise (${TAG_SUFFIX})" \
+              --notes "Verified Ubuntu 12.04 Precise build of PHP 5.4.45 (default system OpenSSL 1.0)."
+          fi

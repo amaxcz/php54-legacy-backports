@@ -1,0 +1,241 @@
+Description: Fix TSan data races and empty lock prototypes in APCu 4.0.11.
+ Use atomic reads for ref_count/nhits/atime (fixing missing acquire edges
+ between apc_cache_release() and apc_cache_remove_slot()/apc_cache_gc()
+ that TSan flagged as data races and potential premature SMA reuse),
+ atomic relaxed store for slot->atime under RLOCK in apc_cache_find(),
+ and hold APC_LOCK across the full check-and-update of header->lastkey
+ in apc_cache_defense() (moving apc_debug() outside the lock). Also
+ give apc_lock_init()/apc_lock_cleanup() explicit (void) prototypes to
+ match their zero-argument definitions and call sites.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr apcu-4.0.11.orig/apc_cache.c apcu-4.0.11/apc_cache.c
+--- a/apc_cache.c	2026-12-26 17:27:32
++++ b/apc_cache.c	2026-12-26 17:28:40
+@@ -176,7 +176,7 @@
+ 		cache->header->nentries--;
+ 	
+ 	/* remove if there are no references */
+-    if (dead->value->ref_count <= 0) {
++    if (ATOMIC_READ(cache, dead->value->ref_count) <= 0) {
+         free_slot(dead TSRMLS_CC);
+     } else {
+ 		/* add to gc if there are still refs */
+@@ -206,11 +206,11 @@
+ 			time_t now = time(0);
+ 			time_t gc_sec = cache->gc_ttl ? (now - (*slot)->dtime) : 0;
+ 
+-			if (!(*slot)->value->ref_count || gc_sec > (time_t)cache->gc_ttl) {
++			if (!ATOMIC_READ(cache, (*slot)->value->ref_count) || gc_sec > (time_t)cache->gc_ttl) {
+                 apc_cache_slot_t* dead = *slot;
+ 
+ 				/* good ol' whining */
+-			    if (dead->value->ref_count > 0) {
++			    if (ATOMIC_READ(cache, dead->value->ref_count) > 0) {
+ 			        apc_debug(
+ 						"GC cache entry '%s' was on gc-list for %d seconds" TSRMLS_CC, 
+ 						dead->key.str, gc_sec
+@@ -887,7 +887,7 @@
+ 				/* Otherwise we are fine, increase counters and return the cache entry */
+ 		        ATOMIC_INC(cache, (*slot)->nhits);
+ 		        ATOMIC_INC(cache, (*slot)->value->ref_count);
+-		        (*slot)->atime = t;
++		        ATOMIC_STORE(cache, (*slot)->atime, t);
+ 
+ 				/* unlock header */
+ 				APC_RUNLOCK(cache->header);
+@@ -1559,12 +1559,12 @@
+     add_assoc_stringl(link, "info", (char*) p->key.str, p->key.len-1, 1);
+     add_assoc_long(link, "ttl", (long)p->value->ttl);
+ 
+-    add_assoc_double(link, "num_hits", (double)p->nhits);
++    add_assoc_double(link, "num_hits", (double)ATOMIC_READ(cache, p->nhits));
+     add_assoc_long(link, "mtime", p->key.mtime);
+     add_assoc_long(link, "creation_time", p->ctime);
+     add_assoc_long(link, "deletion_time", p->dtime);
+-    add_assoc_long(link, "access_time", p->atime);
+-    add_assoc_long(link, "ref_count", p->value->ref_count);
++    add_assoc_long(link, "access_time", ATOMIC_READ(cache, p->atime));
++    add_assoc_long(link, "ref_count", ATOMIC_READ(cache, p->value->ref_count));
+     add_assoc_long(link, "mem_size", p->value->mem_size);
+ 
+     return link;
+@@ -1685,13 +1685,13 @@
+ 	    if ((h == (*slot)->key.h) && ((*slot)->key.len == keylen) && !memcmp((*slot)->key.str, strkey, keylen)) {
+             array_init(stat);
+             
+-            add_assoc_long(stat, "hits",  (*slot)->nhits);
+-            add_assoc_long(stat, "access_time", (*slot)->atime);
++            add_assoc_long(stat, "hits",  ATOMIC_READ(cache, (*slot)->nhits));
++            add_assoc_long(stat, "access_time", ATOMIC_READ(cache, (*slot)->atime));
+             add_assoc_long(stat, "mtime", (*slot)->key.mtime);
+             add_assoc_long(stat, "creation_time", (*slot)->ctime);
+             add_assoc_long(stat, "deletion_time", (*slot)->dtime);
+ 	        add_assoc_long(stat, "ttl",   (*slot)->value->ttl);
+-	        add_assoc_long(stat, "refs",  (*slot)->value->ref_count);
++	        add_assoc_long(stat, "refs",  ATOMIC_READ(cache, (*slot)->value->ref_count));
+ 	        
+ 	        break;
+ 	    }
+@@ -1735,17 +1735,13 @@
+ 		apc_cache_key_t *last = &cache->header->lastkey;
+ 
+ 		/* check the hash and length match */
++		APC_LOCK(cache->header);
+ 		if(last->h == key->h && last->len == key->len &&
+ 		   last->mtime == key->mtime &&
+ 		   FROM_DIFFERENT_THREAD(last)) {
+-
+-		    /* potential cache slam */
+-		    apc_debug(
+-				"Potential cache slam averted for key '%s'" TSRMLS_CC, key->str);
+ 		    result = 1;
+ 		} else {
+ 			/* sets enough information for an educated guess, but is not exact */
+-			APC_LOCK(cache->header);
+ 			last->h = key->h;
+ 			last->len = key->len;
+ 			last->mtime = key->mtime;
+@@ -1756,7 +1752,13 @@
+ #else
+ 			last->owner = getpid();
+ #endif
+-			APC_UNLOCK(cache->header);
++		}
++		APC_UNLOCK(cache->header);
++
++		if (result) {
++		    /* potential cache slam */
++		    apc_debug(
++				"Potential cache slam averted for key '%s'" TSRMLS_CC, key->str);
+ 		}
+ 	}
+ 
+diff -uNr apcu-4.0.11.orig/apc_iterator.c apcu-4.0.11/apc_iterator.c
+--- a/apc_iterator.c	2026-12-26 17:27:32
++++ b/apc_iterator.c	2026-12-26 17:28:40
+@@ -63,7 +63,7 @@
+         add_assoc_zval(item->value, "value", zvalue);
+     }
+     if (APC_ITER_NUM_HITS & iterator->format) {
+-        add_assoc_long(item->value, "num_hits", slot->nhits);
++        add_assoc_long(item->value, "num_hits", ATOMIC_READ(apc_user_cache, slot->nhits));
+     }
+     if (APC_ITER_MTIME & iterator->format) {
+         add_assoc_long(item->value, "mtime", slot->key.mtime);
+@@ -75,10 +75,10 @@
+         add_assoc_long(item->value, "deletion_time", slot->dtime);
+     }
+     if (APC_ITER_ATIME & iterator->format) {
+-        add_assoc_long(item->value, "access_time", slot->atime);
++        add_assoc_long(item->value, "access_time", ATOMIC_READ(apc_user_cache, slot->atime));
+     }
+     if (APC_ITER_REFCOUNT & iterator->format) {
+-        add_assoc_long(item->value, "ref_count", slot->value->ref_count);
++        add_assoc_long(item->value, "ref_count", ATOMIC_READ(apc_user_cache, slot->value->ref_count));
+     }
+     if (APC_ITER_MEM_SIZE & iterator->format) {
+         add_assoc_long(item->value, "mem_size", slot->value->mem_size);
+diff -uNr apcu-4.0.11.orig/apc_lock.c apcu-4.0.11/apc_lock.c
+--- a/apc_lock.c	2026-12-26 17:27:32
++++ b/apc_lock.c	2026-12-26 17:28:40
+@@ -104,7 +104,7 @@
+ #endif /* }}} */
+ 
+ /* {{{ Initialize the global lock attributes */
+-PHP_APCU_API zend_bool apc_lock_init() {
++PHP_APCU_API zend_bool apc_lock_init(void) {
+ #ifndef PHP_WIN32
+ 	if (apc_lock_ready)
+ 		return 1;
+@@ -137,7 +137,7 @@
+ } /* }}} */
+ 
+ /* {{{ Cleanup attributes and statics */
+-PHP_APCU_API void apc_lock_cleanup() {
++PHP_APCU_API void apc_lock_cleanup(void) {
+ #ifndef PHP_WIN32
+ 	if (!apc_lock_ready)
+ 		return;
+diff -uNr apcu-4.0.11.orig/apc_lock_api.h apcu-4.0.11/apc_lock_api.h
+--- a/apc_lock_api.h	2026-12-26 17:27:32
++++ b/apc_lock_api.h	2026-12-26 17:28:40
+@@ -69,8 +69,8 @@
+ 	apc_lock_cleanup destroys those attributes
+   This saves us from having to create and destroy attributes for
+   every lock we use at runtime */
+-PHP_APCU_API zend_bool apc_lock_init();
+-PHP_APCU_API void      apc_lock_cleanup();
++PHP_APCU_API zend_bool apc_lock_init(void);
++PHP_APCU_API void      apc_lock_cleanup(void);
+ /*
+   The following functions should be self explanitory:
+ */
+@@ -105,9 +105,17 @@
+ # ifdef PHP_WIN32
+ #  define ATOMIC_INC(c, a) InterlockedIncrement(&a)
+ #  define ATOMIC_DEC(c, a) InterlockedDecrement(&a)
++#  define ATOMIC_READ(c, a) InterlockedExchangeAdd((LONG *)&(a), 0)
++#  define ATOMIC_STORE(c, a, v) InterlockedExchange((LONG *)&(a), (LONG)(v))
+ # else
+ #  define ATOMIC_INC(c, a) __sync_add_and_fetch(&a, 1)
+ #  define ATOMIC_DEC(c, a) __sync_sub_and_fetch(&a, 1)
++#  define ATOMIC_READ(c, a) __sync_fetch_and_add(&(a), 0)
++#  if defined(__ATOMIC_RELAXED)
++#   define ATOMIC_STORE(c, a, v) __atomic_store_n(&(a), (v), __ATOMIC_RELAXED)
++#  else
++#   define ATOMIC_STORE(c, a, v) do { (a) = (v); } while(0)
++#  endif
+ # endif
+ #elif defined(APC_LOCK_RECURSIVE)
+ # define ATOMIC_INC(c, a) do { \
+@@ -122,9 +130,17 @@
+ 		apc_lock_wunlock(&(c)->header->lock); \
+ 	} \
+ } while(0)
++# define ATOMIC_READ(c, a) (a)
++# define ATOMIC_STORE(c, a, v) do { (a) = (v); } while(0)
+ #elif defined(HAVE_ATOMIC_OPERATIONS)
+ # define ATOMIC_INC(c, a) __sync_add_and_fetch(&a, 1)
+ # define ATOMIC_DEC(c, a) __sync_sub_and_fetch(&a, 1)
++# define ATOMIC_READ(c, a) __sync_fetch_and_add(&(a), 0)
++# if defined(__ATOMIC_RELAXED)
++#  define ATOMIC_STORE(c, a, v) __atomic_store_n(&(a), (v), __ATOMIC_RELAXED)
++# else
++#  define ATOMIC_STORE(c, a, v) do { (a) = (v); } while(0)
++# endif
+ #else
+ # define ATOMIC_INC(c, a) do { \
+ 	if (apc_lock_wlock(&(c)->header->lock)) { \
+@@ -138,6 +154,8 @@
+ 		apc_lock_wunlock(&(c)->header->lock); \
+ 	} \
+ } while(0)
++# define ATOMIC_READ(c, a) (a)
++# define ATOMIC_STORE(c, a, v) do { (a) = (v); } while(0)
+ #endif
+ 
+ #endif
+diff -uNr apcu-4.0.11.orig/php_apc.c apcu-4.0.11/php_apc.c
+--- a/php_apc.c	2026-12-26 17:27:32
++++ b/php_apc.c	2026-12-26 17:28:40
+@@ -265,7 +265,7 @@
+     REGISTER_INI_ENTRIES();
+ 
+ 	/* locks initialized regardless of settings */
+-	apc_lock_init(TSRMLS_C);
++	apc_lock_init();
+ 	
+     /* Disable APC in cli mode unless overridden by apc.enable_cli */
+     if (!APCG(enable_cli) && !strcmp(sapi_module.name, "cli")) {
+@@ -376,7 +376,7 @@
+ static PHP_MSHUTDOWN_FUNCTION(apcu)
+ {
+ 	/* locks shutdown regardless of settings */
+-	apc_lock_cleanup(TSRMLS_C);
++	apc_lock_cleanup();
+ 
+ 	/* only shut down if APC is enabled */
+     if (APCG(enabled)) {

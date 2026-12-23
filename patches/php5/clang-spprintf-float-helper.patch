@@ -1,0 +1,46 @@
+Description: Silence Clang -Wformat warnings on PHP's custom %.*H spprintf calls
+ Use local #pragma clang diagnostic push/pop around the two %.*H callers
+ (ext/pdo/pdo_stmt.c, ext/standard/var.c) without adding any PHPAPI symbol
+ or weakening PHP_ATTRIBUTE_FORMAT(printf, 3, 4) on spprintf().
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/ext/pdo/pdo_stmt.c
++++ b/ext/pdo/pdo_stmt.c
+@@ -320,7 +320,15 @@
+ 	if (PDO_PARAM_TYPE(param->param_type) == PDO_PARAM_STR && param->max_value_len <= 0 && ! ZVAL_IS_NULL(param->parameter)) {
+ 		if (Z_TYPE_P(param->parameter) == IS_DOUBLE) {
+ 			char *p;
++#if defined(__clang__)
++# pragma clang diagnostic push
++# pragma clang diagnostic ignored "-Wformat-invalid-specifier"
++# pragma clang diagnostic ignored "-Wformat-extra-args"
++#endif
+ 			int len = spprintf(&p, 0, "%.*H", (int) EG(precision), Z_DVAL_P(param->parameter));
++#if defined(__clang__)
++# pragma clang diagnostic pop
++#endif
+ 			ZVAL_STRINGL(param->parameter, p, len, 0);
+ 		} else {
+ 			convert_to_string(param->parameter);
+--- a/ext/standard/var.c
++++ b/ext/standard/var.c
+@@ -436,7 +436,15 @@
+ 		smart_str_append_long(buf, Z_LVAL_PP(struc));
+ 		break;
+ 	case IS_DOUBLE:
+-		tmp_len = spprintf(&tmp_str, 0,"%.*H", PG(serialize_precision), Z_DVAL_PP(struc));
++#if defined(__clang__)
++# pragma clang diagnostic push
++# pragma clang diagnostic ignored "-Wformat-invalid-specifier"
++# pragma clang diagnostic ignored "-Wformat-extra-args"
++#endif
++		tmp_len = spprintf(&tmp_str, 0, "%.*H", PG(serialize_precision), Z_DVAL_PP(struc));
++#if defined(__clang__)
++# pragma clang diagnostic pop
++#endif
+ 		smart_str_appendl(buf, tmp_str, tmp_len);
+ 		efree(tmp_str);
+ 		break;

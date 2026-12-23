@@ -1,0 +1,33 @@
+Description: Deep audit fixes (part 14) for zendopcache 7.0.5
+ - zend_accelerator_util_funcs.c: add TSRMLS_DC to is_not_internal_function()
+   so its signature matches apply_func_t passed to zend_hash_apply() under ZTS.
+ - Optimizer/zend_optimizer.c: use while instead of if in
+   zend_optimizer_add_literal() when growing CG(context).literals_size so
+   op_array->literals can never remain under-allocated.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+--- a/Optimizer/zend_optimizer.c	2026-12-26 12:27:15
++++ b/Optimizer/zend_optimizer.c	2026-12-26 12:27:17
+@@ -63,7 +63,7 @@
+ {
+ 	int i = op_array->last_literal;
+ 	op_array->last_literal++;
+-	if (i >= CG(context).literals_size) {
++	while (i >= CG(context).literals_size) {
+ 		CG(context).literals_size += 16; /* FIXME */
+ 		op_array->literals = (zend_literal*)erealloc(op_array->literals, CG(context).literals_size * sizeof(zend_literal));
+ 	}
+--- a/zend_accelerator_util_funcs.c	2026-12-26 12:27:16
++++ b/zend_accelerator_util_funcs.c	2026-12-26 12:27:17
+@@ -153,7 +153,7 @@
+ 	efree(persistent_script);
+ }
+ 
+-static int is_not_internal_function(zend_function *function)
++static int is_not_internal_function(zend_function *function TSRMLS_DC)
+ {
+ 	return(function->type != ZEND_INTERNAL_FUNCTION);
+ }

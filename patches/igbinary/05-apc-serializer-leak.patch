@@ -1,0 +1,45 @@
+Description: Fix 32-byte zval leak in bundled apc_serializer.h.
+ apc_register_serializer() called ALLOC_INIT_ZVAL(apc_magic_constant)
+ and only zval_dtor() on exit, leaking the 32-byte zval struct itself
+ (caught by Valgrind memcheck). Stack-allocate zval apc_magic_constant
+ with INIT_ZVAL() to match APCu's own apc_serializer.h.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr igbinary-2.0.8.orig/src/php5/apc_serializer.h igbinary-2.0.8/src/php5/apc_serializer.h
+--- a/src/php5/apc_serializer.h	2018-10-20 17:03:39
++++ b/src/php5/apc_serializer.h	2026-12-26 17:43:48
+@@ -55,22 +55,21 @@
+                                     apc_unserialize_t unserialize,
+                                     void *config TSRMLS_DC)
+ {
+-    zval *apc_magic_constant = NULL;
++    zval apc_magic_constant;
+     (void)config;
+ 
+-    ALLOC_INIT_ZVAL(apc_magic_constant);
++    INIT_ZVAL(apc_magic_constant);
+ 
+-    if (zend_get_constant(APC_SERIALIZER_CONSTANT, sizeof(APC_SERIALIZER_CONSTANT) - 1, apc_magic_constant TSRMLS_CC)) {
+-        if (apc_magic_constant) {
+-            apc_register_serializer_t register_func = (apc_register_serializer_t)(Z_LVAL_P(apc_magic_constant));
+-            if (register_func) {
+-                zval_dtor(apc_magic_constant);
+-                return register_func(name, serialize, unserialize, NULL TSRMLS_CC);
+-           }
+-       }
++    if (zend_get_constant(APC_SERIALIZER_CONSTANT, sizeof(APC_SERIALIZER_CONSTANT) - 1, &apc_magic_constant TSRMLS_CC)) {
++        apc_register_serializer_t register_func = (apc_register_serializer_t)(Z_LVAL(apc_magic_constant));
++        zval_dtor(&apc_magic_constant);
++        if (register_func) {
++            return register_func(name, serialize, unserialize, NULL TSRMLS_CC);
++        }
++        return 0;
+     }
+ 
+-    zval_dtor(apc_magic_constant);
++    zval_dtor(&apc_magic_constant);
+ 
+     return 0;
+ }

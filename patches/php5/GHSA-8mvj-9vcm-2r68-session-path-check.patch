@@ -1,0 +1,19 @@
+Description: Validate session key inside ps_files_path_create() (GHSA-8mvj-9vcm-2r68).
+ Defense-in-depth check matching ps_files_open(): reject invalid session keys
+ directly in ps_files_path_create() before building the session file path.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr orig/ext/session/mod_files.c new/ext/session/mod_files.c
+--- a/ext/session/mod_files.c	2015-09-01 22:09:37
++++ b/ext/session/mod_files.c	2026-12-26 18:26:19
+@@ -110,7 +110,7 @@
+ 	int n;
+ 
+ 	key_len = strlen(key);
+-	if (key_len <= data->dirdepth ||
++	if (!ps_files_valid_key(key) || key_len <= data->dirdepth ||
+ 		buflen < (strlen(data->basedir) + 2 * data->dirdepth + key_len + 5 + sizeof(FILE_PREFIX))) {
+ 		return NULL;
+ 	}

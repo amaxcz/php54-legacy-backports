@@ -1,0 +1,124 @@
+Description: Fix zlib globals_ctor function pointer type and const/float/sign warnings
+ - ext/zlib/zlib.c: declare zm_globals_ctor_zlib with void * parameter to match
+   zend_module_entry.globals_ctor (fixes Clang 18
+   -Wincompatible-function-pointer-types build error and ZTS/non-ZTS UB).
+ - ext/openssl/xp_ssl.c: make SSL_METHOD *method const (6 warnings).
+ - ext/xsl/xsltprocessor.c: make curclass_name const char * (1 warning).
+ - ext/wddx/wddx.c, ext/wddx/php_wddx_api.h: make key char * for
+   zend_hash_get_current_key_ex(), keep class_name/prop_name const char * for
+   zend_unmangle_property_name(), make php_wddx_serialize_var() name const
+   char *, and fix php_escape_html_entities()/php_base64_decode() pointer signs.
+ - ext/mysqlnd/mysqlnd_ps_codec.c: explicitly cast LONG_MAX/LONG_MIN to double.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/ext/zlib/zlib.c
++++ b/ext/zlib/zlib.c
+@@ -1013,8 +1013,9 @@
+ /* }}} */
+ 
+ /* {{{ ZEND_MODULE_GLOBALS_CTOR */
+-static ZEND_MODULE_GLOBALS_CTOR_D(zlib)
++static void ZEND_MODULE_GLOBALS_CTOR_N(zlib)(void *global TSRMLS_DC)
+ {
++	zend_zlib_globals *zlib_globals = (zend_zlib_globals *)global;
+ 	zlib_globals->ob_gzhandler = NULL;
+     zlib_globals->handler_registered = 0;
+ }
+--- a/ext/openssl/xp_ssl.c
++++ b/ext/openssl/xp_ssl.c
+@@ -309,7 +309,7 @@
+ 		php_stream_xport_crypto_param *cparam
+ 		TSRMLS_DC)
+ {
+-	SSL_METHOD *method;
++	const SSL_METHOD *method;
+ 	long ssl_ctx_options = SSL_OP_ALL;
+ 	
+ 	if (sslsock->ssl_handle) {
+--- a/ext/xsl/xsltprocessor.c
++++ b/ext/xsl/xsltprocessor.c
+@@ -667,7 +667,7 @@
+ 	if (newdocp) {
+ 		if (ret_class) {
+ 			int found;
+-			char *curclass_name;
++			const char *curclass_name;
+ 			zend_class_entry *curce, **ce;
+ 			php_libxml_node_object *interndoc;
+ 
+--- a/ext/wddx/php_wddx_api.h
++++ b/ext/wddx/php_wddx_api.h
+@@ -60,7 +60,7 @@
+ void 		 php_wddx_packet_start(wddx_packet *packet, char *comment, int comment_len);
+ void 		 php_wddx_packet_end(wddx_packet *packet);
+ 
+-void 		 php_wddx_serialize_var(wddx_packet *packet, zval *var, char *name, int name_len TSRMLS_DC);
++void 		 php_wddx_serialize_var(wddx_packet *packet, zval *var, const char *name, int name_len TSRMLS_DC);
+ int 		 php_wddx_deserialize_ex(char *, int, zval *return_value);
+ #define php_wddx_gather(packet) estrndup(packet->c, packet->len)
+ 
+--- a/ext/wddx/wddx.c
++++ b/ext/wddx/wddx.c
+@@ -411,7 +411,7 @@
+ 		char *buf;
+ 		size_t buf_len;
+ 
+-		buf = php_escape_html_entities(Z_STRVAL_P(var), Z_STRLEN_P(var), &buf_len, 0, ENT_QUOTES, NULL TSRMLS_CC);
++		buf = php_escape_html_entities((unsigned char *)Z_STRVAL_P(var), Z_STRLEN_P(var), &buf_len, 0, ENT_QUOTES, NULL TSRMLS_CC);
+ 
+ 		php_wddx_add_chunk_ex(packet, buf, buf_len);
+ 
+@@ -461,7 +461,7 @@
+ /* OBJECTS_FIXME */
+ 	zval **ent, *fname, **varname;
+ 	zval *retval = NULL;
+-	const char *key;
++	char *key;
+ 	ulong idx;
+ 	char tmp_buf[WDDX_BUF_LEN];
+ 	HashTable *objhash, *sleephash;
+@@ -627,7 +627,7 @@
+ 
+ /* {{{ php_wddx_serialize_var
+  */
+-void php_wddx_serialize_var(wddx_packet *packet, zval *var, char *name, int name_len TSRMLS_DC)
++void php_wddx_serialize_var(wddx_packet *packet, zval *var, const char *name, int name_len TSRMLS_DC)
+ {
+ 	HashTable *ht;
+ 
+@@ -635,7 +635,7 @@
+ 		size_t name_esc_len;
+ 		char *tmp_buf, *name_esc;
+ 
+-		name_esc = php_escape_html_entities(name, name_len, &name_esc_len, 0, ENT_QUOTES, NULL TSRMLS_CC);
++		name_esc = php_escape_html_entities((unsigned char *)name, name_len, &name_esc_len, 0, ENT_QUOTES, NULL TSRMLS_CC);
+ 		tmp_buf = emalloc(name_esc_len + sizeof(WDDX_VAR_S));
+ 		snprintf(tmp_buf, name_esc_len + sizeof(WDDX_VAR_S), WDDX_VAR_S, name_esc);
+ 		php_wddx_add_chunk(packet, tmp_buf);
+@@ -958,10 +958,10 @@
+ 			int new_len=0;
+ 			unsigned char *new_str;
+ 
+-			new_str = php_base64_decode(Z_STRVAL_P(ent1->data), Z_STRLEN_P(ent1->data), &new_len);
++			new_str = php_base64_decode((const unsigned char *)Z_STRVAL_P(ent1->data), Z_STRLEN_P(ent1->data), &new_len);
+ 			STR_FREE(Z_STRVAL_P(ent1->data));
+ 			if (new_str) {
+-				Z_STRVAL_P(ent1->data) = new_str;
++				Z_STRVAL_P(ent1->data) = (char *)new_str;
+ 				Z_STRLEN_P(ent1->data) = new_len;
+ 			} else {
+ 				ZVAL_EMPTY_STRING(ent1->data);
+--- a/ext/mysqlnd/mysqlnd_ps_codec.c
++++ b/ext/mysqlnd/mysqlnd_ps_codec.c
+@@ -780,7 +780,7 @@
+ 				  Check bug #52891 : Wrong data inserted with mysqli/mysqlnd when using bind_param, value > LONG_MAX
+ 				  We do transformation here, which will be used later when sending types. The code later relies on this.
+ 				*/
+-				if (Z_DVAL_P(tmp_data_copy) > LONG_MAX || Z_DVAL_P(tmp_data_copy) < LONG_MIN) {
++				if (Z_DVAL_P(tmp_data_copy) > (double)LONG_MAX || Z_DVAL_P(tmp_data_copy) < (double)LONG_MIN) {
+ 					stmt->send_types_to_server = resend_types_next_time = 1;
+ 					convert_to_string_ex(&tmp_data);
+ 				} else {

@@ -1,0 +1,78 @@
+Description: Keep FPM status JSON valid for malformed UTF-8 input.
+Origin: PHP 5.4 local follow-up to upstream 1ecb92f2cd
+
+diff --git a/sapi/fpm/fpm/fpm_status.c b/sapi/fpm/fpm/fpm_status.c
+index c3d55854..19472533 100644
+--- a/sapi/fpm/fpm/fpm_status.c
++++ b/sapi/fpm/fpm/fpm_status.c
+@@ -21,7 +21,7 @@
+ static char *fpm_status_escape(const char *str, int encode_html, int encode_json TSRMLS_DC)
+ {
+ 	static const char hex[] = "0123456789abcdef";
+-	size_t i, len, out = 0, escaped_len;
++	size_t i, len, out = 0, escaped_len, sequence_len;
+ 	char *escaped;
+ 
+ 	if (!str[0]) {
+@@ -40,6 +40,7 @@ static char *fpm_status_escape(const char *str, int encode_html, int encode_json
+ 	escaped = emalloc(len * 6 + 1);
+ 	for (i = 0; i < len; i++) {
+ 		unsigned char c = (unsigned char) str[i];
++		sequence_len = 0;
+ 		if (c == '"' || c == '\\') {
+ 			escaped[out++] = '\\';
+ 			escaped[out++] = c;
+@@ -50,9 +51,53 @@ static char *fpm_status_escape(const char *str, int encode_html, int encode_json
+ 			escaped[out++] = '0';
+ 			escaped[out++] = hex[c >> 4];
+ 			escaped[out++] = hex[c & 0x0f];
++		} else if (c >= 0xc2 && c <= 0xdf && i + 1 < len &&
++				((unsigned char) str[i + 1] & 0xc0) == 0x80) {
++			sequence_len = 2;
++		} else if (c == 0xe0 && i + 2 < len &&
++				(unsigned char) str[i + 1] >= 0xa0 && (unsigned char) str[i + 1] <= 0xbf &&
++				((unsigned char) str[i + 2] & 0xc0) == 0x80) {
++			sequence_len = 3;
++		} else if (((c >= 0xe1 && c <= 0xec) || (c >= 0xee && c <= 0xef)) && i + 2 < len &&
++				((unsigned char) str[i + 1] & 0xc0) == 0x80 &&
++				((unsigned char) str[i + 2] & 0xc0) == 0x80) {
++			sequence_len = 3;
++		} else if (c == 0xed && i + 2 < len &&
++				(unsigned char) str[i + 1] >= 0x80 && (unsigned char) str[i + 1] <= 0x9f &&
++				((unsigned char) str[i + 2] & 0xc0) == 0x80) {
++			sequence_len = 3;
++		} else if (c == 0xf0 && i + 3 < len &&
++				(unsigned char) str[i + 1] >= 0x90 && (unsigned char) str[i + 1] <= 0xbf &&
++				((unsigned char) str[i + 2] & 0xc0) == 0x80 &&
++				((unsigned char) str[i + 3] & 0xc0) == 0x80) {
++			sequence_len = 4;
++		} else if (c >= 0xf1 && c <= 0xf3 && i + 3 < len &&
++				((unsigned char) str[i + 1] & 0xc0) == 0x80 &&
++				((unsigned char) str[i + 2] & 0xc0) == 0x80 &&
++				((unsigned char) str[i + 3] & 0xc0) == 0x80) {
++			sequence_len = 4;
++		} else if (c == 0xf4 && i + 3 < len &&
++				(unsigned char) str[i + 1] >= 0x80 && (unsigned char) str[i + 1] <= 0x8f &&
++				((unsigned char) str[i + 2] & 0xc0) == 0x80 &&
++				((unsigned char) str[i + 3] & 0xc0) == 0x80) {
++			sequence_len = 4;
++		} else if (c >= 0x80) {
++			escaped[out++] = '\\';
++			escaped[out++] = 'u';
++			escaped[out++] = '0';
++			escaped[out++] = '0';
++			escaped[out++] = hex[c >> 4];
++			escaped[out++] = hex[c & 0x0f];
+ 		} else {
+ 			escaped[out++] = c;
+ 		}
++		if (sequence_len) {
++			size_t j;
++			for (j = 0; j < sequence_len; j++) {
++				escaped[out++] = str[i + j];
++			}
++			i += sequence_len - 1;
++		}
+ 	}
+ 	escaped[out] = '\0';
+ 	return escaped;

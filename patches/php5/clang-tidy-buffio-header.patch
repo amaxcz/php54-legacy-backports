@@ -1,0 +1,28 @@
+Description: Prefer tidybuffio.h when available to avoid buffio.h #warning
+ On modern libtidy (Ubuntu 24.04), buffio.h emits a #warning advising use of
+ tidybuffio.h. Use __has_include("tidybuffio.h") when supported and fall back
+ to buffio.h on older toolchains such as Debian 7 Wheezy (GCC 4.7.2).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/ext/tidy/tidy.c
++++ b/ext/tidy/tidy.c
+@@ -31,7 +31,15 @@
+ #include "ext/standard/info.h"
+ 
+ #include "tidy.h"
+-#include "buffio.h"
++#if defined(__has_include)
++# if __has_include("tidybuffio.h")
++#  include "tidybuffio.h"
++# else
++#  include "buffio.h"
++# endif
++#else
++# include "buffio.h"
++#endif
+ 
+ /* compatibility with older versions of libtidy */
+ #ifndef TIDY_CALL

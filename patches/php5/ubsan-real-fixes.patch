@@ -1,0 +1,92 @@
+Description: Fix real UBSan findings in Zend MM, operators, and mbstring
+ Avoid NULL pointer subtraction in _zend_mm_realloc_int() before the !p check,
+ use unsigned shifts for Zend MM free-list bitmaps and LONG_SIGN_MASK to avoid
+ signed 1<<63 overflow, and stop advancing p1 = p2 + 1 when p2 is NULL in
+ mbstring encoding list parser.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+
+--- a/Zend/zend_alloc.c
++++ b/Zend/zend_alloc.c
+@@ -738,7 +738,7 @@
+ 			*p = mm_block;
+ 			mm_block->parent = p;
+ 			mm_block->prev_free_block = mm_block->next_free_block = mm_block;
+-			heap->large_free_bitmap |= (ZEND_MM_LONG_CONST(1) << index);
++			heap->large_free_bitmap |= ((size_t)1 << index);
+ 		} else {
+ 			size_t m;
+ 
+@@ -771,7 +771,7 @@
+ 
+ 		prev = ZEND_MM_SMALL_FREE_BUCKET(heap, index);
+ 		if (prev->prev_free_block == prev) {
+-			heap->free_bitmap |= (ZEND_MM_LONG_CONST(1) << index);
++			heap->free_bitmap |= ((size_t)1 << index);
+ 		}
+ 		next = prev->next_free_block;
+ 
+@@ -805,7 +805,7 @@
+ 			ZEND_MM_CHECK_TREE(mm_block);
+ 			*mm_block->parent = NULL;
+ 			if (mm_block->parent == &heap->large_free_buckets[index]) {
+-				heap->large_free_bitmap &= ~(ZEND_MM_LONG_CONST(1) << index);
++				heap->large_free_bitmap &= ~((size_t)1 << index);
+ 		    }
+ 		} else {
+ 			while (*(cp = &(prev->child[prev->child[1] != NULL])) != NULL) {
+@@ -843,7 +843,7 @@
+ 				size_t index = ZEND_MM_BUCKET_INDEX(ZEND_MM_FREE_BLOCK_SIZE(mm_block));
+ 
+ 				if (EXPECTED(heap->free_buckets[index*2] == heap->free_buckets[index*2+1])) {
+-					heap->free_bitmap &= ~(ZEND_MM_LONG_CONST(1) << index);
++					heap->free_bitmap &= ~((size_t)1 << index);
+ 				}
+ 			}
+ 		} else if (UNEXPECTED(mm_block->parent == ZEND_MM_REST_BLOCK)) {
+@@ -1827,7 +1827,7 @@
+ 				best_size = ZEND_MM_FREE_BLOCK_SIZE(p);
+ 				best_fit = p;
+ 			}
+-			if ((m & (ZEND_MM_LONG_CONST(1) << (ZEND_MM_NUM_BUCKETS-1))) == 0) {
++			if ((m & ((size_t)1 << (ZEND_MM_NUM_BUCKETS-1))) == 0) {
+ 				if (p->child[1]) {
+ 					rst = p->child[1];
+ 				}
+@@ -2118,7 +2118,7 @@
+ 
+ static void *_zend_mm_realloc_int(zend_mm_heap *heap, void *p, size_t size ZEND_FILE_LINE_DC ZEND_FILE_LINE_ORIG_DC)
+ {
+-	zend_mm_block *mm_block = ZEND_MM_HEADER_OF(p);
++	zend_mm_block *mm_block;
+ 	zend_mm_block *next_block;
+ 	size_t true_size;
+ 	size_t orig_size;
+--- a/Zend/zend_operators.h
++++ b/Zend/zend_operators.h
+@@ -37,7 +37,7 @@
+ #include "ext/bcmath/libbcmath/src/bcmath.h"
+ #endif
+ 
+-#define LONG_SIGN_MASK (1L << (8*sizeof(long)-1))
++#define LONG_SIGN_MASK (1UL << (8*sizeof(long)-1))
+ 
+ BEGIN_EXTERN_C()
+ ZEND_API int add_function(zval *result, zval *op1, zval *op2 TSRMLS_DC);
+--- a/ext/mbstring/mbstring.c
++++ b/ext/mbstring/mbstring.c
+@@ -741,8 +741,11 @@
+ 						ret = 0;
+ 					}
+ 				}
++				if (!p2) {
++					break;
++				}
+ 				p1 = p2 + 1;
+-			} while (n < size && p2 != NULL);
++			} while (n < size);
+ 			if (n > 0) {
+ 				if (return_list) {
+ 					*return_list = list;

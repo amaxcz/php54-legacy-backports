@@ -1,0 +1,261 @@
+Description: Fix real compiler warnings and type bugs flagged by Clang 18
+ - Zend/zend_operators.h: explicitly cast LONG_MAX to double in comparison.
+ - ext/curl/interface.c: store curl_formadd() result in CURLFORMcode instead
+   of CURLcode and compare against CURL_FORMADD_OK.
+ - ext/date/lib/interval.c: use fabs() instead of int abs() on double.
+ - ext/date/php_date.c: use %02lld with llabs() for timelib_sll utc_offset.
+ - ext/gd/libgd/gd.c, ext/gmp/gmp.c, ext/soap/php_encoding.c,
+   ext/standard/array.c: use labs() on long values (and %02ld in soap;
+   fixes 64-bit truncation in array_pad()).
+ - ext/mbstring/mbstring.c: make 1-bit suppressed_hdrs bitfields unsigned so
+   assigning 1 does not store -1.
+ - ext/mysqlnd/mysqlnd.c: test error_info->error[0] instead of array address.
+ - main/php_streams.h: parenthesize php_stream_supports_lock() macro body.
+ - ext/fileinfo/libmagic/print.c: return early if vasprintf() fails instead
+   of passing uninitialized expanded_format to php_error_docref() and free().
+ - ext/standard/image.c: use &".ext"[!inc_dot] instead of ".ext" + !inc_dot.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/Zend/zend_operators.h
++++ b/Zend/zend_operators.h
+@@ -80,7 +80,7 @@
+ static zend_always_inline long zend_dval_to_lval(double d)
+ {
+ 	/* >= as (double)LONG_MAX is outside signed range */
+-	if (d >= LONG_MAX) {
++	if (d >= (double)LONG_MAX) {
+ 		return (long)(unsigned long) d;
+ 	}
+ 	return (long) d;
+--- a/ext/curl/interface.c
++++ b/ext/curl/interface.c
+@@ -2057,6 +2057,7 @@
+ 				HashTable        *postfields;
+ 				struct HttpPost  *first = NULL;
+ 				struct HttpPost  *last  = NULL;
++				CURLFORMcode      form_error = CURL_FORMADD_OK;
+ 
+ 				postfields = HASH_OF(*zvalue);
+ 				if (!postfields) {
+@@ -2109,7 +2110,7 @@
+ 							RETVAL_FALSE;
+ 							return 1;
+ 						}
+-						error = curl_formadd(&first, &last,
++						form_error = curl_formadd(&first, &last,
+ 										CURLFORM_COPYNAME, string_key,
+ 										CURLFORM_NAMELENGTH, (long)string_key_len - 1,
+ 										CURLFORM_FILENAME, filename ? filename + sizeof(";filename=") - 1 : postval,
+@@ -2123,7 +2124,7 @@
+ 							*filename = ';';
+ 						}
+ 					} else {
+-						error = curl_formadd(&first, &last,
++						form_error = curl_formadd(&first, &last,
+ 											 CURLFORM_COPYNAME, string_key,
+ 											 CURLFORM_NAMELENGTH, (long)string_key_len - 1,
+ 											 CURLFORM_COPYCONTENTS, postval,
+@@ -2149,11 +2150,11 @@
+ 					}
+ 				}
+ 
+-				SAVE_CURL_ERROR(ch, error);
+-				if (error != CURLE_OK) {
++				SAVE_CURL_ERROR(ch, form_error);
++				if (form_error != CURL_FORMADD_OK) {
+ 					if (first) {
+ 						curl_formfree(first);
+ 					}
+ 					RETVAL_FALSE;
+ 					return 1;
+ 				}
+--- a/ext/date/lib/interval.c
++++ b/ext/date/lib/interval.c
+@@ -66,7 +66,7 @@
+ 		rt->i += dst_m_corr;
+ 	}
+ 
+-	rt->days = abs(floor((one->sse - two->sse - (dst_h_corr * 3600) - (dst_m_corr * 60)) / 86400));
++	rt->days = (timelib_sll)fabs(floor((one->sse - two->sse - (dst_h_corr * 3600) - (dst_m_corr * 60)) / 86400));
+ 
+ 	timelib_do_rel_normalize(rt->invert ? one : two, rt);
+ 
+--- a/ext/date/php_date.c
++++ b/ext/date/php_date.c
+@@ -2160,10 +2160,10 @@
+ 				char *tmpstr = emalloc(sizeof("UTC+05:00"));
+ 				timelib_sll utc_offset = dateobj->time->z;
+ 
+-				snprintf(tmpstr, sizeof("+05:00"), "%c%02d:%02d",
++				snprintf(tmpstr, sizeof("+05:00"), "%c%02lld:%02lld",
+ 					utc_offset > 0 ? '-' : '+',
+-					abs(utc_offset / 60),
+-					abs((utc_offset % 60)));
++					llabs(utc_offset / 60),
++					llabs(utc_offset % 60));
+ 
+ 				ZVAL_STRING(zv, tmpstr, 0);
+ 				}
+@@ -3315,10 +3315,10 @@
+ 			char *tmpstr = emalloc(sizeof("UTC+05:00"));
+ 			timelib_sll utc_offset = tzobj->tzi.utc_offset;
+ 
+-			snprintf(tmpstr, sizeof("+05:00"), "%c%02d:%02d",
++			snprintf(tmpstr, sizeof("+05:00"), "%c%02lld:%02lld",
+ 				utc_offset > 0 ? '-' : '+',
+-				abs(utc_offset / 60),
+-				abs((utc_offset % 60)));
++				llabs(utc_offset / 60),
++				llabs(utc_offset % 60));
+ 
+ 			RETURN_STRING(tmpstr, 0);
+ 			}
+--- a/ext/gd/libgd/gd.c
++++ b/ext/gd/libgd/gd.c
+@@ -1344,7 +1344,7 @@
+ 	if (dx == 0 && dy == 0) {
+ 		return;
+ 	}
+-	if (abs(dx) > abs(dy)) {
++	if (labs(dx) > labs(dy)) {
+ 		if (dx < 0) {
+ 			tmp = x1;
+ 			x1 = x2;
+--- a/ext/gmp/gmp.c
++++ b/ext/gmp/gmp.c
+@@ -799,7 +799,7 @@
+ 
+ 	FETCH_GMP_ZVAL(gmpnum, gmpnumber_arg, temp_a);
+ 
+-	num_len = mpz_sizeinbase(*gmpnum, abs(base));
++	num_len = mpz_sizeinbase(*gmpnum, (int)labs(base));
+ 	out_string = emalloc(num_len+2);
+ 	if (mpz_sgn(*gmpnum) < 0) {
+ 		num_len++;
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -3026,7 +3026,7 @@
+ 
+ 		/* Time zone support */
+ #ifdef HAVE_TM_GMTOFF
+-		snprintf(tzbuf, sizeof(tzbuf), "%c%02d:%02d", (ta->tm_gmtoff < 0) ? '-' : '+', abs(ta->tm_gmtoff / 3600), abs( (ta->tm_gmtoff % 3600) / 60 ));
++		snprintf(tzbuf, sizeof(tzbuf), "%c%02ld:%02ld", (ta->tm_gmtoff < 0) ? '-' : '+', labs(ta->tm_gmtoff / 3600), labs( (ta->tm_gmtoff % 3600) / 60 ));
+ #else
+ # if defined(__CYGWIN__) || defined(NETWARE)
+ 		snprintf(tzbuf, sizeof(tzbuf), "%c%02d:%02d", ((ta->tm_isdst ? _timezone - 3600:_timezone)>0)?'-':'+', abs((ta->tm_isdst ? _timezone - 3600 : _timezone) / 3600), abs(((ta->tm_isdst ? _timezone - 3600 : _timezone) % 3600) / 60));
+--- a/ext/standard/array.c
++++ b/ext/standard/array.c
+@@ -2637,7 +2637,7 @@
+ 
+ 	/* Do some initial calculations */
+ 	input_size = zend_hash_num_elements(Z_ARRVAL_P(input));
+-	pad_size_abs = abs(pad_size);
++	pad_size_abs = labs(pad_size);
+ 	if (pad_size_abs < 0) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "You may only pad up to 1048576 elements at a time");
+ 		zval_dtor(return_value);
+--- a/ext/mbstring/mbstring.c
++++ b/ext/mbstring/mbstring.c
+@@ -4032,8 +4032,8 @@
+ 	char *to_r = NULL;
+ 	char *force_extra_parameters = INI_STR("mail.force_extra_parameters");
+ 	struct {
+-		int cnt_type:1;
+-		int cnt_trans_enc:1;
++		unsigned int cnt_type:1;
++		unsigned int cnt_trans_enc:1;
+ 	} suppressed_hdrs = { 0, 0 };
+ 
+ 	char *message_buf = NULL, *subject_buf = NULL, *p;
+--- a/ext/mysqlnd/mysqlnd.c
++++ b/ext/mysqlnd/mysqlnd.c
+@@ -958,7 +958,7 @@
+ 
+ 	DBG_ERR_FMT("[%u] %.128s (trying to connect via %s)", conn->error_info->error_no, conn->error_info->error, conn->scheme);
+ 	if (!conn->error_info->error_no) {
+-		SET_CLIENT_ERROR(*conn->error_info, CR_CONNECTION_ERROR, UNKNOWN_SQLSTATE, conn->error_info->error? conn->error_info->error:"Unknown error");
++		SET_CLIENT_ERROR(*conn->error_info, CR_CONNECTION_ERROR, UNKNOWN_SQLSTATE, conn->error_info->error[0] ? conn->error_info->error : "Unknown error");
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "[%u] %.128s (trying to connect via %s)",
+ 						 conn->error_info->error_no, conn->error_info->error, conn->scheme);
+ 	}
+--- a/main/php_streams.h
++++ b/main/php_streams.h
+@@ -404,7 +404,7 @@
+ /* whether or not locking is supported */
+ #define PHP_STREAM_LOCK_SUPPORTED		1
+ 
+-#define php_stream_supports_lock(stream)	_php_stream_set_option((stream), PHP_STREAM_OPTION_LOCKING, 0, (void *) PHP_STREAM_LOCK_SUPPORTED TSRMLS_CC) == 0 ? 1 : 0
++#define php_stream_supports_lock(stream)	(_php_stream_set_option((stream), PHP_STREAM_OPTION_LOCKING, 0, (void *) PHP_STREAM_LOCK_SUPPORTED TSRMLS_CC) == 0 ? 1 : 0)
+ #define php_stream_lock(stream, mode)		_php_stream_set_option((stream), PHP_STREAM_OPTION_LOCKING, (mode), (void *) NULL TSRMLS_CC)
+ 
+ /* option code used by the php_stream_xport_XXX api */
+--- a/ext/fileinfo/libmagic/print.c
++++ b/ext/fileinfo/libmagic/print.c
+@@ -64,7 +64,10 @@
+ 	TSRMLS_FETCH();
+ 
+ 	va_start(va, f);
+-	if (vasprintf(&expanded_format, f, va)); /* silence */
++	if (vasprintf(&expanded_format, f, va) < 0) {
++		va_end(va);
++		return;
++	}
+ 	va_end(va);
+ 	
+ 	php_error_docref(NULL TSRMLS_CC, E_NOTICE, "Warning: %s", expanded_format);
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -1182,36 +1182,36 @@
+ 
+ 	switch (image_type) {
+ 		case IMAGE_FILETYPE_GIF:
+-			RETURN_STRING(".gif" + !inc_dot, 1);
++			RETURN_STRING(&".gif"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_JPEG:
+-			RETURN_STRING(".jpeg" + !inc_dot, 1);
++			RETURN_STRING(&".jpeg"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_PNG:
+-			RETURN_STRING(".png" + !inc_dot, 1);
++			RETURN_STRING(&".png"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_SWF:
+ 		case IMAGE_FILETYPE_SWC:
+-			RETURN_STRING(".swf" + !inc_dot, 1);
++			RETURN_STRING(&".swf"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_PSD:
+-			RETURN_STRING(".psd" + !inc_dot, 1);
++			RETURN_STRING(&".psd"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_BMP:
+ 		case IMAGE_FILETYPE_WBMP:
+-			RETURN_STRING(".bmp" + !inc_dot, 1);
++			RETURN_STRING(&".bmp"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_TIFF_II:
+ 		case IMAGE_FILETYPE_TIFF_MM:
+-			RETURN_STRING(".tiff" + !inc_dot, 1);
++			RETURN_STRING(&".tiff"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_IFF:
+-			RETURN_STRING(".iff" + !inc_dot, 1);
++			RETURN_STRING(&".iff"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_JPC:
+-			RETURN_STRING(".jpc" + !inc_dot, 1);
++			RETURN_STRING(&".jpc"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_JP2:
+-			RETURN_STRING(".jp2" + !inc_dot, 1);
++			RETURN_STRING(&".jp2"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_JPX:
+-			RETURN_STRING(".jpx" + !inc_dot, 1);
++			RETURN_STRING(&".jpx"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_JB2:
+-			RETURN_STRING(".jb2" + !inc_dot, 1);
++			RETURN_STRING(&".jb2"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_XBM:
+-			RETURN_STRING(".xbm" + !inc_dot, 1);
++			RETURN_STRING(&".xbm"[!inc_dot], 1);
+ 		case IMAGE_FILETYPE_ICO:
+-			RETURN_STRING(".ico" + !inc_dot, 1);
++			RETURN_STRING(&".ico"[!inc_dot], 1);
+ 	}
+ 
+ 	RETURN_FALSE;

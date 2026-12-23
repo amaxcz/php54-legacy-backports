@@ -1,0 +1,142 @@
+Description: Fix xmlHashScanner const signature, zlib_filter Bytef*, and calendar encoding
+ - ext/dom/dom_iterators.c: use const xmlChar *name in itemHashScanner() for
+   libxml2 >= 2.9.8 (fixes Clang 18 -Wincompatible-function-pointer-types
+   compile error while staying compatible with Wheezy libxml2 2.8).
+ - ext/zlib/zlib_filter.c: type inbuf/outbuf as Bytef * and cast to char * at
+   the 4 estrndup() calls (fixes all 9 -Wpointer-sign warnings).
+ - ext/calendar/calendar.c, ext/calendar/jewish.c: escape raw ISO-8859-8 bytes
+   as \xNN so the C source is pure ASCII with identical runtime bytes (fixes all
+   15 -Winvalid-source-encoding warnings).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/ext/dom/dom_iterators.c
++++ b/ext/dom/dom_iterators.c
+@@ -42,7 +42,11 @@
+ 	xmlNotation *notation;
+ };
+ 
++#if defined(LIBXML_VERSION) && LIBXML_VERSION >= 20908
++static void itemHashScanner (void *payload, void *data, const xmlChar *name) /* {{{ */
++#else
+ static void itemHashScanner (void *payload, void *data, xmlChar *name) /* {{{ */
++#endif
+ {
+ 	nodeIterator *priv = (nodeIterator *)data;
+ 
+--- a/ext/zlib/zlib_filter.c
++++ b/ext/zlib/zlib_filter.c
+@@ -27,9 +27,9 @@
+ typedef struct _php_zlib_filter_data {
+ 	int persistent;
+ 	z_stream strm;
+-	char *inbuf;
++	Bytef *inbuf;
+ 	size_t inbuf_len;
+-	char *outbuf;
++	Bytef *outbuf;
+ 	size_t outbuf_len;
+ 	zend_bool finished;
+ } php_zlib_filter_data;
+@@ -118,7 +118,7 @@
+ 			if (data->strm.avail_out < data->outbuf_len) {
+ 				php_stream_bucket *out_bucket;
+ 				size_t bucketlen = data->outbuf_len - data->strm.avail_out;
+-				out_bucket = php_stream_bucket_new(stream, estrndup(data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
++				out_bucket = php_stream_bucket_new(stream, estrndup((char *)data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
+ 				php_stream_bucket_append(buckets_out, out_bucket TSRMLS_CC);
+ 				data->strm.avail_out = data->outbuf_len;
+ 				data->strm.next_out = data->outbuf;
+@@ -142,7 +142,7 @@
+ 			if (data->strm.avail_out < data->outbuf_len) {
+ 				size_t bucketlen = data->outbuf_len - data->strm.avail_out;
+ 
+-				bucket = php_stream_bucket_new(stream, estrndup(data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
++				bucket = php_stream_bucket_new(stream, estrndup((char *)data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
+ 				php_stream_bucket_append(buckets_out, bucket TSRMLS_CC);
+ 				data->strm.avail_out = data->outbuf_len;
+ 				data->strm.next_out = data->outbuf;
+@@ -236,7 +236,7 @@
+ 				php_stream_bucket *out_bucket;
+ 				size_t bucketlen = data->outbuf_len - data->strm.avail_out;
+ 
+-				out_bucket = php_stream_bucket_new(stream, estrndup(data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
++				out_bucket = php_stream_bucket_new(stream, estrndup((char *)data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
+ 				php_stream_bucket_append(buckets_out, out_bucket TSRMLS_CC);
+ 				data->strm.avail_out = data->outbuf_len;
+ 				data->strm.next_out = data->outbuf;
+@@ -255,7 +255,7 @@
+ 			if (data->strm.avail_out < data->outbuf_len) {
+ 				size_t bucketlen = data->outbuf_len - data->strm.avail_out;
+ 
+-				bucket = php_stream_bucket_new(stream, estrndup(data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
++				bucket = php_stream_bucket_new(stream, estrndup((char *)data->outbuf, bucketlen), bucketlen, 1, 0 TSRMLS_CC);
+ 				php_stream_bucket_append(buckets_out, bucket TSRMLS_CC);
+ 				data->strm.avail_out = data->outbuf_len;
+ 				data->strm.next_out = data->outbuf;
+--- a/ext/calendar/calendar.c
++++ b/ext/calendar/calendar.c
+@@ -214,7 +214,7 @@
+ };
+ 
+ /* for heb_number_to_chars */
+-static char alef_bet[25] = "0אבגדהוזחטיכלמנסעפצקרשת";
++static char alef_bet[25] = "0\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xeb\xec\xee\xf0\xf1\xf2\xf4\xf6\xf7\xf8\xf9\xfa";
+ 
+ #define CAL_JEWISH_ADD_ALAFIM_GERESH 0x2
+ #define CAL_JEWISH_ADD_ALAFIM 0x4
+@@ -492,7 +492,7 @@
+ /* {{{ heb_number_to_chars*/
+ /*
+ caution: the Hebrew format produces non unique result.
+-for example both: year '5' and year '5000' produce 'ה'.
++for example both: year '5' and year '5000' produce '\xe4'.
+ use the numeric one for calculations. 
+  */
+ static char *heb_number_to_chars(int n, int fl, char **ret)
+@@ -519,7 +519,7 @@
+ 			p++;
+ 		}
+ 		if (CAL_JEWISH_ADD_ALAFIM & fl) {
+-			strcpy(p, " אלפים ");
++			strcpy(p, " \xe0\xec\xf4\xe9\xed ");
+ 			p += 7;
+ 		}
+ 
+--- a/ext/calendar/jewish.c
++++ b/ext/calendar/jewish.c
+@@ -319,19 +319,19 @@
+ char *JewishMonthHebName[14] =
+ {
+ 	"",
+-	"תשרי",
+-	"חשון",
+-	"כסלו",
+-	"טבת",
+-	"שבט",
+-	"אדר",
+-	"'אדר ב",
+-	"ניסן",
+-	"אייר",
+-	"סיון",
+-	"תמוז",
+-	"אב",
+-	"אלול"
++	"\xfa\xf9\xf8\xe9",
++	"\xe7\xf9\xe5\xef",
++	"\xeb\xf1\xec\xe5",
++	"\xe8\xe1\xfa",
++	"\xf9\xe1\xe8",
++	"\xe0\xe3\xf8",
++	"'\xe0\xe3\xf8 \xe1",
++	"\xf0\xe9\xf1\xef",
++	"\xe0\xe9\xe9\xf8",
++	"\xf1\xe9\xe5\xef",
++	"\xfa\xee\xe5\xe6",
++	"\xe0\xe1",
++	"\xe0\xec\xe5\xec"
+ };
+ 
+ /************************************************************************

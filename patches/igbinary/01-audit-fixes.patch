@@ -1,0 +1,39 @@
+Description: Security and correctness audit fixes for igbinary 2.0.8 on PHP 5.4.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-24
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -1726,17 +1726,17 @@
+ 			return 1;
+ 		}
+ 		l = igbinary_unserialize16(igsd TSRMLS_CC);
+-		if (igsd->buffer_offset + l > igsd->buffer_size) {
++		if (l > igsd->buffer_size - igsd->buffer_offset) {
+ 			zend_error(E_WARNING, "igbinary_unserialize_chararray: end-of-data");
+ 			return 1;
+ 		}
+ 	} else if (t == igbinary_type_string32 || t == igbinary_type_object32) {
+-		if (igsd->buffer_offset + 4 > igsd->buffer_size) {
++		if (igsd->buffer_size - igsd->buffer_offset < 4) {
+ 			zend_error(E_WARNING, "igbinary_unserialize_chararray: end-of-data");
+ 			return 1;
+ 		}
+ 		l = igbinary_unserialize32(igsd TSRMLS_CC);
+-		if (igsd->buffer_offset + l > igsd->buffer_size) {
++		if (l > igsd->buffer_size - igsd->buffer_offset) {
+ 			zend_error(E_WARNING, "igbinary_unserialize_chararray: end-of-data");
+ 			return 1;
+ 		}
+@@ -2223,6 +2223,10 @@
+ 
+ 	switch (t) {
+ 		case igbinary_type_ref:
++			if (igsd->buffer_offset < igsd->buffer_size && igsd->buffer[igsd->buffer_offset] == igbinary_type_ref) {
++				zend_error(E_WARNING, "igbinary_unserialize_zval: nested ref is invalid");
++				return 1;
++			}
+ 			if (igbinary_unserialize_zval(igsd, z TSRMLS_CC)) {
+ 				return 1;
+ 			}

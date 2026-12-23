@@ -1,0 +1,1095 @@
+# Mirrors apache22-legacy-backports sanitizer architecture adapted for PHP 5.4 + Wave-1 PECL:
+# - profile: fast (targeted high-risk PHPT + PECL suites + ZTS TSan smoke)
+#            full (full sequential PHPT plain + OPcache protect_memory=1 + heavy ZTS TSan stress)
+# - sanitizers matrix: gcc-asan-ubsan, clang-asan-ubsan, clang-tsan-zts
+# - static-analysis: gcc -fanalyzer + Clang scan-build (PHP core + zendopcache + apcu + igbinary)
+# - deep-checks (opt-in): gcc-o0-asan-ubsan, gcc-o2-asan-ubsan, gcc-o0-valgrind (with lane selector)
+# - massif-profile, heaptrack-profile, clang-msan (opt-in)
+name: Sanitizer & Static Analysis Check
+
+on:
+  workflow_call:
+    inputs:
+      profile:
+        required: false
+        type: string
+        default: fast
+      sanitizer_lane:
+        required: false
+        type: string
+        default: all
+      static_analysis:
+        required: false
+        type: boolean
+        default: true
+      deep_checks:
+        required: false
+        type: boolean
+        default: false
+      deep_check_lane:
+        required: false
+        type: string
+        default: all
+      massif_profile:
+        required: false
+        type: boolean
+        default: false
+      heaptrack_profile:
+        required: false
+        type: boolean
+        default: false
+      clang_msan:
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "fast (targeted PHPT + all PECL + ZTS smoke) or full (full sequential PHPT plain + OPcache + stress)"
+        required: false
+        type: choice
+        options:
+          - fast
+          - full
+        default: fast
+      sanitizer_lane:
+        description: "Select one base sanitizer lane, all, or none"
+        required: false
+        type: choice
+        options:
+          - all
+          - gcc-asan-ubsan
+          - clang-asan-ubsan
+          - clang-tsan-zts
+          - none
+        default: all
+      static_analysis:
+        description: "Run report-only static analysis (gcc -fanalyzer and Clang scan-build on PHP + PECL)"
+        required: false
+        type: boolean
+        default: true
+      deep_checks:
+        description: "Run extended -O0/-O2 ASan/UBSan and Valgrind checks"
+        required: false
+        type: boolean
+        default: false
+      deep_check_lane:
+        description: "Select deep-checks sub-lane when deep_checks is enabled"
+        required: false
+        type: choice
+        options:
+          - all
+          - gcc-o0-asan-ubsan
+          - gcc-o2-asan-ubsan
+          - gcc-o0-valgrind
+        default: all
+      massif_profile:
+        description: "Run Valgrind Massif memory profile"
+        required: false
+        type: boolean
+        default: false
+      heaptrack_profile:
+        description: "Run Heaptrack heap allocation profile"
+        required: false
+        type: boolean
+        default: false
+      clang_msan:
+        description: "Build and run targeted PHPT checks with Clang MSan (uninitialized reads)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  FAST_PHPT_TARGETS: >-
+    Zend/tests/ns_026.phpt
+    ext/soap/tests
+    ext/phar/tests
+    ext/exif/tests
+    ext/gd/tests
+    ext/dom/tests
+    ext/wddx/tests
+    ext/session/tests
+    ext/filter/tests
+    sapi/cli/tests
+
+jobs:
+  sanitizers:
+    name: sanitizers (${{ matrix.name }})
+    if: inputs.sanitizer_lane != 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: gcc-asan-ubsan
+            name: gcc-asan-ubsan
+            cc: gcc
+            opt: -O1
+            san_flags: -fsanitize=address,undefined
+            extra_configure: ""
+            build_embed: "0"
+            extra_make_args: ""
+            check_mode: asan
+          - id: clang-asan-ubsan
+            name: clang-asan-ubsan
+            cc: clang
+            opt: -O1
+            # PHP 5.4 uses generic C89 callback pointers (e.g. dtor_func_t = void(*)(void*),
+            # compare_func_t) invoked with concrete pointer types like _zval_ptr_dtor(zval**).
+            # Clang 18's -fsanitize=function flags every HashTable call as a type-hash mismatch
+            # (125+ MB stderr noise and false PHPT failures) despite identical x86-64 SysV ABI.
+            # Keep all real UBSan checks (overflow, alignment, shift, nonnull, bounds) enabled.
+            san_flags: -fsanitize=address,undefined -fno-sanitize=function
+            extra_configure: ""
+            build_embed: "0"
+            extra_make_args: ""
+            check_mode: asan
+          - id: clang-tsan-zts
+            name: clang-tsan-zts
+            cc: clang
+            opt: -O1
+            san_flags: -fsanitize=thread
+            extra_configure: --enable-maintainer-zts
+            build_embed: "1"
+            extra_make_args: EXTRA_CFLAGS=-fsanitize=thread EXTRA_LDFLAGS=-fsanitize=thread
+            check_mode: tsan
+    steps:
+      - name: Skip unselected sanitizer lane
+        if: inputs.sanitizer_lane != 'all' && inputs.sanitizer_lane != '' && inputs.sanitizer_lane != matrix.id
+        run: echo "Skipping ${{ matrix.id }} (sanitizer_lane=${{ inputs.sanitizer_lane }})"
+
+      - name: Cache APT archives
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu2604-sanitizers-v1
+
+      - name: Install toolchain and PHP extension dev libraries
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf bison build-essential ca-certificates clang git libtool \
+            libbz2-dev libcurl4-openssl-dev libfreetype-dev libgd-dev libgmp-dev libicu-dev \
+            libjpeg-dev libmhash-dev libpcre3-dev libpng-dev libsqlite3-dev libssl-dev libtidy-dev \
+            libxml2-dev libxslt1-dev patch pkg-config python3 re2c zlib1g-dev
+          if [ -d /usr/include/x86_64-linux-gnu/curl ] && [ ! -e /usr/include/curl ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/curl /usr/include/curl
+          fi
+          if [ -f /usr/include/x86_64-linux-gnu/gmp.h ] && [ ! -e /usr/include/gmp.h ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/gmp.h /usr/include/gmp.h
+          fi
+          if ! command -v freetype-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/freetype-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --cflags) exec pkg-config --cflags freetype2 ;;
+            --libs) exec pkg-config --libs freetype2 ;;
+            --ftversion|--version) exec pkg-config --modversion freetype2 ;;
+            *) exec pkg-config freetype2 "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/freetype-config
+          fi
+          if ! command -v icu-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/icu-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --prefix) echo /usr ;;
+            --exists) pkg-config --exists icu-uc icu-io icu-i18n ;;
+            --version) pkg-config --modversion icu-uc ;;
+            --cppflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --cxxflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --ldflags) pkg-config --libs icu-uc icu-io icu-i18n ;;
+            --ldflags-icuio) pkg-config --libs icu-io ;;
+            --ldflags-libsonly) pkg-config --libs-only-l icu-uc icu-io icu-i18n ;;
+            --ldflags-searchpath) pkg-config --libs-only-L icu-uc icu-io icu-i18n ;;
+            *) exec pkg-config icu-uc icu-io icu-i18n "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/icu-config
+          fi
+          if [ -f /usr/include/tidy/tidybuffio.h ] && [ ! -e /usr/include/tidy/buffio.h ]; then
+            sudo ln -s /usr/include/tidy/tidybuffio.h /usr/include/tidy/buffio.h
+          elif [ -f /usr/include/tidybuffio.h ] && [ ! -e /usr/include/buffio.h ]; then
+            sudo ln -s /usr/include/tidybuffio.h /usr/include/buffio.h
+          fi
+
+      - name: Checkout main
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned upstream tarballs revision
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        id: pins
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+          [ "${#sha}" -eq 40 ]
+          echo "upstream_tarballs_sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout upstream-tarballs
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: /opt/openssl-1.0
+          key: openssl-1.0.1t-deb7u9-amd64-v1
+
+      - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
+        if: (inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id) && steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl1.0.0_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl1.0.0.deb"
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl-dev_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl-dev.deb"
+          echo "206a4d2a7646271f353c5d12d6ea068dbb9a828e40bd614b42c84f1f90c03983  $tmp/libssl1.0.0.deb" | sha256sum -c -
+          echo "6cd6062778895b3d86222849681660bed5c869cb144ba15f89ffa038c271f88e  $tmp/libssl-dev.deb" | sha256sum -c -
+          mkdir -p "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl1.0.0.deb" "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl-dev.deb" "$tmp/extract"
+          sudo rm -rf /opt/openssl-1.0
+          sudo mkdir -p /opt/openssl-1.0
+          sudo cp -a "$tmp/extract/usr/." /opt/openssl-1.0/
+          if [ -d "$tmp/extract/lib/x86_64-linux-gnu" ]; then
+            sudo mkdir -p /opt/openssl-1.0/lib/x86_64-linux-gnu
+            sudo cp -a "$tmp/extract/lib/x86_64-linux-gnu/." /opt/openssl-1.0/lib/x86_64-linux-gnu/
+          fi
+          sudo ln -sfn libssl.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libssl.so
+          sudo ln -sfn libcrypto.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libcrypto.so
+          rm -rf "$tmp"
+
+      - name: Build PHP 5.4 + Wave-1 PECL (${{ matrix.id }})
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        env:
+          CC: ${{ matrix.cc }}
+          OPT_FLAG: ${{ matrix.opt }}
+          SAN_FLAGS: ${{ matrix.san_flags }}
+          EXTRA_CONFIGURE: ${{ matrix.extra_configure }}
+          BUILD_EMBED: ${{ matrix.build_embed }}
+          EXTRA_MAKE_ARGS: ${{ matrix.extra_make_args }}
+          OPENSSL_DIR: /opt/openssl-1.0
+        run: |
+          mkdir -p "$PWD/reports/${{ matrix.id }}"
+          chmod +x repo/scripts/*.sh
+          set -o pipefail
+          repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build" 2>&1 | tee "$PWD/reports/${{ matrix.id }}/build.log"
+
+      - name: Run PECL & PHPT sanitizer suite (${{ matrix.id }})
+        if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
+        env:
+          USE_ZEND_ALLOC: "0"
+          ZEND_DONT_UNLOAD_MODULES: "1"
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=0:symbolize=1:detect_stack_use_after_return=1:strict_string_checks=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=0"
+          TSAN_OPTIONS: "halt_on_error=0:second_deadlock_stack=1:history_size=4"
+          PROFILE: ${{ inputs.profile }}
+        run: |
+          set -euo pipefail
+          OUT="$PWD/reports/${{ matrix.id }}"
+          mkdir -p "$OUT"
+          PHP_BIN="$PWD/build/prefix/bin/php"
+          MOD_DIR="$PWD/build/modules"
+          SRC_DIR="$PWD/build/php-5.4.45"
+
+          # 1. PECL native suites (with OPcache/APCu/igbinary)
+          mkdir -p "$OUT/sessions"
+          PHPT_OPCACHE_SO="$MOD_DIR/opcache.so" PHPT_OPCACHE_PROTECT_MEMORY=1 \
+            repo/scripts/run_phpt_tests.sh "$PWD/build/pecl/zendopcache-7.0.5" "$PHP_BIN" "$MOD_DIR" "$OUT/pecl-opcache.txt" tests || true
+          TEST_PHP_EXECUTABLE="$PHP_BIN" TEST_PHP_ARGS="-n -d extension_dir=$MOD_DIR -d extension=apcu.so -d apc.enabled=1 -d apc.enable_cli=1 -d session.save_path=$OUT/sessions" \
+            "$PHP_BIN" -n -d session.save_path="$OUT/sessions" "$SRC_DIR/run-tests.php" -q --show-diff "$PWD/build/pecl/apcu-4.0.11/tests" 2>&1 | tee "$OUT/pecl-apcu.txt" || true
+          TEST_PHP_EXECUTABLE="$PHP_BIN" TEST_PHP_ARGS="-n -d extension_dir=$MOD_DIR -d extension=igbinary.so -d session.save_path=$OUT/sessions" \
+            "$PHP_BIN" -n -d session.save_path="$OUT/sessions" "$SRC_DIR/run-tests.php" -q --show-diff "$PWD/build/pecl/igbinary-2.0.8/tests" 2>&1 | tee "$OUT/pecl-igbinary.txt" || true
+
+          # 2. PHP 5.4 PHPT suite (sequential): targeted in fast, full 10k+ in full
+          if [ "${{ matrix.check_mode }}" = "tsan" ]; then
+            setarch x86_64 -R repo/scripts/run_phpt_tests.sh "$SRC_DIR" "$PHP_BIN" "$MOD_DIR" "$OUT/phpt-plain.txt" \
+              ext/soap/tests/any.phpt ext/phar/tests/bug70433.phpt sapi/cli/tests/bug44564.phpt || true
+
+            # Multi-threaded ZTS TSan stress harness against libphp5 + opcache + apcu + igbinary
+            THREADS=8; ITERS=20
+            if [ "$PROFILE" = "full" ]; then
+              THREADS=16; ITERS=40
+            fi
+            mkdir -p "$OUT/tsan-tmp" "$OUT/tsan-ini"
+            printf '%s\n' \
+              "zend_extension = $MOD_DIR/opcache.so" \
+              "opcache.enable = 1" \
+              "opcache.enable_cli = 1" \
+              "opcache.protect_memory = 1" \
+              "extension = $MOD_DIR/apcu.so" \
+              "apc.enabled = 1" \
+              "apc.enable_cli = 1" \
+              "extension = $MOD_DIR/igbinary.so" \
+              > "$OUT/tsan-ini/php.ini"
+            PHP_INCLUDES=$("$PWD/build/prefix/bin/php-config" --includes)
+            PHP_LDFLAGS=$("$PWD/build/prefix/bin/php-config" --ldflags)
+            PHP_LIBS=$("$PWD/build/prefix/bin/php-config" --libs)
+            # shellcheck disable=SC2086
+            clang -O1 -g -fsanitize=thread -pthread -rdynamic $PHP_INCLUDES \
+              repo/tests/zts_tsan_stress.c \
+              "$PWD/build/prefix/lib/libphp5.a" $PHP_LDFLAGS $PHP_LIBS -lm -ldl -lresolv \
+              -Wl,-rpath,/opt/openssl-1.0/lib/x86_64-linux-gnu \
+              -o "$OUT/zts_tsan_stress"
+            LD_LIBRARY_PATH="/opt/openssl-1.0/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" \
+              PHPRC="$OUT/tsan-ini/php.ini" setarch x86_64 -R "$OUT/zts_tsan_stress" "$THREADS" "$ITERS" "$OUT/tsan-tmp" 2>&1 | tee "$OUT/zts-tsan-stress.txt" || true
+            if grep -Eq 'Failed loading|Unable to load dynamic library' "$OUT/zts-tsan-stress.txt"; then
+              echo "ERROR: One or more PECL extensions failed to load in zts_tsan_stress!" >&2
+              cat "$OUT/zts-tsan-stress.txt" >&2
+              exit 1
+            fi
+          else
+            if [ "$PROFILE" = "full" ]; then
+              repo/scripts/run_phpt_tests.sh "$SRC_DIR" "$PHP_BIN" "$MOD_DIR" "$OUT/phpt-plain.txt" || true
+              PHPT_OPCACHE_SO="$MOD_DIR/opcache.so" PHPT_OPCACHE_PROTECT_MEMORY=1 \
+                repo/scripts/run_phpt_tests.sh "$SRC_DIR" "$PHP_BIN" "$MOD_DIR" "$OUT/phpt-opcache.txt" || true
+            else
+              # shellcheck disable=SC2086
+              repo/scripts/run_phpt_tests.sh "$SRC_DIR" "$PHP_BIN" "$MOD_DIR" "$OUT/phpt-plain.txt" $FAST_PHPT_TARGETS || true
+              # shellcheck disable=SC2086
+              PHPT_OPCACHE_SO="$MOD_DIR/opcache.so" PHPT_OPCACHE_PROTECT_MEMORY=1 \
+                repo/scripts/run_phpt_tests.sh "$SRC_DIR" "$PHP_BIN" "$MOD_DIR" "$OUT/phpt-opcache.txt" $FAST_PHPT_TARGETS || true
+            fi
+          fi
+
+      - name: Summarize and gate sanitizer lane (${{ matrix.id }})
+        if: always() && (inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id)
+        run: |
+          OUT="$PWD/reports/${{ matrix.id }}"
+          mkdir -p "$OUT"
+          rc=0
+          python3 repo/scripts/summarize_sanitizer_log.py \
+            --out-dir "$OUT" \
+            --lane "${{ matrix.id }} (${{ inputs.profile }})" \
+            --ubsan-baseline repo/tests/ubsan-baseline.txt \
+            "$OUT"/*.txt || rc=$?
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+
+      - name: Upload sanitizer artifacts (${{ matrix.id }})
+        if: always() && (inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sanitizer-${{ matrix.id }}-${{ inputs.profile }}
+          path: reports/${{ matrix.id }}/
+          if-no-files-found: warn
+
+  deep-checks:
+    name: Deep checks (Valgrind / ASan O0)
+    if: inputs.deep_checks == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: gcc-o0-asan-ubsan
+            name: gcc-o0-asan-ubsan
+            opt: -O0
+            san_flags: -fsanitize=address,undefined
+            mode: asan
+          - id: gcc-o2-asan-ubsan
+            name: gcc-o2-asan-ubsan
+            opt: -O2
+            san_flags: -fsanitize=address,undefined
+            mode: asan
+          - id: gcc-o0-valgrind
+            name: gcc-o0-valgrind
+            opt: -O0
+            san_flags: ""
+            mode: valgrind
+    steps:
+      - name: Skip unselected deep-check lane
+        if: inputs.deep_check_lane != 'all' && inputs.deep_check_lane != '' && inputs.deep_check_lane != matrix.id
+        run: echo "Skipping ${{ matrix.id }} (deep_check_lane=${{ inputs.deep_check_lane }})"
+
+      - name: Cache APT archives
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu2604-sanitizers-v1
+
+      - name: Install toolchain and Valgrind
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf bison build-essential ca-certificates git libtool \
+            libbz2-dev libcurl4-openssl-dev libfreetype-dev libgd-dev libgmp-dev libicu-dev \
+            libjpeg-dev libmhash-dev libpcre3-dev libpng-dev libsqlite3-dev libssl-dev libtidy-dev \
+            libxml2-dev libxslt1-dev patch pkg-config python3 re2c valgrind zlib1g-dev
+          if [ -d /usr/include/x86_64-linux-gnu/curl ] && [ ! -e /usr/include/curl ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/curl /usr/include/curl
+          fi
+          if [ -f /usr/include/x86_64-linux-gnu/gmp.h ] && [ ! -e /usr/include/gmp.h ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/gmp.h /usr/include/gmp.h
+          fi
+          if ! command -v freetype-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/freetype-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --cflags) exec pkg-config --cflags freetype2 ;;
+            --libs) exec pkg-config --libs freetype2 ;;
+            --ftversion|--version) exec pkg-config --modversion freetype2 ;;
+            *) exec pkg-config freetype2 "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/freetype-config
+          fi
+          if ! command -v icu-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/icu-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --prefix) echo /usr ;;
+            --exists) pkg-config --exists icu-uc icu-io icu-i18n ;;
+            --version) pkg-config --modversion icu-uc ;;
+            --cppflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --cxxflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --ldflags) pkg-config --libs icu-uc icu-io icu-i18n ;;
+            --ldflags-icuio) pkg-config --libs icu-io ;;
+            --ldflags-libsonly) pkg-config --libs-only-l icu-uc icu-io icu-i18n ;;
+            --ldflags-searchpath) pkg-config --libs-only-L icu-uc icu-io icu-i18n ;;
+            *) exec pkg-config icu-uc icu-io icu-i18n "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/icu-config
+          fi
+          if [ -f /usr/include/tidy/tidybuffio.h ] && [ ! -e /usr/include/tidy/buffio.h ]; then
+            sudo ln -s /usr/include/tidy/tidybuffio.h /usr/include/tidy/buffio.h
+          elif [ -f /usr/include/tidybuffio.h ] && [ ! -e /usr/include/buffio.h ]; then
+            sudo ln -s /usr/include/tidybuffio.h /usr/include/buffio.h
+          fi
+
+      - name: Checkout main
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned upstream tarballs revision
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        id: pins
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+          [ "${#sha}" -eq 40 ]
+          echo "upstream_tarballs_sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout upstream-tarballs
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: /opt/openssl-1.0
+          key: openssl-1.0.1t-deb7u9-amd64-v1
+
+      - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
+        if: (inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id) && steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl1.0.0_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl1.0.0.deb"
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl-dev_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl-dev.deb"
+          echo "206a4d2a7646271f353c5d12d6ea068dbb9a828e40bd614b42c84f1f90c03983  $tmp/libssl1.0.0.deb" | sha256sum -c -
+          echo "6cd6062778895b3d86222849681660bed5c869cb144ba15f89ffa038c271f88e  $tmp/libssl-dev.deb" | sha256sum -c -
+          mkdir -p "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl1.0.0.deb" "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl-dev.deb" "$tmp/extract"
+          sudo rm -rf /opt/openssl-1.0
+          sudo mkdir -p /opt/openssl-1.0
+          sudo cp -a "$tmp/extract/usr/." /opt/openssl-1.0/
+          if [ -d "$tmp/extract/lib/x86_64-linux-gnu" ]; then
+            sudo mkdir -p /opt/openssl-1.0/lib/x86_64-linux-gnu
+            sudo cp -a "$tmp/extract/lib/x86_64-linux-gnu/." /opt/openssl-1.0/lib/x86_64-linux-gnu/
+          fi
+          sudo ln -sfn libssl.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libssl.so
+          sudo ln -sfn libcrypto.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libcrypto.so
+          rm -rf "$tmp"
+
+      - name: Build PHP 5.4 + Wave-1 PECL (${{ matrix.id }})
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        env:
+          CC: gcc
+          OPT_FLAG: ${{ matrix.opt }}
+          SAN_FLAGS: ${{ matrix.san_flags }}
+          OPENSSL_DIR: /opt/openssl-1.0
+        run: |
+          mkdir -p "$PWD/reports/${{ matrix.id }}"
+          chmod +x repo/scripts/*.sh
+          set -o pipefail
+          repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build" 2>&1 | tee "$PWD/reports/${{ matrix.id }}/build.log"
+
+      - name: Run deep check (${{ matrix.id }})
+        if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
+        env:
+          USE_ZEND_ALLOC: "0"
+          ZEND_DONT_UNLOAD_MODULES: "1"
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=0:symbolize=1:detect_stack_use_after_return=1:strict_string_checks=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=0"
+        run: |
+          set -euo pipefail
+          OUT="$PWD/reports/${{ matrix.id }}"
+          mkdir -p "$OUT"
+          PHP_BIN="$PWD/build/prefix/bin/php"
+          MOD_DIR="$PWD/build/modules"
+          SRC_DIR="$PWD/build/php-5.4.45"
+          if [ "${{ matrix.mode }}" = "asan" ]; then
+            PHPT_OPCACHE_SO="$MOD_DIR/opcache.so" PHPT_OPCACHE_PROTECT_MEMORY=1 \
+              repo/scripts/run_phpt_tests.sh "$PWD/build/pecl/zendopcache-7.0.5" "$PHP_BIN" "$MOD_DIR" "$OUT/pecl-opcache.txt" tests || true
+            # shellcheck disable=SC2086
+            PHPT_OPCACHE_SO="$MOD_DIR/opcache.so" PHPT_OPCACHE_PROTECT_MEMORY=1 \
+              repo/scripts/run_phpt_tests.sh "$SRC_DIR" "$PHP_BIN" "$MOD_DIR" "$OUT/phpt-opcache.txt" $FAST_PHPT_TARGETS || true
+          else
+            valgrind --tool=memcheck --error-exitcode=0 --track-origins=yes --leak-check=full --show-leak-kinds=definite \
+              --log-file="$OUT/valgrind-opcache.log" \
+              "$PHP_BIN" -n -d zend_extension="$MOD_DIR/opcache.so" -d opcache.enable_cli=1 -d opcache.protect_memory=1 \
+              -d extension="$MOD_DIR/apcu.so" -d apc.enabled=1 -d apc.enable_cli=1 \
+              -d extension="$MOD_DIR/igbinary.so" \
+              -d extension="$MOD_DIR/soap.so" \
+              -r '
+                apcu_store("vg", array("a"=>1,"b"=>array(2,3)));
+                var_dump(strlen(igbinary_serialize(apcu_fetch("vg"))));
+                $s = new SoapClient(null, array("uri"=>"urn:test","location"=>"http://127.0.0.1/"));
+                var_dump(strlen(json_encode(array("a"=>1,"b"=>array(2,3)))));
+              '
+            cat "$OUT/valgrind-opcache.log"
+          fi
+          rc=0
+          python3 repo/scripts/summarize_sanitizer_log.py \
+            --out-dir "$OUT" \
+            --lane "${{ matrix.id }}" \
+            --ubsan-baseline repo/tests/ubsan-baseline.txt \
+            "$OUT"/* || rc=$?
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$rc"
+
+      - name: Upload deep-check reports (${{ matrix.id }})
+        if: always() && (inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: deep-check-${{ matrix.id }}
+          path: reports/${{ matrix.id }}/
+          if-no-files-found: warn
+
+  static-analysis:
+    name: Static analysis (gcc -fanalyzer + scan-build)
+    if: inputs.static_analysis != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Cache APT archives
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu2604-sanitizers-v1
+
+      - name: Install toolchain and static analyzers
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf bison build-essential ca-certificates clang clang-tools git libtool \
+            libbz2-dev libcurl4-openssl-dev libfreetype-dev libgd-dev libgmp-dev libicu-dev \
+            libjpeg-dev libmhash-dev libpcre3-dev libpng-dev libsqlite3-dev libssl-dev libtidy-dev \
+            libxml2-dev libxslt1-dev patch pkg-config python3 re2c zlib1g-dev
+          if [ -d /usr/include/x86_64-linux-gnu/curl ] && [ ! -e /usr/include/curl ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/curl /usr/include/curl
+          fi
+          if [ -f /usr/include/x86_64-linux-gnu/gmp.h ] && [ ! -e /usr/include/gmp.h ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/gmp.h /usr/include/gmp.h
+          fi
+          if ! command -v freetype-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/freetype-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --cflags) exec pkg-config --cflags freetype2 ;;
+            --libs) exec pkg-config --libs freetype2 ;;
+            --ftversion|--version) exec pkg-config --modversion freetype2 ;;
+            *) exec pkg-config freetype2 "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/freetype-config
+          fi
+          if ! command -v icu-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/icu-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --prefix) echo /usr ;;
+            --exists) pkg-config --exists icu-uc icu-io icu-i18n ;;
+            --version) pkg-config --modversion icu-uc ;;
+            --cppflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --cxxflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --ldflags) pkg-config --libs icu-uc icu-io icu-i18n ;;
+            --ldflags-icuio) pkg-config --libs icu-io ;;
+            --ldflags-libsonly) pkg-config --libs-only-l icu-uc icu-io icu-i18n ;;
+            --ldflags-searchpath) pkg-config --libs-only-L icu-uc icu-io icu-i18n ;;
+            *) exec pkg-config icu-uc icu-io icu-i18n "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/icu-config
+          fi
+          if [ -f /usr/include/tidy/tidybuffio.h ] && [ ! -e /usr/include/tidy/buffio.h ]; then
+            sudo ln -s /usr/include/tidy/tidybuffio.h /usr/include/tidy/buffio.h
+          elif [ -f /usr/include/tidybuffio.h ] && [ ! -e /usr/include/buffio.h ]; then
+            sudo ln -s /usr/include/tidybuffio.h /usr/include/buffio.h
+          fi
+
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned upstream tarballs revision
+        id: pins
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          case "$sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+          [ "${#sha}" -eq 40 ]
+          echo "upstream_tarballs_sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout upstream-tarballs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+
+      - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: /opt/openssl-1.0
+          key: openssl-1.0.1t-deb7u9-amd64-v1
+
+      - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl1.0.0_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl1.0.0.deb"
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl-dev_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl-dev.deb"
+          echo "206a4d2a7646271f353c5d12d6ea068dbb9a828e40bd614b42c84f1f90c03983  $tmp/libssl1.0.0.deb" | sha256sum -c -
+          echo "6cd6062778895b3d86222849681660bed5c869cb144ba15f89ffa038c271f88e  $tmp/libssl-dev.deb" | sha256sum -c -
+          mkdir -p "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl1.0.0.deb" "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl-dev.deb" "$tmp/extract"
+          sudo rm -rf /opt/openssl-1.0
+          sudo mkdir -p /opt/openssl-1.0
+          sudo cp -a "$tmp/extract/usr/." /opt/openssl-1.0/
+          if [ -d "$tmp/extract/lib/x86_64-linux-gnu" ]; then
+            sudo mkdir -p /opt/openssl-1.0/lib/x86_64-linux-gnu
+            sudo cp -a "$tmp/extract/lib/x86_64-linux-gnu/." /opt/openssl-1.0/lib/x86_64-linux-gnu/
+          fi
+          sudo ln -sfn libssl.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libssl.so
+          sudo ln -sfn libcrypto.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libcrypto.so
+          rm -rf "$tmp"
+
+      - name: Run gcc -fanalyzer on PHP + Wave-1 PECL (report-only)
+        env:
+          OPENSSL_DIR: /opt/openssl-1.0
+        run: |
+          set -euo pipefail
+          chmod +x repo/scripts/*.sh
+          mkdir -p reports/static-analysis
+          CC=gcc OPT_FLAG=-O1 SAN_FLAGS="-fanalyzer -Wno-analyzer-malloc-leak" \
+            repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build-gcc" \
+            2>&1 | tee reports/static-analysis/gcc-fanalyzer.log || { tail -n 80 reports/static-analysis/gcc-fanalyzer.log; exit 1; }
+          grep -E 'warning:.*\[-Wanalyzer-' reports/static-analysis/gcc-fanalyzer.log \
+            | sed -E 's|^.*/(Zend|main|ext|sapi|zendopcache-[^/]+|apcu-[^/]+|igbinary-[^/]+)/|\1/|' \
+            | sort -u > reports/static-analysis/gcc-fanalyzer-unique.txt || true
+          echo "- gcc -fanalyzer unique warnings: \`$(wc -l < reports/static-analysis/gcc-fanalyzer-unique.txt)\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run Clang scan-build on PHP + Wave-1 PECL (report-only)
+        env:
+          OPENSSL_DIR: /opt/openssl-1.0
+        run: |
+          set -euo pipefail
+          mkdir -p reports/static-analysis/scan-build-html
+          CC=clang OPT_FLAG=-O1 SAN_FLAGS="" \
+            scan-build -o reports/static-analysis/scan-build-html \
+            repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build-clang" \
+            2>&1 | tee reports/static-analysis/scan-build.log || { tail -n 80 reports/static-analysis/scan-build.log; exit 1; }
+          tail -n 20 reports/static-analysis/scan-build.log >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload static analysis reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: static-analysis-reports
+          path: reports/static-analysis/
+          if-no-files-found: warn
+
+  massif-profile:
+    name: Valgrind Massif memory profile
+    if: inputs.massif_profile == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+      - id: pins
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          [ "${#sha}" -eq 40 ] && echo "upstream_tarballs_sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+      - run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf bison build-essential ca-certificates git libtool \
+            libbz2-dev libcurl4-openssl-dev libfreetype-dev libgd-dev libgmp-dev libicu-dev \
+            libjpeg-dev libmhash-dev libpcre3-dev libpng-dev libsqlite3-dev libssl-dev libtidy-dev \
+            libxml2-dev libxslt1-dev \
+            patch pkg-config re2c valgrind zlib1g-dev
+          if [ -d /usr/include/x86_64-linux-gnu/curl ] && [ ! -e /usr/include/curl ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/curl /usr/include/curl
+          fi
+          if [ -f /usr/include/x86_64-linux-gnu/gmp.h ] && [ ! -e /usr/include/gmp.h ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/gmp.h /usr/include/gmp.h
+          fi
+          if ! command -v freetype-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/freetype-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --cflags) exec pkg-config --cflags freetype2 ;;
+            --libs) exec pkg-config --libs freetype2 ;;
+            --ftversion|--version) exec pkg-config --modversion freetype2 ;;
+            *) exec pkg-config freetype2 "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/freetype-config
+          fi
+          if ! command -v icu-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/icu-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --prefix) echo /usr ;;
+            --exists) pkg-config --exists icu-uc icu-io icu-i18n ;;
+            --version) pkg-config --modversion icu-uc ;;
+            --cppflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --cxxflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --ldflags) pkg-config --libs icu-uc icu-io icu-i18n ;;
+            --ldflags-icuio) pkg-config --libs icu-io ;;
+            --ldflags-libsonly) pkg-config --libs-only-l icu-uc icu-io icu-i18n ;;
+            --ldflags-searchpath) pkg-config --libs-only-L icu-uc icu-io icu-i18n ;;
+            *) exec pkg-config icu-uc icu-io icu-i18n "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/icu-config
+          fi
+          if [ -f /usr/include/tidy/tidybuffio.h ] && [ ! -e /usr/include/tidy/buffio.h ]; then
+            sudo ln -s /usr/include/tidy/tidybuffio.h /usr/include/tidy/buffio.h
+          elif [ -f /usr/include/tidybuffio.h ] && [ ! -e /usr/include/buffio.h ]; then
+            sudo ln -s /usr/include/tidybuffio.h /usr/include/buffio.h
+          fi
+      - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: /opt/openssl-1.0
+          key: openssl-1.0.1t-deb7u9-amd64-v1
+      - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl1.0.0_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl1.0.0.deb"
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl-dev_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl-dev.deb"
+          echo "206a4d2a7646271f353c5d12d6ea068dbb9a828e40bd614b42c84f1f90c03983  $tmp/libssl1.0.0.deb" | sha256sum -c -
+          echo "6cd6062778895b3d86222849681660bed5c869cb144ba15f89ffa038c271f88e  $tmp/libssl-dev.deb" | sha256sum -c -
+          mkdir -p "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl1.0.0.deb" "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl-dev.deb" "$tmp/extract"
+          sudo rm -rf /opt/openssl-1.0
+          sudo mkdir -p /opt/openssl-1.0
+          sudo cp -a "$tmp/extract/usr/." /opt/openssl-1.0/
+          if [ -d "$tmp/extract/lib/x86_64-linux-gnu" ]; then
+            sudo mkdir -p /opt/openssl-1.0/lib/x86_64-linux-gnu
+            sudo cp -a "$tmp/extract/lib/x86_64-linux-gnu/." /opt/openssl-1.0/lib/x86_64-linux-gnu/
+          fi
+          sudo ln -sfn libssl.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libssl.so
+          sudo ln -sfn libcrypto.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libcrypto.so
+          rm -rf "$tmp"
+      - env:
+          USE_ZEND_ALLOC: "0"
+          OPENSSL_DIR: /opt/openssl-1.0
+        run: |
+          chmod +x repo/scripts/*.sh
+          CC=gcc OPT_FLAG=-O1 SAN_FLAGS="" repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build"
+          mkdir -p reports/massif
+          valgrind --tool=massif --massif-out-file=reports/massif/massif.out \
+            "$PWD/build/prefix/bin/php" -n \
+            -d zend_extension="$PWD/build/modules/opcache.so" -d opcache.enable_cli=1 -d opcache.protect_memory=1 \
+            -d extension="$PWD/build/modules/igbinary.so" \
+            -d extension="$PWD/build/modules/apcu.so" -d apc.enable_cli=1 -d apc.serializer=igbinary \
+            -r 'for ($i=0;$i<2000;$i++) { $v = array("k"=>$i,"v"=>str_repeat("x",64)); apcu_store("m".$i, $v); $a[] = igbinary_unserialize(igbinary_serialize(apcu_fetch("m".$i))); } echo count($a)."\n";'
+          ms_print reports/massif/massif.out > reports/massif/massif.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: massif-memory-profile
+          path: reports/massif/
+          if-no-files-found: warn
+
+  heaptrack-profile:
+    name: Heaptrack heap allocation profile
+    if: inputs.heaptrack_profile == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+      - id: pins
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          [ "${#sha}" -eq 40 ] && echo "upstream_tarballs_sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+      - run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf bison build-essential ca-certificates git heaptrack libtool \
+            libbz2-dev libcurl4-openssl-dev libfreetype-dev libgd-dev libgmp-dev libicu-dev \
+            libjpeg-dev libmhash-dev libpcre3-dev libpng-dev libsqlite3-dev libssl-dev libtidy-dev \
+            libxml2-dev libxslt1-dev \
+            patch pkg-config re2c zlib1g-dev
+          if [ -d /usr/include/x86_64-linux-gnu/curl ] && [ ! -e /usr/include/curl ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/curl /usr/include/curl
+          fi
+          if [ -f /usr/include/x86_64-linux-gnu/gmp.h ] && [ ! -e /usr/include/gmp.h ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/gmp.h /usr/include/gmp.h
+          fi
+          if ! command -v freetype-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/freetype-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --cflags) exec pkg-config --cflags freetype2 ;;
+            --libs) exec pkg-config --libs freetype2 ;;
+            --ftversion|--version) exec pkg-config --modversion freetype2 ;;
+            *) exec pkg-config freetype2 "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/freetype-config
+          fi
+          if ! command -v icu-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/icu-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --prefix) echo /usr ;;
+            --exists) pkg-config --exists icu-uc icu-io icu-i18n ;;
+            --version) pkg-config --modversion icu-uc ;;
+            --cppflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --cxxflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --ldflags) pkg-config --libs icu-uc icu-io icu-i18n ;;
+            --ldflags-icuio) pkg-config --libs icu-io ;;
+            --ldflags-libsonly) pkg-config --libs-only-l icu-uc icu-io icu-i18n ;;
+            --ldflags-searchpath) pkg-config --libs-only-L icu-uc icu-io icu-i18n ;;
+            *) exec pkg-config icu-uc icu-io icu-i18n "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/icu-config
+          fi
+          if [ -f /usr/include/tidy/tidybuffio.h ] && [ ! -e /usr/include/tidy/buffio.h ]; then
+            sudo ln -s /usr/include/tidy/tidybuffio.h /usr/include/tidy/buffio.h
+          elif [ -f /usr/include/tidybuffio.h ] && [ ! -e /usr/include/buffio.h ]; then
+            sudo ln -s /usr/include/tidybuffio.h /usr/include/buffio.h
+          fi
+      - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: /opt/openssl-1.0
+          key: openssl-1.0.1t-deb7u9-amd64-v1
+      - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl1.0.0_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl1.0.0.deb"
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl-dev_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl-dev.deb"
+          echo "206a4d2a7646271f353c5d12d6ea068dbb9a828e40bd614b42c84f1f90c03983  $tmp/libssl1.0.0.deb" | sha256sum -c -
+          echo "6cd6062778895b3d86222849681660bed5c869cb144ba15f89ffa038c271f88e  $tmp/libssl-dev.deb" | sha256sum -c -
+          mkdir -p "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl1.0.0.deb" "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl-dev.deb" "$tmp/extract"
+          sudo rm -rf /opt/openssl-1.0
+          sudo mkdir -p /opt/openssl-1.0
+          sudo cp -a "$tmp/extract/usr/." /opt/openssl-1.0/
+          if [ -d "$tmp/extract/lib/x86_64-linux-gnu" ]; then
+            sudo mkdir -p /opt/openssl-1.0/lib/x86_64-linux-gnu
+            sudo cp -a "$tmp/extract/lib/x86_64-linux-gnu/." /opt/openssl-1.0/lib/x86_64-linux-gnu/
+          fi
+          sudo ln -sfn libssl.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libssl.so
+          sudo ln -sfn libcrypto.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libcrypto.so
+          rm -rf "$tmp"
+      - env:
+          USE_ZEND_ALLOC: "0"
+          OPENSSL_DIR: /opt/openssl-1.0
+        run: |
+          chmod +x repo/scripts/*.sh
+          CC=gcc OPT_FLAG=-O1 SAN_FLAGS="" repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build"
+          mkdir -p reports/heaptrack
+          heaptrack -o reports/heaptrack/heaptrack.out \
+            "$PWD/build/prefix/bin/php" -n \
+            -d zend_extension="$PWD/build/modules/opcache.so" -d opcache.enable_cli=1 -d opcache.protect_memory=1 \
+            -d extension="$PWD/build/modules/igbinary.so" \
+            -d extension="$PWD/build/modules/apcu.so" -d apc.enable_cli=1 -d apc.serializer=igbinary \
+            -r 'for ($i=0;$i<2000;$i++) { $v = array("k"=>$i,"v"=>str_repeat("x",64)); apcu_store("m".$i, $v); $a[] = igbinary_unserialize(igbinary_serialize(apcu_fetch("m".$i))); } echo count($a)."\n";'
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: heaptrack-memory-profile
+          path: reports/heaptrack/
+          if-no-files-found: warn
+
+  clang-msan:
+    name: Clang MSan (opt-in uninitialized reads)
+    if: inputs.clang_msan == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+      - id: pins
+        run: |
+          sha=$(cat repo/upstream-tarballs.sha)
+          [ "${#sha}" -eq 40 ] && echo "upstream_tarballs_sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.upstream_tarballs_sha }}
+          path: tarballs
+      - run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf bison build-essential ca-certificates clang git libtool \
+            libbz2-dev libcurl4-openssl-dev libfreetype-dev libgd-dev libgmp-dev libicu-dev \
+            libjpeg-dev libmhash-dev libpcre3-dev libpng-dev libsqlite3-dev libssl-dev libtidy-dev \
+            libxml2-dev libxslt1-dev \
+            patch pkg-config python3 re2c zlib1g-dev
+          if [ -d /usr/include/x86_64-linux-gnu/curl ] && [ ! -e /usr/include/curl ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/curl /usr/include/curl
+          fi
+          if [ -f /usr/include/x86_64-linux-gnu/gmp.h ] && [ ! -e /usr/include/gmp.h ]; then
+            sudo ln -s /usr/include/x86_64-linux-gnu/gmp.h /usr/include/gmp.h
+          fi
+          if ! command -v freetype-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/freetype-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --cflags) exec pkg-config --cflags freetype2 ;;
+            --libs) exec pkg-config --libs freetype2 ;;
+            --ftversion|--version) exec pkg-config --modversion freetype2 ;;
+            *) exec pkg-config freetype2 "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/freetype-config
+          fi
+          if ! command -v icu-config >/dev/null 2>&1; then
+            sudo tee /usr/local/bin/icu-config >/dev/null <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            --prefix) echo /usr ;;
+            --exists) pkg-config --exists icu-uc icu-io icu-i18n ;;
+            --version) pkg-config --modversion icu-uc ;;
+            --cppflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --cxxflags) pkg-config --cflags icu-uc icu-io icu-i18n ;;
+            --ldflags) pkg-config --libs icu-uc icu-io icu-i18n ;;
+            --ldflags-icuio) pkg-config --libs icu-io ;;
+            --ldflags-libsonly) pkg-config --libs-only-l icu-uc icu-io icu-i18n ;;
+            --ldflags-searchpath) pkg-config --libs-only-L icu-uc icu-io icu-i18n ;;
+            *) exec pkg-config icu-uc icu-io icu-i18n "$@" ;;
+          esac
+          EOF
+            sudo chmod +x /usr/local/bin/icu-config
+          fi
+          if [ -f /usr/include/tidy/tidybuffio.h ] && [ ! -e /usr/include/tidy/buffio.h ]; then
+            sudo ln -s /usr/include/tidy/tidybuffio.h /usr/include/tidy/buffio.h
+          elif [ -f /usr/include/tidybuffio.h ] && [ ! -e /usr/include/buffio.h ]; then
+            sudo ln -s /usr/include/tidybuffio.h /usr/include/buffio.h
+          fi
+      - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: /opt/openssl-1.0
+          key: openssl-1.0.1t-deb7u9-amd64-v1
+      - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl1.0.0_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl1.0.0.deb"
+          curl -fsSL "https://deb.freexian.com/extended-lts/pool/main/o/openssl/libssl-dev_1.0.1t-1+deb7u9_amd64.deb" -o "$tmp/libssl-dev.deb"
+          echo "206a4d2a7646271f353c5d12d6ea068dbb9a828e40bd614b42c84f1f90c03983  $tmp/libssl1.0.0.deb" | sha256sum -c -
+          echo "6cd6062778895b3d86222849681660bed5c869cb144ba15f89ffa038c271f88e  $tmp/libssl-dev.deb" | sha256sum -c -
+          mkdir -p "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl1.0.0.deb" "$tmp/extract"
+          dpkg-deb -x "$tmp/libssl-dev.deb" "$tmp/extract"
+          sudo rm -rf /opt/openssl-1.0
+          sudo mkdir -p /opt/openssl-1.0
+          sudo cp -a "$tmp/extract/usr/." /opt/openssl-1.0/
+          if [ -d "$tmp/extract/lib/x86_64-linux-gnu" ]; then
+            sudo mkdir -p /opt/openssl-1.0/lib/x86_64-linux-gnu
+            sudo cp -a "$tmp/extract/lib/x86_64-linux-gnu/." /opt/openssl-1.0/lib/x86_64-linux-gnu/
+          fi
+          sudo ln -sfn libssl.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libssl.so
+          sudo ln -sfn libcrypto.so.1.0.0 /opt/openssl-1.0/lib/x86_64-linux-gnu/libcrypto.so
+          rm -rf "$tmp"
+      - env:
+          USE_ZEND_ALLOC: "0"
+          ZEND_DONT_UNLOAD_MODULES: "1"
+          OPENSSL_DIR: /opt/openssl-1.0
+          MSAN_OPTIONS: "halt_on_error=0:exitcode=0:symbolize=1"
+        run: |
+          chmod +x repo/scripts/*.sh
+          mkdir -p reports/msan
+          CC=clang OPT_FLAG=-O1 SAN_FLAGS="-fsanitize=memory -fsanitize-memory-track-origins=2" \
+            repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build"
+          # shellcheck disable=SC2086
+          PHPT_OPCACHE_SO="$PWD/build/modules/opcache.so" PHPT_OPCACHE_PROTECT_MEMORY=1 \
+            repo/scripts/run_phpt_tests.sh "$PWD/build/php-5.4.45" "$PWD/build/prefix/bin/php" "$PWD/build/modules" reports/msan/phpt-msan.txt $FAST_PHPT_TARGETS || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: phpt-msan-log
+          path: reports/msan/
+          if-no-files-found: warn

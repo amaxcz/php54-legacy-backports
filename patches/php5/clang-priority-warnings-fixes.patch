@@ -1,0 +1,420 @@
+Description: Fix all 31 priority non-pointer-sign/non-K&R compiler warnings from clang-asan-ubsan run 51949338242 (real 64/32-bit z_crc_t* bug in zip_source_pkware.c, mbfilter alias pointer type, zend_compile.c const lcname, zend_ini_parser const msg, oniguruma PFETCH clamp, php_stream_mmap_range enum type, dead pointer-bool checks, Zend/zend_API.c (double)LONG_MAX, empty while body, %.*k pragma, macro guards, glibc readdir).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/Zend/zend_API.c b/Zend/zend_API.c
+index 22b5f5f5..8b56226f 100644
+--- a/Zend/zend_API.c
++++ b/Zend/zend_API.c
+@@ -337,7 +337,7 @@ static const char *zend_parse_arg_impl(int arg_num, zval **arg, va_list *va, con
+ 								return "long";
+ 							} else if (type == IS_DOUBLE) {
+ 								if (c == 'L') {
+-									if (d > LONG_MAX) {
++									if (d >= (double)LONG_MAX) {
+ 										*p = LONG_MAX;
+ 										break;
+ 									} else if (d < LONG_MIN) {
+@@ -353,7 +353,7 @@ static const char *zend_parse_arg_impl(int arg_num, zval **arg, va_list *va, con
+ 
+ 					case IS_DOUBLE:
+ 						if (c == 'L') {
+-							if (Z_DVAL_PP(arg) > LONG_MAX) {
++							if (Z_DVAL_PP(arg) >= (double)LONG_MAX) {
+ 								*p = LONG_MAX;
+ 								break;
+ 							} else if (Z_DVAL_PP(arg) < LONG_MIN) {
+diff --git a/Zend/zend_compile.c b/Zend/zend_compile.c
+index 6ea3b180..151287ce 100644
+--- a/Zend/zend_compile.c
++++ b/Zend/zend_compile.c
+@@ -3783,6 +3783,7 @@ static int zend_traits_copy_functions(zend_function *fn TSRMLS_DC, int num_args,
+ 	zend_trait_alias  *alias, **alias_ptr;
+ 	HashTable         *exclude_table;
+ 	char              *lcname;
++	const char        *fn_lcname;
+ 	unsigned int       fnname_len;
+ 	zend_function      fn_copy;
+ 	void              *dummy;
+@@ -3824,9 +3825,9 @@ static int zend_traits_copy_functions(zend_function *fn TSRMLS_DC, int num_args,
+ 		}
+ 	}
+ 
+-	lcname = hash_key->arKey;
++	fn_lcname = hash_key->arKey;
+ 
+-	if (exclude_table == NULL || zend_hash_find(exclude_table, lcname, fnname_len, &dummy) == FAILURE) {
++	if (exclude_table == NULL || zend_hash_find(exclude_table, fn_lcname, fnname_len, &dummy) == FAILURE) {
+ 		/* is not in hashtable, thus, function is not to be excluded */
+ 		fn_copy = *fn;
+ 
+@@ -3839,7 +3840,7 @@ static int zend_traits_copy_functions(zend_function *fn TSRMLS_DC, int num_args,
+ 				if (alias->alias == NULL && alias->modifiers != 0
+ 					&& (!alias->trait_method->ce || fn->common.scope == alias->trait_method->ce)
+ 					&& (alias->trait_method->mname_len == fnname_len)
+-					&& (zend_binary_strcasecmp(alias->trait_method->method_name, alias->trait_method->mname_len, lcname, fnname_len) == 0)) {
++					&& (zend_binary_strcasecmp(alias->trait_method->method_name, alias->trait_method->mname_len, fn_lcname, fnname_len) == 0)) {
+ 
+ 					fn_copy.common.fn_flags = alias->modifiers | (fn->common.fn_flags ^ (fn->common.fn_flags & ZEND_ACC_PPP_MASK));
+ 
+@@ -3853,7 +3854,7 @@ static int zend_traits_copy_functions(zend_function *fn TSRMLS_DC, int num_args,
+ 			}
+ 		}
+ 
+-		zend_add_trait_method(ce, fn->common.function_name, lcname, fnname_len+1, &fn_copy, overriden TSRMLS_CC);
++		zend_add_trait_method(ce, fn->common.function_name, fn_lcname, fnname_len+1, &fn_copy, overriden TSRMLS_CC);
+ 	}
+ 
+ 	return ZEND_HASH_APPLY_KEEP;
+diff --git a/Zend/zend_ini_parser.c b/Zend/zend_ini_parser.c
+index 91b737a5..7b98e218 100644
+--- a/Zend/zend_ini_parser.c
++++ b/Zend/zend_ini_parser.c
+@@ -229,7 +229,7 @@ static void zend_ini_get_var(zval *result, zval *name TSRMLS_DC)
+ 
+ /* {{{ ini_error()
+ */
+-static void ini_error(char *msg)
++static void ini_error(const char *msg)
+ {
+ 	char *error_buf;
+ 	int error_buf_len;
+diff --git a/Zend/zend_ini_parser.y b/Zend/zend_ini_parser.y
+index 6628a228..6e9063f1 100644
+--- a/Zend/zend_ini_parser.y
++++ b/Zend/zend_ini_parser.y
+@@ -157,7 +157,7 @@ static void zend_ini_get_var(zval *result, zval *name TSRMLS_DC)
+ 
+ /* {{{ ini_error()
+ */
+-static void ini_error(char *msg)
++static void ini_error(const char *msg)
+ {
+ 	char *error_buf;
+ 	int error_buf_len;
+diff --git a/Zend/zend_ini_scanner.c b/Zend/zend_ini_scanner.c
+index fd7e08aa..ed26e6eb 100644
+--- a/Zend/zend_ini_scanner.c
++++ b/Zend/zend_ini_scanner.c
+@@ -33,6 +33,7 @@
+ #if 0
+ # define YYDEBUG(s, c) printf("state: %d char: %c\n", s, c)
+ #else
++# undef YYDEBUG
+ # define YYDEBUG(s, c)
+ #endif
+ 
+diff --git a/Zend/zend_ini_scanner.l b/Zend/zend_ini_scanner.l
+index f27db6ef..b2794c03 100644
+--- a/Zend/zend_ini_scanner.l
++++ b/Zend/zend_ini_scanner.l
+@@ -31,6 +31,7 @@
+ #if 0
+ # define YYDEBUG(s, c) printf("state: %d char: %c\n", s, c)
+ #else
++# undef YYDEBUG
+ # define YYDEBUG(s, c)
+ #endif
+ 
+diff --git a/Zend/zend_signal.c b/Zend/zend_signal.c
+index f61ae0b1..672ea2d6 100644
+--- a/Zend/zend_signal.c
++++ b/Zend/zend_signal.c
+@@ -27,7 +27,9 @@
+ 
+  /* $Id$ */
+ 
++#ifndef _GNU_SOURCE
+ #define _GNU_SOURCE
++#endif
+ #include <string.h>
+ 
+ #include "zend.h"
+diff --git a/ext/fileinfo/libmagic/print.c b/ext/fileinfo/libmagic/print.c
+index 9c6a19d6..fc0c8323 100644
+--- a/ext/fileinfo/libmagic/print.c
++++ b/ext/fileinfo/libmagic/print.c
+@@ -29,7 +29,9 @@
+  * print.c - debugging printout routines
+  */
+ 
++#ifndef _GNU_SOURCE
+ #define _GNU_SOURCE
++#endif
+ #include "php.h"
+ 
+ #include "file.h"
+diff --git a/ext/json/json.c b/ext/json/json.c
+index 87de49cb..9a5ca268 100644
+--- a/ext/json/json.c
++++ b/ext/json/json.c
+@@ -407,7 +407,15 @@ static void json_escape_string(smart_str *buf, char *s, int len, int options TSR
+ 			} else if (type == IS_DOUBLE) {
+ 				if (!zend_isinf(d) && !zend_isnan(d)) {
+ 					char *tmp;
++#if defined(__clang__)
++# pragma clang diagnostic push
++# pragma clang diagnostic ignored "-Wformat-invalid-specifier"
++# pragma clang diagnostic ignored "-Wformat-extra-args"
++#endif
+ 					int l = spprintf(&tmp, 0, "%.*k", (int) EG(precision), d);
++#if defined(__clang__)
++# pragma clang diagnostic pop
++#endif
+ 					smart_str_appendl(buf, tmp, l);
+ 					efree(tmp);
+ 				} else {
+@@ -618,7 +626,15 @@ PHP_JSON_API void php_json_encode(smart_str *buf, zval *val, int options TSRMLS_
+ 				double dbl = Z_DVAL_P(val);
+ 
+ 				if (!zend_isinf(dbl) && !zend_isnan(dbl)) {
++#if defined(__clang__)
++# pragma clang diagnostic push
++# pragma clang diagnostic ignored "-Wformat-invalid-specifier"
++# pragma clang diagnostic ignored "-Wformat-extra-args"
++#endif
+ 					len = spprintf(&d, 0, "%.*k", (int) EG(precision), dbl);
++#if defined(__clang__)
++# pragma clang diagnostic pop
++#endif
+ 					smart_str_appendl(buf, d, len);
+ 					efree(d);
+ 				} else {
+diff --git a/ext/mbstring/libmbfl/filters/mbfilter_iso2022jp_mobile.c b/ext/mbstring/libmbfl/filters/mbfilter_iso2022jp_mobile.c
+index 03e9633c..de0a9bd1 100644
+--- a/ext/mbstring/libmbfl/filters/mbfilter_iso2022jp_mobile.c
++++ b/ext/mbstring/libmbfl/filters/mbfilter_iso2022jp_mobile.c
+@@ -48,7 +48,7 @@ const mbfl_encoding mbfl_encoding_2022jp_kddi = {
+ 	mbfl_no_encoding_2022jp_kddi,
+ 	"ISO-2022-JP-MOBILE#KDDI",
+ 	"ISO-2022-JP",
+-	mbfl_encoding_2022jp_kddi_aliases,
++	(const char *(*)[])&mbfl_encoding_2022jp_kddi_aliases,
+ 	NULL,
+ 	MBFL_ENCTYPE_MBCS | MBFL_ENCTYPE_SHFTCODE | MBFL_ENCTYPE_GL_UNSAFE
+ };
+diff --git a/ext/mbstring/oniguruma/regparse.c b/ext/mbstring/oniguruma/regparse.c
+index 553b53da..2fdd6e0b 100644
+--- a/ext/mbstring/oniguruma/regparse.c
++++ b/ext/mbstring/oniguruma/regparse.c
+@@ -262,13 +262,13 @@ strdup_with_null(OnigEncoding enc, UChar* s, UChar* end)
+ #define PINC       do { \
+   pfetch_prev = p; \
+   p += ONIGENC_MBC_ENC_LEN(enc, p); \
+-  if(UNEXPECTED(p > end)) p = end; \
++  if(UNEXPECTED(p > end)) p = (UChar *)end; \
+ } while (0)
+ #define PFETCH(c)  do { \
+   c = ONIGENC_MBC_TO_CODE(enc, p, end); \
+   pfetch_prev = p; \
+   p += ONIGENC_MBC_ENC_LEN(enc, p); \
+-  if(UNEXPECTED(p > end)) p = end; \
++  if(UNEXPECTED(p > end)) p = (UChar *)end; \
+ } while (0)
+ 
+ #define PPEEK        (p < end ? ONIGENC_MBC_TO_CODE(enc, p, end) : PEND_VALUE)
+diff --git a/ext/reflection/php_reflection.c b/ext/reflection/php_reflection.c
+index b3dc2625..f58b6712 100644
+--- a/ext/reflection/php_reflection.c
++++ b/ext/reflection/php_reflection.c
+@@ -426,7 +426,7 @@ static void _class_string(string *str, zend_class_entry *ce, zval *obj, char *in
+ 	}
+ 
+ 	/* Constants */
+-	if (&ce->constants_table) {
++	{
+ 		zend_hash_apply_with_argument(&ce->constants_table, (apply_func_arg_t) zval_update_constant, (void*)1 TSRMLS_CC);
+ 		string_printf(str, "\n");
+ 		count = zend_hash_num_elements(&ce->constants_table);
+@@ -451,7 +451,7 @@ static void _class_string(string *str, zend_class_entry *ce, zval *obj, char *in
+ 	}
+ 
+ 	/* Static properties */
+-	if (&ce->properties_info) {
++	{
+ 		/* counting static properties */
+ 		count = zend_hash_num_elements(&ce->properties_info);
+ 		if (count > 0) {
+@@ -490,7 +490,7 @@ static void _class_string(string *str, zend_class_entry *ce, zval *obj, char *in
+ 	}
+ 
+ 	/* Static methods */
+-	if (&ce->function_table) {
++	{
+ 		/* counting static methods */
+ 		count = zend_hash_num_elements(&ce->function_table);
+ 		if (count > 0) {
+@@ -533,7 +533,7 @@ static void _class_string(string *str, zend_class_entry *ce, zval *obj, char *in
+ 	}
+ 
+ 	/* Default/Implicit properties */
+-	if (&ce->properties_info) {
++	{
+ 		count = zend_hash_num_elements(&ce->properties_info) - count_static_props - count_shadow_props;
+ 		string_printf(str, "\n%s  - Properties [%d] {\n", indent, count);
+ 		if (count > 0) {
+@@ -589,7 +589,7 @@ static void _class_string(string *str, zend_class_entry *ce, zval *obj, char *in
+ 	}
+ 
+ 	/* Non static methods */
+-	if (&ce->function_table) {
++	{
+ 		count = zend_hash_num_elements(&ce->function_table) - count_static_funcs;
+ 		if (count > 0) {
+ 			HashPosition pos;
+diff --git a/ext/session/mod_files.c b/ext/session/mod_files.c
+index 3c97d19b..13b100d3 100644
+--- a/ext/session/mod_files.c
++++ b/ext/session/mod_files.c
+@@ -236,7 +236,11 @@ static int ps_files_cleanup_dir(const char *dirname, int maxlifetime TSRMLS_DC)
+ 	memcpy(buf, dirname, dirname_len);
+ 	buf[dirname_len] = PHP_DIR_SEPARATOR;
+ 
++#if defined(__linux__) && defined(__GLIBC__)
++	while ((entry = readdir(dir)) != NULL) {
++#else
+ 	while (php_readdir_r(dir, (struct dirent *) dentry, &entry) == 0 && entry) {
++#endif
+ 		/* does the file start with our prefix? */
+ 		if (!strncmp(entry->d_name, FILE_PREFIX, sizeof(FILE_PREFIX) - 1)) {
+ 			size_t entry_len = strlen(entry->d_name);
+diff --git a/ext/standard/datetime.c b/ext/standard/datetime.c
+index f6529663..a0ef4165 100644
+--- a/ext/standard/datetime.c
++++ b/ext/standard/datetime.c
+@@ -20,7 +20,9 @@
+ 
+ /* $Id$ */
+ 
++#ifndef _XOPEN_SOURCE
+ #define _XOPEN_SOURCE	/* needed to get strptime() declared */
++#endif
+ #define _BSD_SOURCE		/* needed to get ulong declared */
+ 
+ #include "php.h"
+diff --git a/ext/standard/head.c b/ext/standard/head.c
+index ae64099f..6d0b9904 100644
+--- a/ext/standard/head.c
++++ b/ext/standard/head.c
+@@ -272,9 +272,6 @@ PHP_FUNCTION(headers_list)
+ 		return;
+ 	}
+ 
+-	if (!&SG(sapi_headers).headers) {
+-		RETURN_FALSE;
+-	}
+ 	array_init(return_value);
+ 	zend_llist_apply_with_argument(&SG(sapi_headers).headers, php_head_apply_header_list_to_hash, return_value TSRMLS_CC);
+ }
+diff --git a/ext/zip/lib/zip_source_pkware.c b/ext/zip/lib/zip_source_pkware.c
+index 83b5cc5a..a4482442 100644
+--- a/ext/zip/lib/zip_source_pkware.c
++++ b/ext/zip/lib/zip_source_pkware.c
+@@ -49,7 +49,7 @@ struct trad_pkware {
+ #define KEY1		591751049
+ #define KEY2		878082192
+ 
+-static const uLongf *crc = NULL;
++static const z_crc_t *crc = NULL;
+ 
+ #define CRC32(c, b) (crc[((c) ^ (b)) & 0xff] ^ ((c) >> 8))
+ 
+diff --git a/main/snprintf.c b/main/snprintf.c
+index 1c73dcdc..890828af 100644
+--- a/main/snprintf.c
++++ b/main/snprintf.c
+@@ -18,7 +18,9 @@
+ 
+ /* $Id$ */
+ 
++#ifndef _GNU_SOURCE
+ #define _GNU_SOURCE
++#endif
+ #include "php.h"
+ 
+ #include <zend_strtod.h>
+diff --git a/main/spprintf.c b/main/spprintf.c
+index 01d80b75..c092aaa7 100644
+--- a/main/spprintf.c
++++ b/main/spprintf.c
+@@ -76,7 +76,9 @@
+  * SIO stdio-replacement strx_* functions by Panos Tsirigotis
+  * <panos@alumni.cs.colorado.edu> for xinetd.
+  */
++#ifndef _GNU_SOURCE
+ #define _GNU_SOURCE
++#endif
+ #include "php.h"
+ 
+ #include <stddef.h>
+diff --git a/main/streams/mmap.c b/main/streams/mmap.c
+index 050e95f2..f88e08f6 100644
+--- a/main/streams/mmap.c
++++ b/main/streams/mmap.c
+@@ -22,7 +22,7 @@
+ #include "php.h"
+ #include "php_streams_int.h"
+ 
+-PHPAPI char *_php_stream_mmap_range(php_stream *stream, size_t offset, size_t length, php_stream_mmap_operation_t mode, size_t *mapped_len TSRMLS_DC)
++PHPAPI char *_php_stream_mmap_range(php_stream *stream, size_t offset, size_t length, php_stream_mmap_access_t mode, size_t *mapped_len TSRMLS_DC)
+ {
+ 	php_stream_mmap_range range;
+ 	
+diff --git a/main/streams/php_stream_mmap.h b/main/streams/php_stream_mmap.h
+index b3570be4..49d66496 100644
+--- a/main/streams/php_stream_mmap.h
++++ b/main/streams/php_stream_mmap.h
+@@ -67,7 +67,7 @@ typedef struct {
+ #define php_stream_mmap_possible(stream)			(!php_stream_is_filtered((stream)) && php_stream_mmap_supported((stream)))
+ 
+ BEGIN_EXTERN_C()
+-PHPAPI char *_php_stream_mmap_range(php_stream *stream, size_t offset, size_t length, php_stream_mmap_operation_t mode, size_t *mapped_len TSRMLS_DC);
++PHPAPI char *_php_stream_mmap_range(php_stream *stream, size_t offset, size_t length, php_stream_mmap_access_t mode, size_t *mapped_len TSRMLS_DC);
+ #define php_stream_mmap_range(stream, offset, length, mode, mapped_len)	_php_stream_mmap_range((stream), (offset), (length), (mode), (mapped_len) TSRMLS_CC)
+ 
+ /* un-maps the last mapped range */
+diff --git a/main/streams/plain_wrapper.c b/main/streams/plain_wrapper.c
+index 0bd7d25d..76351d57 100644
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -834,7 +834,11 @@ static size_t php_plain_files_dirstream_read(php_stream *stream, char *buf, size
+ 	if (count != sizeof(php_stream_dirent))
+ 		return 0;
+ 
++#if defined(__linux__) && defined(__GLIBC__)
++	if ((result = readdir(dir)) != NULL) {
++#else
+ 	if (php_readdir_r(dir, (struct dirent *)entry, &result) == 0 && result) {
++#endif
+ 		PHP_STRLCPY(ent->d_name, result->d_name, sizeof(ent->d_name), strlen(result->d_name));
+ 		return sizeof(php_stream_dirent);
+ 	}
+diff --git a/main/streams/streams.c b/main/streams/streams.c
+index cbc09bc6..a33ffe9e 100644
+--- a/main/streams/streams.c
++++ b/main/streams/streams.c
+@@ -1835,7 +1835,7 @@ PHPAPI php_stream_wrapper *php_stream_locate_url_wrapper(const char *path, char
+ 				if (localhost == 1) {
+ 					(*path_for_open) += 11;
+ 				}
+-				while (*(++*path_for_open)=='/');
++				while (*(++*path_for_open) == '/') { /* skip extra slashes */ }
+ #ifdef PHP_WIN32
+ 				if (*(*path_for_open + 1) != ':')
+ #endif
+diff --git a/sapi/cgi/cgi_main.c b/sapi/cgi/cgi_main.c
+index e39c796a..28edc075 100644
+--- a/sapi/cgi/cgi_main.c
++++ b/sapi/cgi/cgi_main.c
+@@ -1693,9 +1693,6 @@ PHP_FUNCTION(apache_response_headers) /* {{{ */
+ 		WRONG_PARAM_COUNT;
+ 	}
+ 
+-	if (!&SG(sapi_headers).headers) {
+-		RETURN_FALSE;
+-	}
+ 	array_init(return_value);
+ 	zend_llist_apply_with_argument(&SG(sapi_headers).headers, (llist_apply_with_arg_func_t)add_response_header, return_value TSRMLS_CC);
+ }

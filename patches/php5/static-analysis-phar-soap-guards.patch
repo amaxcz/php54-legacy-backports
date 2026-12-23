@@ -1,0 +1,100 @@
+Description: Fix null-dereference, deref-before-check, and uninitialized-variable findings from gcc -fanalyzer in phar and soap.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-23
+diff --git a/ext/phar/stream.c b/ext/phar/stream.c
+--- a/ext/phar/stream.c
++++ b/ext/phar/stream.c
+@@ -804,13 +804,6 @@
+ 	if (PHAR_G(readonly) && (!pto || !pto->is_data)) {
+ 		php_url_free(resource_from);
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "phar error: Write operations disabled by the php.ini setting phar.readonly");
+-		return 0;
+-	}
+-
+-	if (strcmp(resource_from->host, resource_to->host)) {
+-		php_url_free(resource_from);
+-		php_url_free(resource_to);
+-		php_error_docref(NULL TSRMLS_CC, E_WARNING, "phar error: cannot rename \"%s\" to \"%s\", not within the same phar archive", url_from, url_to);
+ 		return 0;
+ 	}
+ 
+@@ -829,6 +822,13 @@
+ 		return 0;
+ 	}
+ 
++	if (strcmp(resource_from->host, resource_to->host)) {
++		php_url_free(resource_from);
++		php_url_free(resource_to);
++		php_error_docref(NULL TSRMLS_CC, E_WARNING, "phar error: cannot rename \"%s\" to \"%s\", not within the same phar archive", url_from, url_to);
++		return 0;
++	}
++
+ 	if (strcasecmp("phar", resource_from->scheme)) {
+ 		php_url_free(resource_from);
+ 		php_url_free(resource_to);
+diff --git a/ext/phar/util.c b/ext/phar/util.c
+--- a/ext/phar/util.c
++++ b/ext/phar/util.c
+@@ -71,8 +71,8 @@
+ 	char *link;
+ 
+ 	link = phar_get_link_location(entry TSRMLS_CC);
+-	if (SUCCESS == zend_hash_find(&(entry->phar->manifest), entry->link, strlen(entry->link), (void **)&link_entry) ||
+-		SUCCESS == zend_hash_find(&(entry->phar->manifest), link, strlen(link), (void **)&link_entry)) {
++	if ((entry->link && SUCCESS == zend_hash_find(&(entry->phar->manifest), entry->link, strlen(entry->link), (void **)&link_entry)) ||
++		(link && SUCCESS == zend_hash_find(&(entry->phar->manifest), link, strlen(link), (void **)&link_entry))) {
+ 		if (link != entry->link) {
+ 			efree(link);
+ 		}
+diff --git a/ext/phar/phar_object.c b/ext/phar/phar_object.c
+--- a/ext/phar/phar_object.c
++++ b/ext/phar/phar_object.c
+@@ -382,6 +382,12 @@
+ 
+ 	if (!pphar && PHAR_G(manifest_cached)) {
+ 		zend_hash_find(&cached_phars, fname, fname_len, (void **) &pphar);
++	}
++
++	if (!pphar || !*pphar) {
++		*ru = NULL;
++		*ru_len = 0;
++		return;
+ 	}
+ 
+ 	do {
+@@ -3822,7 +3828,7 @@
+ PHP_METHOD(Phar, offsetSet)
+ {
+ 	char *fname, *cont_str = NULL;
+-	int fname_len, cont_len;
++	int fname_len, cont_len = 0;
+ 	zval *zresource;
+ 	PHAR_ARCHIVE_OBJECT();
+ 
+diff --git a/ext/soap/php_encoding.c b/ext/soap/php_encoding.c
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -3531,7 +3531,7 @@
+ {
+ 	xmlNsPtr xmlns;
+ 
+-	if (ns == NULL) {
++	if (ns == NULL || node == NULL) {
+ 	  return NULL;
+ 	}
+ 
+@@ -3773,8 +3773,10 @@
+ 			ns = SOAP_1_1_ENC_NAMESPACE;
+ 		}
+ 		xmlns = encode_add_ns(node, ns);
+-		smart_str_appends(ret, (char*)xmlns->prefix);
+-		smart_str_appendc(ret, ':');
++		if (xmlns && xmlns->prefix) {
++			smart_str_appends(ret, (char*)xmlns->prefix);
++			smart_str_appendc(ret, ':');
++		}
+ 	}
+ 	smart_str_appendl(ret, type, strlen(type));
+ 	smart_str_0(ret);

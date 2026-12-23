@@ -1,0 +1,122 @@
+Description: Convert XML_Char boundaries cleanly in ext/wddx and ext/xmlrpc
+ Keep ext/xml/expat_compat.h XML_Char (typedef xmlChar XML_Char) untouched for
+ libxml2 ABI safety, and explicitly convert at the callback/API boundaries in
+ ext/wddx/wddx.c and ext/xmlrpc/libxmlrpc/xml_element.c to eliminate the
+ -Wpointer-sign mismatches against libc/Zend string functions.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/ext/wddx/wddx.c
++++ b/ext/wddx/wddx.c
+@@ -736,10 +736,12 @@
+ 
+ /* {{{ php_wddx_push_element
+  */
+-static void php_wddx_push_element(void *user_data, const XML_Char *name, const XML_Char **atts)
++static void php_wddx_push_element(void *user_data, const XML_Char *name_in, const XML_Char **atts_in)
+ {
+ 	st_entry ent;
+ 	wddx_stack *stack = (wddx_stack *)user_data;
++	const char *name = (const char *)name_in;
++	const char **atts = (const char **)atts_in;
+ 
+ 	if (!strcmp(name, EL_PACKET)) {
+ 		int i;
+@@ -777,7 +779,7 @@
+ 				char tmp_buf[2];
+ 
+ 				snprintf(tmp_buf, sizeof(tmp_buf), "%c", (char)strtol(atts[i+1], NULL, 16));
+-				php_wddx_process_data(user_data, tmp_buf, strlen(tmp_buf));
++				php_wddx_process_data(user_data, (const XML_Char *)tmp_buf, strlen(tmp_buf));
+ 				break;
+ 			}
+ 		}
+@@ -801,7 +803,7 @@
+ 				ent.type = ST_BOOLEAN;
+ 				SET_STACK_VARNAME;
+ 				wddx_stack_push((wddx_stack *)stack, &ent, sizeof(st_entry));
+-				php_wddx_process_data(user_data, atts[i+1], strlen(atts[i+1]));
++				php_wddx_process_data(user_data, (const XML_Char *)atts[i+1], strlen(atts[i+1]));
+ 				break;
+ 			}
+ 		} else {
+@@ -922,10 +924,11 @@
+ 
+ /* {{{ php_wddx_pop_element
+  */
+-static void php_wddx_pop_element(void *user_data, const XML_Char *name)
++static void php_wddx_pop_element(void *user_data, const XML_Char *name_in)
+ {
+ 	st_entry 			*ent1, *ent2;
+ 	wddx_stack 			*stack = (wddx_stack *)user_data;
++	const char 			*name = (const char *)name_in;
+ 	HashTable 			*target_hash;
+ 	zend_class_entry 	**pce;
+ 	zval				*obj;
+@@ -1070,10 +1073,11 @@
+ 
+ /* {{{ php_wddx_process_data
+  */
+-static void php_wddx_process_data(void *user_data, const XML_Char *s, int len)
++static void php_wddx_process_data(void *user_data, const XML_Char *s_in, int len)
+ {
+ 	st_entry *ent;
+ 	wddx_stack *stack = (wddx_stack *)user_data;
++	const char *s = (const char *)s_in;
+ 	TSRMLS_FETCH();
+ 
+ 	if (!wddx_stack_is_empty(stack) && !stack->done) {
+@@ -1172,13 +1176,13 @@
+ 	int retval;
+ 
+ 	wddx_stack_init(&stack);
+-	parser = XML_ParserCreate("UTF-8");
++	parser = XML_ParserCreate((const XML_Char *)"UTF-8");
+ 
+ 	XML_SetUserData(parser, &stack);
+ 	XML_SetElementHandler(parser, php_wddx_push_element, php_wddx_pop_element);
+ 	XML_SetCharacterDataHandler(parser, php_wddx_process_data);
+ 
+-	XML_Parse(parser, value, vallen, 1);
++	XML_Parse(parser, (const XML_Char *)value, vallen, 1);
+ 
+ 	XML_ParserFree(parser);
+ 
+--- a/ext/xmlrpc/libxmlrpc/xml_element.c
++++ b/ext/xmlrpc/libxmlrpc/xml_element.c
+@@ -334,7 +334,7 @@
+     char *NewBuffer;
+     int ToBeXmlEscaped=0;
+     int iLength;
+-    bufcopy = buf;
++    bufcopy = (const unsigned char *)buf;
+     iLength= old_len ? old_len : strlen(buf);
+     while(*bufcopy) {
+       if( should_escape(*bufcopy, flags) ) {
+@@ -349,7 +349,7 @@
+ 
+       NewBuffer= malloc(iLength+1);
+       if(NewBuffer) {
+-	bufcopy=buf;
++	bufcopy = (const unsigned char *)buf;
+ 	while(*bufcopy) {
+ 	  if(should_escape(*bufcopy, flags)) {
+ 	    iNewBufLen += create_xml_escape(NewBuffer+iNewBufLen,*bufcopy);
+@@ -716,13 +716,13 @@
+       }
+ 
+       /* parse the XML */
+-      if(XML_Parse(parser, in_buf, len, 1) == 0) {
++      if(XML_Parse(parser, (const XML_Char *)in_buf, len, 1) == 0) {
+          enum XML_Error err_code = XML_GetErrorCode(parser);
+          int line_num = XML_GetCurrentLineNumber(parser);
+          int col_num = XML_GetCurrentColumnNumber(parser);
+          long byte_idx = XML_GetCurrentByteIndex(parser);
+ /*         int byte_total = XML_GetCurrentByteCount(parser); */
+-         const char * error_str = XML_ErrorString(err_code);
++         const char * error_str = (const char *)XML_ErrorString(err_code);
+          if(byte_idx > len) {
+              byte_idx = len;
+          }

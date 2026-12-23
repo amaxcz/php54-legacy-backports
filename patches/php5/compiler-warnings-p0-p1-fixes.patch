@@ -1,0 +1,284 @@
+Description: Fix P0/P1/P2 compiler warnings across PHP 5.4 core and extensions
+ Fix real bugs and high-signal warnings surfaced by the Debian Wheezy build log:
+ - P0: Add missing prototype for mbfl_filt_put_invalid_char() in
+   ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c.
+ - P0: Include php_main.h in sapi/apache2handler/php_functions.c for
+   php_handle_aborted_connection().
+ - P0: Declare ap_die() for Apache 2.2 in sapi/apache2handler/sapi_apache2.c.
+ - P0: Add missing return 0 in mbfl_filt_put_invalid_char() and
+   mbfl_filt_conv_wchar_jis2004().
+ - P1: Fix curl_progress() return type (size_t -> int) and on_progress_avail()
+   callback signature (php_stream* -> void*) in ext/curl.
+ - P1: Fix 64-bit truncation of spl_object_hash() (%016x -> %016lx).
+ - P1: Cast SAFE_STR() in ext/soap/php_sdl.c to (const char *) (12 warnings).
+ - P1: Cast my_ulonglong to (uint64_t) in ext/mysqli format macros (12 warnings).
+ - P1: Fix %u -> %lu for size_t in sapi/apache2filter/sapi_apache2.c.
+ - P1: Fix SDWORD %ld cast in ext/pdo_odbc/odbc_driver.c.
+ - P1: Use zend_uintptr_t/zend_intptr_t intermediate casts in ext/odbc,
+   ext/pdo_odbc, and ext/mssql (7 pointer/int warnings).
+ - P2: Add explicit parentheses around && inside || in
+   ext/standard/http_fopen_wrapper.c.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+diff -ruN php-orig/php-5.4.45/ext/curl/interface.c php/php-5.4.45/ext/curl/interface.c
+--- a/ext/curl/interface.c	2026-12-26 00:03:14
++++ b/ext/curl/interface.c	2026-12-26 00:04:08
+@@ -1071,7 +1071,7 @@
+ 
+ /* {{{ curl_progress
+  */
+-static size_t curl_progress(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow)
++static int curl_progress(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow)
+ {
+ 	php_curl       *ch = (php_curl *) clientp;
+ 	php_curl_progress  *t  = ch->handlers->progress;
+diff -ruN php-orig/php-5.4.45/ext/curl/streams.c php/php-5.4.45/ext/curl/streams.c
+--- a/ext/curl/streams.c	2015-09-01 22:09:37
++++ b/ext/curl/streams.c	2026-12-26 00:04:03
+@@ -126,8 +126,9 @@
+ 	
+ }
+ 
+-static int on_progress_avail(php_stream *stream, double dltotal, double dlnow, double ultotal, double ulnow)
++static int on_progress_avail(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow)
+ {
++	php_stream *stream = (php_stream *)clientp;
+ 	TSRMLS_FETCH();
+ 
+ 	/* our notification system only works in a single direction; we should detect which
+diff -ruN php-orig/php-5.4.45/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c php/php-5.4.45/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c
+--- a/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c	2015-09-01 22:09:37
++++ b/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c	2026-12-26 00:04:03
+@@ -672,6 +672,7 @@
+ 			CK(mbfl_filt_conv_illegal_output(c, filter));
+ 		}
+ 	}
++	return 0;
+ }
+ 
+ int
+diff -ruN php-orig/php-5.4.45/ext/mbstring/libmbfl/filters/mbfilter_utf8.c php/php-5.4.45/ext/mbstring/libmbfl/filters/mbfilter_utf8.c
+--- a/ext/mbstring/libmbfl/filters/mbfilter_utf8.c	2015-09-01 22:09:37
++++ b/ext/mbstring/libmbfl/filters/mbfilter_utf8.c	2026-12-26 00:04:03
+@@ -101,6 +101,7 @@
+ 	filter->status = 0;
+ 	filter->cache = 0;
+ 	CK((*filter->output_function)(w, filter->data));
++	return 0;
+ }
+ 
+ 
+diff -ruN php-orig/php-5.4.45/ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c php/php-5.4.45/ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c
+--- a/ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c	2015-09-01 22:09:37
++++ b/ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c	2026-12-26 00:04:03
+@@ -34,6 +34,8 @@
+ #include "mbfilter.h"
+ 
+ #include "mbfilter_utf8_mobile.h"
++
++extern int mbfl_filt_put_invalid_char(int c, mbfl_convert_filter *filter);
+ #include "mbfilter_sjis_mobile.h"
+ 
+ extern int mbfl_filt_ident_utf8(int c, mbfl_identify_filter *filter);
+diff -ruN php-orig/php-5.4.45/ext/mssql/php_mssql.c php/php-5.4.45/ext/mssql/php_mssql.c
+--- a/ext/mssql/php_mssql.c	2026-12-26 00:02:54
++++ b/ext/mssql/php_mssql.c	2026-12-26 00:04:28
+@@ -796,7 +796,7 @@
+ 				dbfreelogin(mssql.login);
+ 				RETURN_FALSE;
+ 			}
+-			link = (int) index_ptr->ptr;
++			link = (int)(zend_intptr_t)index_ptr->ptr;
+ 			ptr = zend_list_find(link,&type);   /* check if the link is still there */
+ 			if (ptr && (type==le_link || type==le_plink)) {
+ 				zend_list_addref(link);
+diff -ruN php-orig/php-5.4.45/ext/mysqli/mysqli_priv.h php/php-5.4.45/ext/mysqli/mysqli_priv.h
+--- a/ext/mysqli/mysqli_priv.h	2015-09-01 22:09:37
++++ b/ext/mysqli/mysqli_priv.h	2026-12-26 00:04:18
+@@ -106,7 +106,7 @@
+ 	} else {				\
+ 		char *ret;			\
+ 		/* always used with my_ulonglong -> %llu */ \
+-		int l = spprintf(&ret, 0, MYSQLI_LLU_SPEC, (__val));	\
++		int l = spprintf(&ret, 0, MYSQLI_LLU_SPEC, (uint64_t)(__val));	\
+ 		RETURN_STRINGL(ret, l, 0);		\
+ 	}					\
+ }
+diff -ruN php-orig/php-5.4.45/ext/mysqli/mysqli_prop.c php/php-5.4.45/ext/mysqli/mysqli_prop.c
+--- a/ext/mysqli/mysqli_prop.c	2015-09-01 22:09:37
++++ b/ext/mysqli/mysqli_prop.c	2026-12-26 00:04:18
+@@ -88,7 +88,7 @@
+ 			ZVAL_LONG(*retval, (long) l);\
+ 		} else { \
+ 			char *ret; \
+-			int ret_len = spprintf(&ret, 0, __ret_type_sprint_mod, l); \
++			int ret_len = spprintf(&ret, 0, __ret_type_sprint_mod, (uint64_t)l); \
+ 			ZVAL_STRINGL(*retval, ret, ret_len, 0); \
+ 		} \
+ 	}\
+@@ -182,7 +182,7 @@
+ 			ZVAL_LONG(*retval, (long) rc);
+ 		} else {
+ 			char *ret;
+-			int l = spprintf(&ret, 0, MYSQLI_LLU_SPEC, rc);
++			int l = spprintf(&ret, 0, MYSQLI_LLU_SPEC, (uint64_t)rc);
+ 			ZVAL_STRINGL(*retval, ret, l, 0);
+ 		}
+ 	}
+@@ -382,7 +382,7 @@
+ 			ZVAL_LONG(*retval, (long) rc);
+ 		} else {
+ 			char *ret;
+-			int l = spprintf(&ret, 0, MYSQLI_LLU_SPEC, rc);
++			int l = spprintf(&ret, 0, MYSQLI_LLU_SPEC, (uint64_t)rc);
+ 			ZVAL_STRINGL(*retval, ret, l, 0);
+ 		}
+ 	}
+diff -ruN php-orig/php-5.4.45/ext/odbc/php_odbc.c php/php-5.4.45/ext/odbc/php_odbc.c
+--- a/ext/odbc/php_odbc.c	2026-12-26 00:02:56
++++ b/ext/odbc/php_odbc.c	2026-12-26 00:04:37
+@@ -1395,7 +1395,7 @@
+ 
+ 				rc = SQLBindParameter(result->stmt, (SQLUSMALLINT)i, SQL_PARAM_INPUT,
+ 									  ctype, sqltype, precision, scale,
+-									  (void *)params[i-1].fp, 0,
++									  (void *)(zend_uintptr_t)params[i-1].fp, 0,
+ 									  &params[i-1].vallen);
+ 			} else {
+ #ifdef HAVE_DBMAKER
+@@ -1523,7 +1523,7 @@
+ 						result->stmt, state, &error, errormsg,
+ 						sizeof(errormsg)-1, &errormsgsize);
+ 			if (!strncmp(state,"S1015",5)) {
+-				snprintf(cursorname, max_len+1, "php_curs_%d", (int)result->stmt);
++				snprintf(cursorname, max_len+1, "php_curs_%d", (int)(zend_intptr_t)result->stmt);
+ 				if (SQLSetCursorName(result->stmt,cursorname,SQL_NTS) != SQL_SUCCESS) {
+ 					odbc_sql_error(result->conn_ptr, result->stmt, "SQLSetCursorName");
+ 					RETVAL_FALSE;
+@@ -2659,7 +2659,7 @@
+ 			if (Z_TYPE_P(index_ptr) != le_index_ptr) {
+ 				RETURN_FALSE;
+ 			}
+-			conn_id = (int)index_ptr->ptr;
++			conn_id = (int)(zend_intptr_t)index_ptr->ptr;
+ 			ptr = zend_list_find(conn_id, &type);   /* check if the connection is still there */
+ 
+ 			if (ptr && (type == le_conn || type == le_pconn)) {
+diff -ruN php-orig/php-5.4.45/ext/pdo_odbc/odbc_driver.c php/php-5.4.45/ext/pdo_odbc/odbc_driver.c
+--- a/ext/pdo_odbc/odbc_driver.c	2015-09-01 22:09:37
++++ b/ext/pdo_odbc/odbc_driver.c	2026-12-26 00:04:28
+@@ -45,7 +45,7 @@
+ 
+ 	spprintf(&message, 0, "%s (%s[%ld] at %s:%d)",
+ 				einfo->last_err_msg,
+-				einfo->what, einfo->last_error,
++				einfo->what, (long)einfo->last_error,
+ 				einfo->file, einfo->line);
+ 
+ 	add_next_index_long(info, einfo->last_error);
+@@ -409,7 +409,7 @@
+ 
+ #ifdef SQL_ATTR_CONNECTION_POOLING
+ 	if (pdo_odbc_pool_on != SQL_CP_OFF) {
+-		rc = SQLSetEnvAttr(H->env, SQL_ATTR_CP_MATCH, (void*)pdo_odbc_pool_mode, 0);
++		rc = SQLSetEnvAttr(H->env, SQL_ATTR_CP_MATCH, (void *)(zend_uintptr_t)pdo_odbc_pool_mode, 0);
+ 		if (rc != SQL_SUCCESS) {
+ 			pdo_odbc_drv_error("SQLSetEnvAttr: SQL_ATTR_CP_MATCH");
+ 			goto fail;
+@@ -432,7 +432,7 @@
+ 
+ 	/* set up the cursor library, if needed, or if configured explicitly */
+ 	cursor_lib = pdo_attr_lval(driver_options, PDO_ODBC_ATTR_USE_CURSOR_LIBRARY, SQL_CUR_USE_IF_NEEDED TSRMLS_CC);
+-	rc = SQLSetConnectAttr(H->dbc, SQL_ODBC_CURSORS, (void*)cursor_lib, SQL_IS_INTEGER);
++	rc = SQLSetConnectAttr(H->dbc, SQL_ODBC_CURSORS, (void *)(zend_uintptr_t)cursor_lib, SQL_IS_INTEGER);
+ 	if (rc != SQL_SUCCESS && cursor_lib != SQL_CUR_USE_IF_NEEDED) {
+ 		pdo_odbc_drv_error("SQLSetConnectAttr SQL_ODBC_CURSORS");
+ 		goto fail;
+diff -ruN php-orig/php-5.4.45/ext/pdo_odbc/pdo_odbc.c php/php-5.4.45/ext/pdo_odbc/pdo_odbc.c
+--- a/ext/pdo_odbc/pdo_odbc.c	2015-09-01 22:09:37
++++ b/ext/pdo_odbc/pdo_odbc.c	2026-12-26 00:04:28
+@@ -132,7 +132,7 @@
+ 	}
+ 
+ 	if (pdo_odbc_pool_on != SQL_CP_OFF) {
+-		SQLSetEnvAttr(SQL_NULL_HANDLE, SQL_ATTR_CONNECTION_POOLING, (void*)pdo_odbc_pool_on, 0);
++		SQLSetEnvAttr(SQL_NULL_HANDLE, SQL_ATTR_CONNECTION_POOLING, (void *)(zend_uintptr_t)pdo_odbc_pool_on, 0);
+ 	}
+ #endif
+ 
+diff -ruN php-orig/php-5.4.45/ext/soap/php_sdl.c php/php-5.4.45/ext/soap/php_sdl.c
+--- a/ext/soap/php_sdl.c	2026-12-26 00:03:07
++++ b/ext/soap/php_sdl.c	2026-12-26 00:04:03
+@@ -318,7 +318,7 @@
+ 	ctx->context = NULL;
+ }
+ 
+-#define SAFE_STR(a) ((a)?a:"")
++#define SAFE_STR(a) ((a)?(const char*)(a):"")
+ 
+ static void load_wsdl_ex(zval *this_ptr, char *struri, sdlCtx *ctx, int include TSRMLS_DC)
+ {
+diff -ruN php-orig/php-5.4.45/ext/spl/php_spl.c php/php-5.4.45/ext/spl/php_spl.c
+--- a/ext/spl/php_spl.c	2015-09-01 22:09:37
++++ b/ext/spl/php_spl.c	2026-12-26 00:04:03
+@@ -791,7 +791,7 @@
+ 	hash_handle   = SPL_G(hash_mask_handle)^(intptr_t)Z_OBJ_HANDLE_P(obj);
+ 	hash_handlers = SPL_G(hash_mask_handlers)^(intptr_t)Z_OBJ_HT_P(obj);
+ 
+-	spprintf(&hex, 32, "%016x%016x", hash_handle, hash_handlers);
++	spprintf(&hex, 32, "%016lx%016lx", (unsigned long)hash_handle, (unsigned long)hash_handlers);
+ 
+ 	strlcpy(result, hex, 33);
+ 	efree(hex);
+diff -ruN php-orig/php-5.4.45/ext/standard/http_fopen_wrapper.c php/php-5.4.45/ext/standard/http_fopen_wrapper.c
+--- a/ext/standard/http_fopen_wrapper.c	2026-12-26 00:03:13
++++ b/ext/standard/http_fopen_wrapper.c	2026-12-26 00:04:03
+@@ -801,7 +801,7 @@
+ 					SEPARATE_ZVAL(tmpzval);
+ 					convert_to_long_ex(tmpzval);
+ 					follow_location = Z_LVAL_PP(tmpzval);
+-				} else if (!(response_code >= 300 && response_code < 304 || 307 == response_code || 308 == response_code)) {
++				} else if (!((response_code >= 300 && response_code < 304) || 307 == response_code || 308 == response_code)) {
+ 					/* we shouldn't redirect automatically
+ 					if follow_location isn't set and response_code not in (300, 301, 302, 303 and 307)
+ 					see http://www.w3.org/Protocols/rfc2616/rfc2616-sec10.html#sec10.3.1
+diff -ruN php-orig/php-5.4.45/sapi/apache2filter/sapi_apache2.c php/php-5.4.45/sapi/apache2filter/sapi_apache2.c
+--- a/sapi/apache2filter/sapi_apache2.c	2015-09-01 22:09:37
++++ b/sapi/apache2filter/sapi_apache2.c	2026-12-26 00:04:03
+@@ -551,7 +551,7 @@
+ 	php_execute_script(&zfd TSRMLS_CC);
+ 
+ 	apr_table_set(ctx->r->notes, "mod_php_memory_usage",
+-		apr_psprintf(ctx->r->pool, "%u", zend_memory_peak_usage(1 TSRMLS_CC)));
++		apr_psprintf(ctx->r->pool, "%lu", (unsigned long)zend_memory_peak_usage(1 TSRMLS_CC)));
+ 		
+ 	php_apache_request_dtor(f TSRMLS_CC);
+ 		
+diff -ruN php-orig/php-5.4.45/sapi/apache2handler/php_functions.c php/php-5.4.45/sapi/apache2handler/php_functions.c
+--- a/sapi/apache2handler/php_functions.c	2026-12-26 00:03:11
++++ b/sapi/apache2handler/php_functions.c	2026-12-26 00:04:03
+@@ -21,6 +21,7 @@
+ #define ZEND_INCLUDE_FULL_WINDOWS_HEADERS
+ 
+ #include "php.h"
++#include "php_main.h"
+ #include "ext/standard/php_smart_str.h"
+ #include "ext/standard/info.h"
+ #include "ext/standard/head.h"
+diff -ruN php-orig/php-5.4.45/sapi/apache2handler/sapi_apache2.c php/php-5.4.45/sapi/apache2handler/sapi_apache2.c
+--- a/sapi/apache2handler/sapi_apache2.c	2026-12-26 00:03:11
++++ b/sapi/apache2handler/sapi_apache2.c	2026-12-26 00:04:03
+@@ -53,6 +53,10 @@
+ 
+ #include "php_apache.h"
+ 
++#if defined(AP_SERVER_MAJORVERSION_NUMBER) && AP_SERVER_MAJORVERSION_NUMBER == 2 && AP_SERVER_MINORVERSION_NUMBER < 4
++AP_DECLARE(void) ap_die(int type, request_rec *r);
++#endif
++
+ #ifdef PHP_WIN32
+ # if _MSC_VER <= 1300
+ #  include "win32/php_strtoi64.h"

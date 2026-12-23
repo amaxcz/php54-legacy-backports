@@ -1,0 +1,17 @@
+01-audit-fixes.patch
+02-deep-audit-fixes.patch
+03-deep-audit-fixes-part2.patch
+04-compile-fixes.patch
+05-deep-audit-fixes-part3.patch
+06-deep-audit-fixes-part4.patch
+07-deep-audit-fixes-part5.patch
+08-deep-audit-fixes-part6.patch
+09-deep-audit-fixes-part7.patch
+10-deep-audit-fixes-part8.patch
+11-deep-audit-fixes-part9.patch
+12-deep-audit-fixes-part10.patch
+13-deep-audit-fixes-part11.patch
+14-deep-audit-fixes-part12.patch
+15-deep-audit-fixes-part13.patch
+16-deep-audit-fixes-part14.patch
+17-blacklist-null-guard.patch

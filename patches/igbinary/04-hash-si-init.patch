@@ -1,0 +1,26 @@
+Description: Initialize result.value on all return paths of hash_si_find_or_insert() to fix gcc -fanalyzer uninitialized-value findings.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/src/php5/hash_si.c b/src/php5/hash_si.c
+index 2190c14..bcd6826 100644
+--- a/src/php5/hash_si.c
++++ b/src/php5/hash_si.c
+@@ -189,6 +189,7 @@ struct hash_si_result hash_si_find_or_insert(struct hash_si *h, const char *key,
+ 		char *copy = emalloc(key_len);
+ 		if (copy == NULL) {
+ 			result.code = hash_si_code_exception;
++			result.value = 0;
+ 			return result;
+ 		}
+ 		memcpy(copy, key, key_len);
+@@ -204,6 +205,7 @@ struct hash_si_result hash_si_find_or_insert(struct hash_si *h, const char *key,
+ 		}
+ 
+ 		result.code = hash_si_code_inserted;
++		result.value = value;
+ 		return result;
+ 	} else {
+ 		result.code = hash_si_code_exists;

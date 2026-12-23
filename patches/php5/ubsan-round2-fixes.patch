@@ -1,0 +1,367 @@
+Description: Fix all 18 remaining PHP 5.4 core UBSan findings from clang-asan-ubsan run 51949338242 (gd_gif_in OOB read, imageloadfont overflow check order, zip DOS epoch clamp, zend_dval_to_lval range/NaN/Inf handling, exif/gd/soap unsigned shifts, NULL memcpy/offsetof guards).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/Zend/zend_alloc.c b/Zend/zend_alloc.c
+index 8dea6797..d0815490 100644
+--- a/Zend/zend_alloc.c
++++ b/Zend/zend_alloc.c
+@@ -2608,7 +2608,9 @@ ZEND_API char *_estrndup(const char *s, uint length ZEND_FILE_LINE_DC ZEND_FILE_
+ 		HANDLE_UNBLOCK_INTERRUPTIONS();
+ 		return p;
+ 	}
+-	memcpy(p, s, length);
++	if (length > 0 && s) {
++		memcpy(p, s, length);
++	}
+ 	p[length] = 0;
+ 	HANDLE_UNBLOCK_INTERRUPTIONS();
+ 	return p;
+diff --git a/Zend/zend_operators.h b/Zend/zend_operators.h
+index d144270f..7d7db01d 100644
+--- a/Zend/zend_operators.h
++++ b/Zend/zend_operators.h
+@@ -79,6 +79,19 @@ static zend_always_inline long zend_dval_to_lval(double d)
+ #else
+ static zend_always_inline long zend_dval_to_lval(double d)
+ {
++#if ULONG_MAX > 0xFFFFFFFFUL
++	const double two_pow_n = 18446744073709551616.0;
++	const double min_long_d = -9223372036854775808.0;
++#else
++	const double two_pow_n = 4294967296.0;
++	const double min_long_d = -2147483648.0;
++#endif
++	if (!(d == d) || (d - d != 0.0)) {
++		return 0;
++	}
++	if (d >= two_pow_n || d < min_long_d) {
++		return 0;
++	}
+ 	/* >= as (double)LONG_MAX is outside signed range */
+ 	if (d >= (double)LONG_MAX) {
+ 		return (long)(unsigned long) d;
+diff --git a/ext/exif/exif.c b/ext/exif/exif.c
+index 40e90dc5..d28c987c 100644
+--- a/ext/exif/exif.c
++++ b/ext/exif/exif.c
+@@ -1109,16 +1109,17 @@ static signed short php_ifd_get16s(void *value, int motorola_intel)
+  * Convert a 32 bit signed value from file's native byte order */
+ static int php_ifd_get32s(void *value, int motorola_intel)
+ {
++	const uchar *p = (const uchar *)value;
+ 	if (motorola_intel) {
+-		return  (((char  *)value)[0] << 24)
+-			  | (((uchar *)value)[1] << 16)
+-			  | (((uchar *)value)[2] << 8 )
+-			  | (((uchar *)value)[3]      );
++		return (int)(((unsigned int)p[0] << 24)
++			       | ((unsigned int)p[1] << 16)
++			       | ((unsigned int)p[2] << 8)
++			       |  (unsigned int)p[3]);
+ 	} else {
+-		return  (((char  *)value)[3] << 24)
+-			  | (((uchar *)value)[2] << 16)
+-			  | (((uchar *)value)[1] << 8 )
+-			  | (((uchar *)value)[0]      );
++		return (int)(((unsigned int)p[3] << 24)
++			       | ((unsigned int)p[2] << 16)
++			       | ((unsigned int)p[1] << 8)
++			       |  (unsigned int)p[0]);
+ 	}
+ }
+ /* }}} */
+@@ -2110,7 +2111,6 @@ static void add_assoc_image_info(zval *value, int sub_array, image_info_type *im
+ 									}
+ 									break;
+ 							}
+-							info_value = &info_data->value.list[ap];
+ 						}
+ 						if (l>1) {
+ 							add_assoc_zval(tmpi, name, array);
+diff --git a/ext/gd/gd.c b/ext/gd/gd.c
+index f5bafb29..bc36f804 100644
+--- a/ext/gd/gd.c
++++ b/ext/gd/gd.c
+@@ -1537,27 +1537,31 @@ PHP_FUNCTION(imageloadfont)
+ 	body_size_check = php_stream_tell(stream) - hdr_size;
+ 	php_stream_seek(stream, i, SEEK_SET);
+ 
++	if (overflow2(font->nchars, font->h) || overflow2(font->nchars * font->h, font->w)) {
++		font->w = FLIPWORD(font->w);
++		font->h = FLIPWORD(font->h);
++		font->nchars = FLIPWORD(font->nchars);
++		if (overflow2(font->nchars, font->h) || overflow2(font->nchars * font->h, font->w)) {
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Error reading font, invalid font header");
++			efree(font);
++			php_stream_close(stream);
++			RETURN_FALSE;
++		}
++	}
+ 	body_size = font->w * font->h * font->nchars;
+ 	if (body_size != body_size_check) {
+ 		font->w = FLIPWORD(font->w);
+ 		font->h = FLIPWORD(font->h);
+ 		font->nchars = FLIPWORD(font->nchars);
++		if (overflow2(font->nchars, font->h) || overflow2(font->nchars * font->h, font->w)) {
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Error reading font, invalid font header");
++			efree(font);
++			php_stream_close(stream);
++			RETURN_FALSE;
++		}
+ 		body_size = font->w * font->h * font->nchars;
+ 	}
+ 
+-	if (overflow2(font->nchars, font->h)) {
+-		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Error reading font, invalid font header");
+-		efree(font);
+-		php_stream_close(stream);
+-		RETURN_FALSE;
+-	}
+-	if (overflow2(font->nchars * font->h, font->w )) {
+-		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Error reading font, invalid font header");
+-		efree(font);
+-		php_stream_close(stream);
+-		RETURN_FALSE;
+-	}
+-
+ 	if (body_size != body_size_check) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Error reading font");
+ 		efree(font);
+diff --git a/ext/gd/libgd/gd.h b/ext/gd/libgd/gd.h
+index 8aedc2c3..f239fdca 100644
+--- a/ext/gd/libgd/gd.h
++++ b/ext/gd/libgd/gd.h
+@@ -418,10 +418,10 @@ int gdImageColorResolveAlpha(gdImagePtr im, int r, int g, int b, int a);
+ 	gdAlphaMax (127, **NOT 255**) is transparent, 0 is completely
+ 	opaque. */
+ 
+-#define gdTrueColorAlpha(r, g, b, a) (((a) << 24) + \
+-	((r) << 16) + \
+-	((g) << 8) + \
+-	(b))
++#define gdTrueColorAlpha(r, g, b, a) ((int)(((unsigned int)(a) << 24) + \
++	((unsigned int)(r) << 16) + \
++	((unsigned int)(g) << 8) + \
++	(unsigned int)(b)))
+ 
+ void gdImageColorDeallocate(gdImagePtr im, int color);
+ 
+diff --git a/ext/gd/libgd/gd_gif_in.c b/ext/gd/libgd/gd_gif_in.c
+index 33da2bc6..93ac0e5a 100644
+--- a/ext/gd/libgd/gd_gif_in.c
++++ b/ext/gd/libgd/gd_gif_in.c
+@@ -389,8 +389,13 @@ GetCode_(gdIOCtx *fd, CODE_STATIC_DATA *scd, int code_size, int flag, int *ZeroD
+ 			}
+ 			return -1;
+ 		}
+-		scd->buf[0] = scd->buf[scd->last_byte-2];
+-		scd->buf[1] = scd->buf[scd->last_byte-1];
++		if (scd->last_byte >= 2) {
++			scd->buf[0] = scd->buf[scd->last_byte-2];
++			scd->buf[1] = scd->buf[scd->last_byte-1];
++		} else {
++			scd->buf[1] = (scd->last_byte == 1) ? scd->buf[0] : 0;
++			scd->buf[0] = 0;
++		}
+ 
+                if ((count = GetDataBlock(fd, &scd->buf[2], ZeroDataBlockP)) <= 0)
+ 			scd->done = TRUE;
+diff --git a/ext/gd/libgd/gd_io.c b/ext/gd/libgd/gd_io.c
+index ab807149..63d8a22e 100644
+--- a/ext/gd/libgd/gd_io.c
++++ b/ext/gd/libgd/gd_io.c
+@@ -98,23 +98,26 @@ int gdGetWord (int *result, gdIOCtx * ctx)
+ int gdGetInt (int *result, gdIOCtx * ctx)
+ {
+ 	int r;
++	unsigned int val;
+ 	r = (ctx->getC) (ctx);
+ 	GD_IO_EOF_CHK(r);
+-	*result = r << 24;
++	val = (unsigned int)r << 24;
+ 
+ 	r = (ctx->getC) (ctx);
+ 	GD_IO_EOF_CHK(r);
+-	*result += r << 16;
++	val += (unsigned int)r << 16;
+ 
+ 	r = (ctx->getC) (ctx);
+ 	if (r == EOF) {
++		*result = (int)val;
+ 		return 0;
+ 	}
+-	*result += r << 8;
++	val += (unsigned int)r << 8;
+ 
+ 	r = (ctx->getC) (ctx);
+ 	GD_IO_EOF_CHK(r);
+-	*result += r;
++	val += (unsigned int)r;
++	*result = (int)val;
+ 
+ 	return 1;
+ }
+diff --git a/ext/phar/phar_internal.h b/ext/phar/phar_internal.h
+index cfb8a59e..3e023ba2 100644
+--- a/ext/phar/phar_internal.h
++++ b/ext/phar/phar_internal.h
+@@ -630,10 +630,14 @@ static inline void phar_set_inode(phar_entry_info *entry TSRMLS_DC) /* {{{ */
+ 	tmp_len = MIN(MAXPATHLEN, entry->filename_len + entry->phar->fname_len);
+ 
+ 	len1 = MIN(entry->phar->fname_len, tmp_len);
+-	memcpy(tmp, entry->phar->fname, len1);
++	if (len1 > 0 && entry->phar->fname) {
++		memcpy(tmp, entry->phar->fname, len1);
++	}
+ 
+ 	len2 = MIN(tmp_len - len1, entry->filename_len);
+-	memcpy(tmp + len1, entry->filename, len2);
++	if (len2 > 0 && entry->filename) {
++		memcpy(tmp + len1, entry->filename, len2);
++	}
+ 
+ 	entry->inode = (unsigned short)zend_get_hash_value(tmp, tmp_len);
+ }
+diff --git a/ext/phar/util.c b/ext/phar/util.c
+index d60ce865..29922685 100644
+--- a/ext/phar/util.c
++++ b/ext/phar/util.c
+@@ -1701,7 +1701,7 @@ static int phar_call_openssl_signverify(int is_sign, php_stream *fp, off_t end,
+ 	MAKE_STD_ZVAL(openssl);
+ 	ZVAL_STRINGL(openssl, is_sign ? "openssl_sign" : "openssl_verify", is_sign ? sizeof("openssl_sign")-1 : sizeof("openssl_verify")-1, 1);
+ 	MAKE_STD_ZVAL(zsig);
+-	ZVAL_STRINGL(zsig, *signature, *signature_len, 1);
++	ZVAL_STRINGL(zsig, *signature ? *signature : "", *signature ? *signature_len : 0, 1);
+ 	MAKE_STD_ZVAL(zkey);
+ 	ZVAL_STRINGL(zkey, key, key_len, 1);
+ 	zp[0] = &zdata;
+diff --git a/ext/phar/zip.c b/ext/phar/zip.c
+index e9fad122..6f914ae8 100644
+--- a/ext/phar/zip.c
++++ b/ext/phar/zip.c
+@@ -147,8 +147,13 @@ static void phar_zip_u2d_time(time_t time, char *dtime, char *ddate) /* {{{ */
+ 	struct tm *tm, tmbuf;
+ 
+ 	tm = php_localtime_r(&time, &tmbuf);
+-	cdate = ((tm->tm_year+1900-1980)<<9) + ((tm->tm_mon+1)<<5) + tm->tm_mday;
+-	ctime = ((tm->tm_hour)<<11) + ((tm->tm_min)<<5) + ((tm->tm_sec)>>1);
++	if (!tm || tm->tm_year < 80) {
++		cdate = (1U << 5) + 1U;
++		ctime = 0;
++	} else {
++		cdate = (php_uint16)(((unsigned int)(tm->tm_year - 80) << 9) + ((unsigned int)(tm->tm_mon + 1) << 5) + (unsigned int)tm->tm_mday);
++		ctime = (php_uint16)(((unsigned int)tm->tm_hour << 11) + ((unsigned int)tm->tm_min << 5) + ((unsigned int)tm->tm_sec >> 1));
++	}
+ 	PHAR_SET_16(dtime, ctime);
+ 	PHAR_SET_16(ddate, cdate);
+ }
+diff --git a/ext/soap/php_sdl.c b/ext/soap/php_sdl.c
+index 8600a8b4..3cc7d680 100644
+--- a/ext/soap/php_sdl.c
++++ b/ext/soap/php_sdl.c
+@@ -1185,7 +1185,7 @@ static sdlPtr load_wsdl(zval *this_ptr, char *struri TSRMLS_DC)
+ #define WSDL_CACHE_VERSION 0x0e
+ 
+ #define WSDL_CACHE_GET(ret,type,buf)   memcpy(&ret,*buf,sizeof(type)); *buf += sizeof(type);
+-#define WSDL_CACHE_GET_INT(ret,buf)    ret = ((unsigned char)(*buf)[0])|((unsigned char)(*buf)[1]<<8)|((unsigned char)(*buf)[2]<<16)|((int)(*buf)[3]<<24); *buf += 4;
++#define WSDL_CACHE_GET_INT(ret,buf)    ret = (int)(((unsigned int)(unsigned char)(*buf)[0])|((unsigned int)(unsigned char)(*buf)[1]<<8)|((unsigned int)(unsigned char)(*buf)[2]<<16)|((unsigned int)(unsigned char)(*buf)[3]<<24)); *buf += 4;
+ #define WSDL_CACHE_GET_1(ret,type,buf) ret = (type)(**buf); (*buf)++;
+ #define WSDL_CACHE_GET_N(ret,n,buf)    memcpy(ret,*buf,n); *buf += n;
+ #define WSDL_CACHE_SKIP(n,buf)         *buf += n;
+diff --git a/ext/spl/spl_directory.h b/ext/spl/spl_directory.h
+index 8cff7d98..147da9ac 100644
+--- a/ext/spl/spl_directory.h
++++ b/ext/spl/spl_directory.h
+@@ -21,6 +21,7 @@
+ #ifndef SPL_DIRECTORY_H
+ #define SPL_DIRECTORY_H
+ 
++#include <stddef.h>
+ #include "php.h"
+ #include "php_spl.h"
+ 
+@@ -112,7 +113,10 @@ static inline spl_filesystem_iterator* spl_filesystem_object_to_iterator(spl_fil
+ 
+ static inline spl_filesystem_object* spl_filesystem_iterator_to_object(spl_filesystem_iterator *it)
+ {
+-	return (spl_filesystem_object*)((char*)it - XtOffsetOf(spl_filesystem_object, it));
++	if (!it) {
++		return NULL;
++	}
++	return (spl_filesystem_object*)((char*)it - offsetof(spl_filesystem_object, it));
+ }
+ 
+ #define SPL_FILE_OBJECT_DROP_NEW_LINE      0x00000001 /* drop new lines */
+diff --git a/ext/standard/php_smart_str.h b/ext/standard/php_smart_str.h
+index d59258f0..f08616bc 100644
+--- a/ext/standard/php_smart_str.h
++++ b/ext/standard/php_smart_str.h
+@@ -112,9 +112,12 @@
+ #define smart_str_appendl_ex(dest, src, nlen, what) do {			\
+ 	register size_t __nl;											\
+ 	smart_str *__dest = (smart_str *) (dest);						\
++	size_t __nlen = (nlen);											\
+ 																	\
+-	smart_str_alloc4(__dest, (nlen), (what), __nl);					\
+-	memcpy(__dest->c + __dest->len, (src), (nlen));					\
++	smart_str_alloc4(__dest, __nlen, (what), __nl);					\
++	if (__nlen > 0) {												\
++		memcpy(__dest->c + __dest->len, (src), __nlen);				\
++	}																\
+ 	__dest->len = __nl;												\
+ } while (0)
+ 
+diff --git a/ext/standard/url_scanner_ex.c b/ext/standard/url_scanner_ex.c
+index 47d6cb2d..250d71db 100644
+--- a/ext/standard/url_scanner_ex.c
++++ b/ext/standard/url_scanner_ex.c
+@@ -28,6 +28,7 @@
+ #include <limits.h>
+ #endif
+ 
++#include <stddef.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -890,7 +891,7 @@ static int php_url_scanner_ex_activate(TSRMLS_D)
+ 	
+ 	ctx = &BG(url_adapt_state_ex);
+ 
+-	memset(ctx, 0, ((size_t) &((url_adapt_state_ex_t *)0)->tags));
++	memset(ctx, 0, offsetof(url_adapt_state_ex_t, tags));
+ 
+ 	return SUCCESS;
+ }
+diff --git a/main/streams/xp_socket.c b/main/streams/xp_socket.c
+index 87e9b7e5..82638aec 100644
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -27,6 +27,7 @@
+ # undef AF_UNIX
+ #endif
+ 
++#include <stddef.h>
+ #if defined(AF_UNIX)
+ #include <sys/un.h>
+ #endif
+@@ -601,7 +602,7 @@ static inline int php_tcp_sockop_bind(php_stream *stream, php_netstream_data_t *
+ 		parse_unix_address(xparam, &unix_addr TSRMLS_CC);
+ 
+ 		return bind(sock->socket, (const struct sockaddr *)&unix_addr,
+-			(socklen_t) XtOffsetOf(struct sockaddr_un, sun_path) + xparam->inputs.namelen);
++			(socklen_t) offsetof(struct sockaddr_un, sun_path) + xparam->inputs.namelen);
+ 	}
+ #endif
+ 
+@@ -649,7 +650,7 @@ static inline int php_tcp_sockop_connect(php_stream *stream, php_netstream_data_
+ 		parse_unix_address(xparam, &unix_addr TSRMLS_CC);
+ 
+ 		ret = php_network_connect_socket(sock->socket,
+-				(const struct sockaddr *)&unix_addr, (socklen_t) XtOffsetOf(struct sockaddr_un, sun_path) + xparam->inputs.namelen,
++				(const struct sockaddr *)&unix_addr, (socklen_t) offsetof(struct sockaddr_un, sun_path) + xparam->inputs.namelen,
+ 				xparam->op == STREAM_XPORT_OP_CONNECT_ASYNC, xparam->inputs.timeout,
+ 				xparam->want_errortext ? &xparam->outputs.error_text : NULL,
+ 				&err);

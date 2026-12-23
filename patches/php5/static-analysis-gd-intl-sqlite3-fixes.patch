@@ -1,0 +1,92 @@
+Description: Fix gdcache size-1 NULL deref, sqlite3 agg_context NULL check, and intl analyzer warnings
+ Fix NULL dereference of prevprev in gdCacheGet() when cache size is 1
+ (ext/gd/libgd/gdcache.c), check sqlite3_aggregate_context() return value
+ and zargs before dereferencing (ext/sqlite3/sqlite3.c), guard NULL nptr in
+ collator_u_strtod() (ext/intl/collator/collator_is_numeric.c), and remove
+ redundant NULL checks after ecalloc/dereference in locale_methods.c.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+
+--- a/ext/gd/libgd/gdcache.c
++++ b/ext/gd/libgd/gdcache.c
+@@ -126,8 +126,12 @@
+   else
+     {				/* cache full - replace least-recently-used */
+       /* preveprev becomes new end of list */
+-      prevprev->next = NULL;
+       elem = prev;
++      if (prevprev) {
++        prevprev->next = NULL;
++      } else {
++        head->mru = NULL;
++      }
+       (*(head->gdCacheRelease)) (elem->userdata);
+     }
+   /* relink to top of list */
+--- a/ext/sqlite3/sqlite3.c
++++ b/ext/sqlite3/sqlite3.c
+@@ -712,6 +712,12 @@
+ 	if (is_agg) {
+ 		/* summon the aggregation context */
+ 		agg_context = (php_sqlite3_agg_context *)sqlite3_aggregate_context(context, sizeof(php_sqlite3_agg_context));
++		if (!agg_context || !zargs) {
++			if (zargs) {
++				efree(zargs);
++			}
++			return FAILURE;
++		}
+ 
+ 		if (!agg_context->zval_context) {
+ 			MAKE_STD_ZVAL(agg_context->zval_context);
+--- a/ext/intl/collator/collator_is_numeric.c
++++ b/ext/intl/collator/collator_is_numeric.c
+@@ -34,9 +34,14 @@
+ static double collator_u_strtod(const UChar *nptr, UChar **endptr) /* {{{ */
+ {
+ 	const UChar *u = nptr, *nstart;
+-	UChar c = *u;
++	UChar c;
+ 	int any = 0;
+ 	ALLOCA_FLAG(use_heap);
++
++	if (!nptr) {
++		return 0.0;
++	}
++	c = *u;
+ 
+ 	while (u_isspace(c)) {
+ 		c = *++u;
+--- a/ext/intl/locale/locale_methods.c
++++ b/ext/intl/locale/locale_methods.c
+@@ -1317,12 +1317,8 @@
+ 			/* check if the char. after match is SEPARATOR */
+ 			chrcheck = token + (strlen(cur_loc_range));
+ 			if( isIDSeparator(*chrcheck) || isEndOfTag(*chrcheck) ){
+-				if( cur_lang_tag){
+-					efree( cur_lang_tag );
+-				}
+-				if( cur_loc_range){
+-					efree( cur_loc_range );
+-				}
++				efree( cur_lang_tag );
++				efree( cur_loc_range );
+ 				if( can_lang_tag){
+ 					efree( can_lang_tag );
+ 				}
+@@ -1334,12 +1330,8 @@
+ 		}
+ 
+ 		/* No prefix as loc_range */
+-		if( cur_lang_tag){
+-			efree( cur_lang_tag );
+-		}
+-		if( cur_loc_range){
+-			efree( cur_loc_range );
+-		}
++		efree( cur_lang_tag );
++		efree( cur_loc_range );
+ 		if( can_lang_tag){
+ 			efree( can_lang_tag );
+ 		}
