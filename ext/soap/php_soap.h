@@ -173,6 +173,7 @@ ZEND_BEGIN_MODULE_GLOBALS(soap)
 	HashTable  wsdl_cache;
 	int        cur_uniq_ref;
 	HashTable *ref_map;
+	HashTable *zval_to_xml_map;
 ZEND_END_MODULE_GLOBALS(soap)
 
 #ifdef ZTS

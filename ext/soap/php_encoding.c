@@ -294,11 +294,11 @@ static encodePtr find_encoder_by_type_name(sdlPtr sdl, const char *type)
 static zend_bool soap_check_zval_ref(zval *data, xmlNodePtr node TSRMLS_DC) {
 	xmlNodePtr *node_ptr;
 
-	if (SOAP_GLOBAL(ref_map)) {
+	if (SOAP_GLOBAL(zval_to_xml_map)) {
 		if (Z_TYPE_P(data) == IS_OBJECT) {
 			data = (zval*)zend_objects_get_address(data TSRMLS_CC);
 		}
-		if (zend_hash_index_find(SOAP_GLOBAL(ref_map), (ulong)data, (void**)&node_ptr) == SUCCESS) {
+		if (zend_hash_index_find(SOAP_GLOBAL(zval_to_xml_map), (ulong)data, (void**)&node_ptr) == SUCCESS) {
 			xmlAttrPtr attr = (*node_ptr)->properties;
 			char *id;
 			smart_str prefix = {0};
@@ -352,7 +352,7 @@ static zend_bool soap_check_zval_ref(zval *data, xmlNodePtr node TSRMLS_DC) {
 			smart_str_free(&prefix);
 			return 1;
 		} else {
-			zend_hash_index_update(SOAP_GLOBAL(ref_map), (ulong)data, (void**)&node, sizeof(xmlNodePtr), NULL);
+			zend_hash_index_update(SOAP_GLOBAL(zval_to_xml_map), (ulong)data, (void**)&node, sizeof(xmlNodePtr), NULL);
 		}
 	}
 	return 0;
@@ -385,6 +385,7 @@ static zend_bool soap_check_xml_ref(zval **data, xmlNodePtr node TSRMLS_DC)
 				return 1;
 			}
 		} else {
+			Z_ADDREF_PP(data);
 			zend_hash_index_update(SOAP_GLOBAL(ref_map), (ulong)node, (void**)data, sizeof(zval*), NULL);
 		}
 	}
@@ -3585,7 +3586,14 @@ void encode_reset_ns()
 	} else {
 		SOAP_GLOBAL(ref_map) = emalloc(sizeof(HashTable));
 	}
-	zend_hash_init(SOAP_GLOBAL(ref_map), 0, NULL, NULL, 0);
+	zend_hash_init(SOAP_GLOBAL(ref_map), 0, NULL, ZVAL_PTR_DTOR, 0);
+
+	if (SOAP_GLOBAL(zval_to_xml_map)) {
+		zend_hash_destroy(SOAP_GLOBAL(zval_to_xml_map));
+	} else {
+		SOAP_GLOBAL(zval_to_xml_map) = emalloc(sizeof(HashTable));
+	}
+	zend_hash_init(SOAP_GLOBAL(zval_to_xml_map), 0, NULL, NULL, 0);
 }
 
 void encode_finish()
@@ -3597,6 +3605,11 @@ void encode_finish()
 		zend_hash_destroy(SOAP_GLOBAL(ref_map));
 		efree(SOAP_GLOBAL(ref_map));
 		SOAP_GLOBAL(ref_map) = NULL;
+	}
+	if (SOAP_GLOBAL(zval_to_xml_map)) {
+		zend_hash_destroy(SOAP_GLOBAL(zval_to_xml_map));
+		efree(SOAP_GLOBAL(zval_to_xml_map));
+		SOAP_GLOBAL(zval_to_xml_map) = NULL;
 	}
 }
 
