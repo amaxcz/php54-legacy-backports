@@ -4165,7 +4165,7 @@ PHP_FUNCTION(pg_escape_string)
 		to_len = (int) PQescapeStringConn(pgsql, to, from, (size_t)from_len, &err);
 		if (err) {
 			efree(to);
-			zend_throw_exception(zend_ce_exception, "Escaping string failed", 0 TSRMLS_CC);
+			zend_throw_exception(zend_exception_get_default(TSRMLS_C), "Escaping string failed", 0 TSRMLS_CC);
 			return;
 		}
 	} else
@@ -4213,7 +4213,7 @@ PHP_FUNCTION(pg_escape_bytea)
 		to = (char *)PQescapeBytea((unsigned char*)from, from_len, &to_len);
 
 	if (to == NULL) {
-		zend_throw_exception(zend_ce_exception, "Escape failure", 0 TSRMLS_CC);
+		zend_throw_exception(zend_exception_get_default(TSRMLS_C), "Escape failure", 0 TSRMLS_CC);
 		return;
 	}
 
