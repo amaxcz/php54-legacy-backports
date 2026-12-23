@@ -4718,7 +4718,9 @@ static void type_to_string(sdlTypePtr type, smart_str *buf, int level)
 	for (i = 0;i < level;i++) {
 		smart_str_appendc(&spaces, ' ');
 	}
-	smart_str_appendl(buf, spaces.c, spaces.len);
+	if (spaces.c) {
+		smart_str_appendl(buf, spaces.c, spaces.len);
+	}
 
 	switch (type->kind) {
 		case XSD_TYPEKIND_SIMPLE:

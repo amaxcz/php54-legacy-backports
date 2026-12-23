@@ -940,7 +940,7 @@ PHP_FUNCTION(wordwrap)
 
 		laststart = lastspace = 0;
 		for (current = 0; current < textlen; current++) {
-			if (chk <= 0) {
+			if (chk <= 0 && linelength > 0) {
 				alloced += (int) (((textlen - current + 1)/linelength + 1) * breakcharlen) + 1;
 				newtext = erealloc(newtext, alloced);
 				chk = (int) ((textlen - current)/linelength) + 1;

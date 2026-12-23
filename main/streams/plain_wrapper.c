@@ -673,6 +673,9 @@ static int php_stdiop_set_option(php_stream *stream, int option, int value, void
 							default:
 								return PHP_STREAM_OPTION_RETURN_ERR;
 						}
+						if (range->length == 0) {
+							return PHP_STREAM_OPTION_RETURN_ERR;
+						}
 						range->mapped = (char*)mmap(NULL, range->length, prot, flags, fd, range->offset);
 						if (range->mapped == (char*)MAP_FAILED) {
 							range->mapped = NULL;

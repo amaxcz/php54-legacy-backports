@@ -4237,6 +4237,10 @@ static int phar_extract_file(zend_bool overwrite, phar_entry_info *entry, char *
 	}
 	/* strip .. from path and restrict it to be under dest directory */
 	new_state.cwd = (char*)malloc(2);
+	if (!new_state.cwd) {
+		spprintf(error, 4096, "Cannot extract \"%s\", out of memory", entry->filename);
+		return FAILURE;
+	}
 	new_state.cwd[0] = DEFAULT_SLASH;
 	new_state.cwd[1] = '\0';
 	new_state.cwd_length = 1;

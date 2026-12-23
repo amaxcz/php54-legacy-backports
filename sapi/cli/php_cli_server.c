@@ -2121,6 +2121,9 @@ static int php_cli_server_ctor(php_cli_server *server, const char *addr, const c
 	php_socket_t server_sock = SOCK_ERR;
 	char *p = NULL;
 
+	if (!addr) {
+		return FAILURE;
+	}
 	if (addr[0] == '[') {
 		host = pestrdup(addr + 1, 1);
 		if (!host) {
