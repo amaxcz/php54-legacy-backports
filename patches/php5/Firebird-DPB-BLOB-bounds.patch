@@ -1,0 +1,125 @@
+Description: Bound Firebird connection parameters and report actual BLOB bytes.
+Origin: upstream 9099edcea132bce665df277545568f2379dce967 and 7394eebc51
+
+diff --git a/ext/pdo_firebird/firebird_driver.c b/ext/pdo_firebird/firebird_driver.c
+index 6c5add98..4673e8bd 100644
+--- a/ext/pdo_firebird/firebird_driver.c
++++ b/ext/pdo_firebird/firebird_driver.c
+@@ -22,6 +22,7 @@
+ 
+ 
+ #include "php.h"
++#include <limits.h>
+ #ifdef ZEND_ENGINE_2
+ # include "zend_exceptions.h"
+ #endif
+@@ -670,7 +671,6 @@ static int pdo_firebird_handle_factory(pdo_dbh_t *dbh, zval *driver_options TSRM
+ 		{ "role", NULL,	0 }
+ 	};
+ 	int i, ret = 0;
+-	short buf_len = 256, dpb_len;
+ 
+ 	pdo_firebird_db_handle *H = dbh->driver_data = pecalloc(1,sizeof(*H),dbh->is_persistent);
+ 
+@@ -679,20 +679,34 @@ static int pdo_firebird_handle_factory(pdo_dbh_t *dbh, zval *driver_options TSRM
+ 	do {
+ 		static char const dpb_flags[] = { 
+ 			isc_dpb_user_name, isc_dpb_password, isc_dpb_lc_ctype, isc_dpb_sql_role_name };
++		static char const *const dpb_names[] = { "user", "password", "charset", "role" };
+ 		char const *dpb_values[] = { dbh->username, dbh->password, vars[1].optval, vars[2].optval };
+ 		char dpb_buffer[256] = { isc_dpb_version1 }, *dpb;
++		size_t buf_len = sizeof(dpb_buffer) - 1;
++		size_t dpb_value_len;
++		short dpb_len;
+ 		
+ 		dpb = dpb_buffer + 1; 
+ 
+ 		/* loop through all the provided arguments and set dpb fields accordingly */
+ 		for (i = 0; i < sizeof(dpb_flags); ++i) {
+-			if (dpb_values[i] && buf_len > 0) {
+-				dpb_len = slprintf(dpb, buf_len, "%c%c%s", dpb_flags[i], (unsigned char)strlen(dpb_values[i]),
+-					dpb_values[i]);
+-				dpb += dpb_len;
+-				buf_len -= dpb_len;
++			if (dpb_values[i]) {
++				dpb_value_len = strlen(dpb_values[i]);
++				if (dpb_value_len > UCHAR_MAX || buf_len < 2 || dpb_value_len > buf_len - 2) {
++					zend_throw_exception_ex(php_pdo_get_exception(), 0 TSRMLS_CC,
++						"Firebird database parameter \"%s\" is too long", dpb_names[i]);
++					break;
++				}
++				*dpb++ = dpb_flags[i];
++				*dpb++ = (unsigned char)dpb_value_len;
++				memcpy(dpb, dpb_values[i], dpb_value_len);
++				dpb += dpb_value_len;
++				buf_len -= dpb_value_len + 2;
+ 			}
+ 		}
++		if (EG(exception)) {
++			break;
++		}
+ 		
+ 		/* fire it up baby! */
+ 		if (isc_attach_database(H->isc_status, 0, vars[0].optval, &H->db,(short)(dpb-dpb_buffer), dpb_buffer)) {
+@@ -713,7 +727,7 @@ static int pdo_firebird_handle_factory(pdo_dbh_t *dbh, zval *driver_options TSRM
+ 		}
+ 	}
+ 
+-	if (!dbh->methods) {
++	if (!dbh->methods && !EG(exception)) {
+ 		char errmsg[512];
+ 		const ISC_STATUS *s = H->isc_status;
+ 		fb_interpret(errmsg, sizeof(errmsg),&s);
+diff --git a/ext/pdo_firebird/firebird_statement.c b/ext/pdo_firebird/firebird_statement.c
+index 989f4614..468e904e 100644
+--- a/ext/pdo_firebird/firebird_statement.c
++++ b/ext/pdo_firebird/firebird_statement.c
+@@ -271,7 +271,7 @@ static int firebird_fetch_blob(pdo_stmt_t *stmt, int colno, char **ptr, /* {{{ *
+ 	
+ 	if (*len) {
+ 		unsigned long cur_len;
+-		unsigned short seg_len;
++		unsigned short seg_len = 0;
+ 		ISC_STATUS stat;
+ 
+ 		/* prevent overflow */
+@@ -281,26 +281,36 @@ static int firebird_fetch_blob(pdo_stmt_t *stmt, int colno, char **ptr, /* {{{ *
+ 		}
+ 		*ptr = S->fetch_buf[colno] = erealloc(*ptr, *len+1);
+ 	
+-		for (cur_len = stat = 0; (!stat || stat == isc_segment) && cur_len < *len; cur_len += seg_len) {
++		for (cur_len = stat = 0; (!stat || stat == isc_segment) && cur_len < *len; ) {
+ 	
+ 			unsigned short chunk_size = (*len-cur_len) > USHRT_MAX ? USHRT_MAX
+ 				: (unsigned short)(*len-cur_len);
+ 	
+ 			stat = isc_get_segment(H->isc_status, &blobh, &seg_len, chunk_size, &(*ptr)[cur_len]);
++			if (stat == 0 || stat == isc_segment) {
++				cur_len += seg_len;
++			}
+ 		}
+ 	
+-		(*ptr)[*len++] = '\0';
+-	
+ 		if (H->isc_status[0] == 1 && (stat != 0 && stat != isc_segstr_eof && stat != isc_segment)) {
+ 			H->last_app_error = "Error reading from BLOB";
+ 			goto fetch_blob_end;
+ 		}
++		/* Do not expose uninitialized bytes if the server sent a shorter BLOB. */
++		*len = cur_len;
++		(*ptr)[cur_len] = '\0';
+ 	}
+ 	result = 1;
+ 
+ fetch_blob_end:
++	if (!result) {
++		*ptr = NULL;
++		*len = 0;
++	}
+ 	if (isc_close_blob(H->isc_status, &blobh)) {
+ 		RECORD_ERROR(stmt);
++		*ptr = NULL;
++		*len = 0;
+ 		return 0;
+ 	}
+ 	return result;
