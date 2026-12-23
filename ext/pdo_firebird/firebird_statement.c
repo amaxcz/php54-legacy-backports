@@ -271,7 +271,7 @@ static int firebird_fetch_blob(pdo_stmt_t *stmt, int colno, char **ptr, /* {{{ *
 	
 	if (*len) {
 		unsigned long cur_len;
-		unsigned short seg_len;
+		unsigned short seg_len = 0;
 		ISC_STATUS stat;
 
 		/* prevent overflow */
@@ -281,26 +281,36 @@ static int firebird_fetch_blob(pdo_stmt_t *stmt, int colno, char **ptr, /* {{{ *
 		}
 		*ptr = S->fetch_buf[colno] = erealloc(*ptr, *len+1);
 	
-		for (cur_len = stat = 0; (!stat || stat == isc_segment) && cur_len < *len; cur_len += seg_len) {
+		for (cur_len = stat = 0; (!stat || stat == isc_segment) && cur_len < *len; ) {
 	
 			unsigned short chunk_size = (*len-cur_len) > USHRT_MAX ? USHRT_MAX
 				: (unsigned short)(*len-cur_len);
 	
 			stat = isc_get_segment(H->isc_status, &blobh, &seg_len, chunk_size, &(*ptr)[cur_len]);
+			if (stat == 0 || stat == isc_segment) {
+				cur_len += seg_len;
+			}
 		}
-	
-		(*ptr)[*len++] = '\0';
 	
 		if (H->isc_status[0] == 1 && (stat != 0 && stat != isc_segstr_eof && stat != isc_segment)) {
 			H->last_app_error = "Error reading from BLOB";
 			goto fetch_blob_end;
 		}
+		/* Do not expose uninitialized bytes if the server sent a shorter BLOB. */
+		*len = cur_len;
+		(*ptr)[cur_len] = '\0';
 	}
 	result = 1;
 
 fetch_blob_end:
+	if (!result) {
+		*ptr = NULL;
+		*len = 0;
+	}
 	if (isc_close_blob(H->isc_status, &blobh)) {
 		RECORD_ERROR(stmt);
+		*ptr = NULL;
+		*len = 0;
 		return 0;
 	}
 	return result;
