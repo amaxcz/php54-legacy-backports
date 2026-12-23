@@ -509,7 +509,7 @@ static xmlNodePtr master_to_xml_int(encodePtr encode, zval *data, int style, xml
 		if (encode == NULL) {
 			encode = get_conversion(UNKNOWN_TYPE);
 		}
-		if (SOAP_GLOBAL(typemap) && encode->details.type_str) {
+		if (encode && SOAP_GLOBAL(typemap) && encode->details.type_str) {
 			smart_str nscat = {0};
 			encodePtr *new_enc;
 
@@ -524,7 +524,7 @@ static xmlNodePtr master_to_xml_int(encodePtr encode, zval *data, int style, xml
 			}
 			smart_str_free(&nscat);			
 		}
-		if (encode->to_xml) {
+		if (encode && encode->to_xml) {
 			node = encode->to_xml(&encode->details, data, style, parent TSRMLS_CC);
 			if (add_type) {
 				set_ns_and_type(node, &encode->details);

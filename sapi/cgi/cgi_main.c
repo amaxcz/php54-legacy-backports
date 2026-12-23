@@ -1821,14 +1821,18 @@ int main(int argc, char *argv[])
 		/* we've got query string that has no = - apache CGI will pass it to command line */
 		unsigned char *p;
 		decoded_query_string = strdup(query_string);
-		php_url_decode(decoded_query_string, strlen(decoded_query_string));
-		for (p = decoded_query_string; *p &&  *p <= ' '; p++) {
-			/* skip all leading spaces */
-		}
-		if(*p == '-') {
+		if (decoded_query_string) {
+			php_url_decode(decoded_query_string, strlen(decoded_query_string));
+			for (p = decoded_query_string; *p &&  *p <= ' '; p++) {
+				/* skip all leading spaces */
+			}
+			if(*p == '-') {
+				skip_getopt = 1;
+			}
+			free(decoded_query_string);
+		} else {
 			skip_getopt = 1;
 		}
-		free(decoded_query_string);
 	}
 
 	while (!skip_getopt && (c = php_getopt(argc, argv, OPTIONS, &php_optarg, &php_optind, 0, 2)) != -1) {

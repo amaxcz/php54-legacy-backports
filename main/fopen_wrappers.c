@@ -566,7 +566,7 @@ PHPAPI char *php_resolve_path(const char *filename, int filename_length, const c
 	 */
 	if (zend_is_executing(TSRMLS_C)) {
 		const char *exec_fname = zend_get_executed_filename(TSRMLS_C);
-		int exec_fname_length = strlen(exec_fname);
+		int exec_fname_length = exec_fname ? strlen(exec_fname) : 0;
 
 		while ((--exec_fname_length >= 0) && !IS_SLASH(exec_fname[exec_fname_length]));
 		if (exec_fname && exec_fname[0] != '[' &&
@@ -643,11 +643,11 @@ PHPAPI FILE *php_fopen_with_path(const char *filename, const char *mode, const c
 	 */
 	if (zend_is_executing(TSRMLS_C)) {
 		exec_fname = zend_get_executed_filename(TSRMLS_C);
-		exec_fname_length = strlen(exec_fname);
+		exec_fname_length = exec_fname ? strlen(exec_fname) : 0;
 		path_length = strlen(path);
 
 		while ((--exec_fname_length >= 0) && !IS_SLASH(exec_fname[exec_fname_length]));
-		if ((exec_fname && exec_fname[0] == '[') || exec_fname_length <= 0) {
+		if ((!exec_fname || exec_fname[0] == '[') || exec_fname_length <= 0) {
 			/* [no active file] or no path */
 			pathbuf = estrdup(path);
 		} else {

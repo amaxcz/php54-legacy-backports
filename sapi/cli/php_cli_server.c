@@ -1787,6 +1787,9 @@ static int php_cli_server_send_error_page(php_cli_server *server, php_cli_server
 	const char *content_template = get_template_string(status);
 	char *errstr = get_last_error();
 	assert(status_string && content_template);
+	if (!status_string || !content_template) {
+		return FAILURE;
+	}
 
 	php_cli_server_content_sender_ctor(&client->content_sender);
 	client->content_sender_initialized = 1;
