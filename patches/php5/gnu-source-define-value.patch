@@ -1,0 +1,68 @@
+Description: Define _GNU_SOURCE as 1 to match main/php_config.h.
+ Five files defined _GNU_SOURCE empty before including php.h, which
+ triggered "_GNU_SOURCE" redefined against php_config.h (#define _GNU_SOURCE 1).
+ Make all definitions token-identical.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr orig/ext/fileinfo/libmagic/print.c new/ext/fileinfo/libmagic/print.c
+--- a/ext/fileinfo/libmagic/print.c	2026-12-26 18:30:54
++++ b/ext/fileinfo/libmagic/print.c	2026-12-26 19:32:00
+@@ -30,7 +30,7 @@
+  */
+ 
+ #ifndef _GNU_SOURCE
+-#define _GNU_SOURCE
++#define _GNU_SOURCE 1
+ #endif
+ #include "php.h"
+ 
+diff -uNr orig/main/snprintf.c new/main/snprintf.c
+--- a/main/snprintf.c	2026-12-26 18:30:54
++++ b/main/snprintf.c	2026-12-26 19:32:00
+@@ -19,7 +19,7 @@
+ /* $Id$ */
+ 
+ #ifndef _GNU_SOURCE
+-#define _GNU_SOURCE
++#define _GNU_SOURCE 1
+ #endif
+ #include "php.h"
+ 
+diff -uNr orig/main/spprintf.c new/main/spprintf.c
+--- a/main/spprintf.c	2026-12-26 18:30:54
++++ b/main/spprintf.c	2026-12-26 19:32:00
+@@ -77,7 +77,7 @@
+  * <panos@alumni.cs.colorado.edu> for xinetd.
+  */
+ #ifndef _GNU_SOURCE
+-#define _GNU_SOURCE
++#define _GNU_SOURCE 1
+ #endif
+ #include "php.h"
+ 
+diff -uNr orig/sapi/fpm/fpm/fpm_atomic.h new/sapi/fpm/fpm/fpm_atomic.h
+--- a/sapi/fpm/fpm/fpm_atomic.h	2026-12-26 18:30:30
++++ b/sapi/fpm/fpm/fpm_atomic.h	2026-12-26 19:32:00
+@@ -6,7 +6,7 @@
+ #define FPM_ATOMIC_H 1
+ 
+ #if defined(__m68k__)
+-#define _GNU_SOURCE
++#define _GNU_SOURCE 1
+ #include <unistd.h>
+ #include <sys/syscall.h>
+ #endif
+diff -uNr orig/sapi/fpm/fpm/fpm_trace_pread.c new/sapi/fpm/fpm/fpm_trace_pread.c
+--- a/sapi/fpm/fpm/fpm_trace_pread.c	2015-09-01 22:09:37
++++ b/sapi/fpm/fpm/fpm_trace_pread.c	2026-12-26 19:32:00
+@@ -2,7 +2,7 @@
+ 	/* $Id: fpm_trace_pread.c,v 1.7 2008/08/26 15:09:15 anight Exp $ */
+ 	/* (c) 2007,2008 Andrei Nigmatulin */
+ 
+-#define _GNU_SOURCE
++#define _GNU_SOURCE 1
+ #define _FILE_OFFSET_BITS 64
+ 
+ #include "fpm_config.h"

@@ -1,0 +1,191 @@
+Description: Deep audit fixes for igbinary 2.0.8 (src/php5/igbinary.c)
+ - IG-1: guard HASH_OF(z) != NULL in PS_SERIALIZER_DECODE_FUNC(igbinary)
+   before calling zend_hash_internal_pointer_reset_ex().
+ - IG-2: pass persistent=0 to zend_mangle_property_name() for temporary
+   priv_name/prot_name lookup keys freed with efree() in
+   igbinary_serialize_array_sleep().
+ - IG-3: defer destruction of overwritten array/object zvals via
+   igsd->dtor_vars (freed in igbinary_unserialize_data_deinit()) so
+   igsd->references cannot hold dangling pointers on duplicate keys.
+ - IG-4: verify key_type == HASH_KEY_IS_STRING before strcmp(key, MAGIC_MEMBER)
+   in igbinary_serialize_array() (both occurrences).
+ - IG-5: use ZVAL_STRINGL for non-NUL-terminated class name, report
+   PG(unserialize_callback_func) in warnings, and check object_init_ex()
+   return value.
+ - IG-6: call zval_dtor(return_value) before RETURN_NULL() when
+   igbinary_unserialize() fails.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+--- a/src/php5/igbinary.c	2026-12-26 12:27:17
++++ b/src/php5/igbinary.c	2026-12-26 12:28:42
+@@ -176,6 +176,10 @@
+ 	size_t references_count;		/**< Unserialized array/objects count. */
+ 	size_t references_capacity;		/**< Unserialized array/object array capacity. */
+ 
++	zval **dtor_vars;				/**< Deferred dtors to prevent UAF on duplicate keys. */
++	size_t dtor_vars_count;			/**< Deferred dtors count. */
++	size_t dtor_vars_capacity;		/**< Deferred dtors capacity. */
++
+ 	int error;						/**< Error number. Not used. */
+ 	smart_str string0_buf;			/**< Temporary buffer for strings */
+ };
+@@ -483,6 +487,7 @@
+ 	}
+ 
+ 	if (igbinary_unserialize((uint8_t *)string, string_len, &return_value TSRMLS_CC) != 0) {
++		zval_dtor(return_value);
+ 		RETURN_NULL();
+ 	}
+ }
+@@ -604,6 +609,10 @@
+ 	igbinary_unserialize_data_deinit(&igsd TSRMLS_CC);
+ 
+ 	tmp_hash = HASH_OF(z);
++	if (!tmp_hash) {
++		zval_ptr_dtor(&z);
++		return FAILURE;
++	}
+ 
+ 	zend_hash_internal_pointer_reset_ex(tmp_hash, &tmp_hash_pos);
+ 	while (zend_hash_get_current_data_ex(tmp_hash, (void *)&d, &tmp_hash_pos) == SUCCESS) {
+@@ -976,7 +985,7 @@
+ 		}
+ 
+ 		/* skip magic member in incomplete classes */
+-		if (incomplete_class && strcmp(key, MAGIC_MEMBER) == 0) {
++		if (incomplete_class && key_type == HASH_KEY_IS_STRING && strcmp(key, MAGIC_MEMBER) == 0) {
+ 			continue;
+ 		}
+ 
+@@ -1097,7 +1106,7 @@
+ 		}
+ 
+ 		/* skip magic member in incomplete classes */
+-		if (incomplete_class && strcmp(key, MAGIC_MEMBER) == 0) {
++		if (incomplete_class && key_type == HASH_KEY_IS_STRING && strcmp(key, MAGIC_MEMBER) == 0) {
+ 			continue;
+ 		}
+ 
+@@ -1130,7 +1139,7 @@
+ 				do {
+ 					/* try private */
+ 					zend_mangle_property_name(&priv_name, &prop_name_length, ce->name, ce->name_length,
+-								Z_STRVAL_PP(d), Z_STRLEN_PP(d), ce->type & ZEND_INTERNAL_CLASS);
++								Z_STRVAL_PP(d), Z_STRLEN_PP(d), 0);
+ 					if (zend_hash_find(Z_OBJPROP_P(z), priv_name, prop_name_length + 1, (void *)&v) == SUCCESS) {
+ 						if (igbinary_serialize_string(igsd, priv_name, prop_name_length TSRMLS_CC) != 0) {
+ 							efree(priv_name);
+@@ -1145,7 +1154,7 @@
+ 
+ 					/* try protected */
+ 					zend_mangle_property_name(&prot_name, &prop_name_length, "*", 1,
+-								Z_STRVAL_PP(d), Z_STRLEN_PP(d), ce->type & ZEND_INTERNAL_CLASS);
++								Z_STRVAL_PP(d), Z_STRLEN_PP(d), 0);
+ 					if (zend_hash_find(Z_OBJPROP_P(z), prot_name, prop_name_length + 1, (void *)&v) == SUCCESS) {
+ 						if (igbinary_serialize_string(igsd, prot_name, prop_name_length TSRMLS_CC) != 0) {
+ 							efree(prot_name);
+@@ -1443,6 +1452,10 @@
+ 	igsd->string0_buf = empty_str;
+ 
+ 	igsd->error = 0;
++	igsd->dtor_vars = NULL;
++	igsd->dtor_vars_count = 0;
++	igsd->dtor_vars_capacity = 0;
++
+ 	igsd->references = NULL;
+ 	igsd->references_count = 0;
+ 	igsd->references_capacity = 4;
+@@ -1468,6 +1481,17 @@
+ 		efree(igsd->strings);
+ 	}
+ 
++	if (igsd->dtor_vars) {
++		size_t i;
++		for (i = 0; i < igsd->dtor_vars_count; i++) {
++			zval_ptr_dtor(&igsd->dtor_vars[i]);
++		}
++		efree(igsd->dtor_vars);
++		igsd->dtor_vars = NULL;
++		igsd->dtor_vars_count = 0;
++		igsd->dtor_vars_capacity = 0;
++	}
++
+ 	if (igsd->references) {
+ 		efree(igsd->references);
+ 	}
+@@ -1917,18 +1941,32 @@
+ 			igsd->string0_buf.len = 0;
+ 			smart_str_appendl(&igsd->string0_buf, key, key_len);
+ 			smart_str_0(&igsd->string0_buf);
+-/*
+-			if (zend_symtable_find(h, key, key_len + 1, (void **)&old_v) == SUCCESS) {
+-				var_push_dtor(var_hash, old_v);
++			{
++				zval **old_v = NULL;
++				if (zend_symtable_find(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, (void **)&old_v) == SUCCESS && old_v && *old_v) {
++					if (igsd->dtor_vars_count >= igsd->dtor_vars_capacity) {
++						size_t new_cap = igsd->dtor_vars_capacity ? igsd->dtor_vars_capacity * 2 : 16;
++						igsd->dtor_vars = (zval **)erealloc(igsd->dtor_vars, sizeof(zval *) * new_cap);
++						igsd->dtor_vars_capacity = new_cap;
++					}
++					Z_ADDREF_PP(old_v);
++					igsd->dtor_vars[igsd->dtor_vars_count++] = *old_v;
++				}
+ 			}
+-*/
+ 			zend_symtable_update(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, &v, sizeof(v), NULL);
+ 		} else {
+-/*
+-			if (zend_hash_index_find(h, key_index, (void **)&old_v) == SUCCESS) {
+-				var_push_dtor(var_hash, old_v);
++			{
++				zval **old_v = NULL;
++				if (!object && zend_hash_index_find(h, key_index, (void **)&old_v) == SUCCESS && old_v && *old_v) {
++					if (igsd->dtor_vars_count >= igsd->dtor_vars_capacity) {
++						size_t new_cap = igsd->dtor_vars_capacity ? igsd->dtor_vars_capacity * 2 : 16;
++						igsd->dtor_vars = (zval **)erealloc(igsd->dtor_vars, sizeof(zval *) * new_cap);
++						igsd->dtor_vars_capacity = new_cap;
++					}
++					Z_ADDREF_PP(old_v);
++					igsd->dtor_vars[igsd->dtor_vars_count++] = *old_v;
++				}
+ 			}
+-*/
+ 			/* PHP 5 can access object number properties only by string. */
+ 			if (UNEXPECTED(object)) {
+ 				char id[32], *p;
+@@ -2063,9 +2101,9 @@
+ 		ZVAL_STRING(user_func, PG(unserialize_callback_func), 1);
+ 		args[0] = &arg_func_name;
+ 		MAKE_STD_ZVAL(arg_func_name);
+-		ZVAL_STRING(arg_func_name, name, 1);
++		ZVAL_STRINGL(arg_func_name, name, name_len, 1);
+ 		if (call_user_function_ex(CG(function_table), NULL, user_func, &retval_ptr, 1, args, 0, NULL TSRMLS_CC) != SUCCESS) {
+-			php_error_docref(NULL TSRMLS_CC, E_WARNING, "defined (%s) but not found", name);
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "defined (%s) but not found", PG(unserialize_callback_func));
+ 			incomplete_class = 1;
+ 			ce = PHP_IC_ENTRY;
+ 			zval_ptr_dtor(&user_func);
+@@ -2080,7 +2118,7 @@
+ 		if (zend_lookup_class(name, name_len, &pce TSRMLS_CC) == SUCCESS) {
+ 			ce = *pce;
+ 		} else {
+-			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Function %s() hasn't defined the class it was called for", name);
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Function %s() hasn't defined the class it was called for", PG(unserialize_callback_func));
+ 			incomplete_class = true;
+ 			ce = PHP_IC_ENTRY;
+ 		}
+@@ -2094,7 +2132,9 @@
+ 		return 1;
+ 	}
+ 
+-	object_init_ex(*z, ce);
++	if (object_init_ex(*z, ce) == FAILURE) {
++		return 1;
++	}
+ 
+ 	/* reference */
+ 	if (igsd->references_count + 1 >= igsd->references_capacity) {

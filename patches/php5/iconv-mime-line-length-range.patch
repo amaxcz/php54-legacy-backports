@@ -1,0 +1,28 @@
+Description: Reject invalid iconv MIME line lengths before unsigned conversion.
+Origin: PHP 8.4.29/8.5.14/8.6.1 fix, adapted to PHP 5.4 warning/false behavior
+
+diff --git a/ext/iconv/iconv.c b/ext/iconv/iconv.c
+index 1387fca6..2a19dfd8 100644
+--- a/ext/iconv/iconv.c
++++ b/ext/iconv/iconv.c
+@@ -35,6 +35,8 @@
+ # include <stdlib.h>
+ #endif
+ 
++#include <limits.h>
++
+ #include <errno.h>
+ 
+ #include "php_iconv.h"
+@@ -2216,6 +2218,11 @@ PHP_FUNCTION(iconv_mime_encode)
+ 		}
+ 	}
+ 
++	if (line_len <= 0 || line_len > INT_MAX) {
++		php_error_docref(NULL TSRMLS_CC, E_WARNING, "line-length must be between 1 and %d", INT_MAX);
++		RETURN_FALSE;
++	}
++
+ 	err = _php_iconv_mime_encode(&retval, field_name, field_name_len,
+ 		field_value, field_value_len, line_len, lfchars, scheme_id,
+ 		out_charset, in_charset);

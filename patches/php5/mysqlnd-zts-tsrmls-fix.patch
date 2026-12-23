@@ -1,0 +1,31 @@
+Description: Pass TSRMLS_CC to free_result() in mysqlnd_result.c for ZTS builds
+ Pass TSRMLS_CC to conn->current_result->m.free_result() on metadata read
+ failure so ZTS builds compile cleanly (no-op on NTS).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+
+--- a/ext/mysqlnd/mysqlnd_result.c
++++ b/ext/mysqlnd/mysqlnd_result.c
+@@ -496,7 +496,7 @@
+ 				if (FAIL == (ret = result->m.read_result_metadata(result, conn TSRMLS_CC))) {
+ 					/* For PS, we leave them in Prepared state */
+ 					if (!stmt && conn->current_result) {
+-						conn->current_result->m.free_result(conn->current_result, TRUE);
++						conn->current_result->m.free_result(conn->current_result, TRUE TSRMLS_CC);
+ 						conn->current_result = NULL;
+ 					}
+ 					DBG_ERR("Error occurred while reading metadata");
+--- a/ext/mysqlnd/mysqlnd_ps_codec.c
++++ b/ext/mysqlnd/mysqlnd_ps_codec.c
+@@ -54,7 +54,8 @@
+ 
+ static inline void ps_fetch_over_read_error(zend_uchar ** row)
+ {
+-	php_error_docref(NULL, E_WARNING, "Malformed server packet. Field length pointing after the end of packet");
++	TSRMLS_FETCH();
++	php_error_docref(NULL TSRMLS_CC, E_WARNING, "Malformed server packet. Field length pointing after the end of packet");
+ 	*row = NULL;
+ }
+ 

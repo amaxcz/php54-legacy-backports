@@ -1,0 +1,35 @@
+Description: Fix real overlapping memcpy / writepos ordering bug in stream filter flush
+ and guard NULL error pointer in phar JIT reopen failure path.
+Origin: upstream-backport-local
+---
+--- a/main/streams/filter.c
++++ b/main/streams/filter.c
+@@ -484,9 +484,9 @@
+ 		/* Dump any newly flushed data to the read buffer */
+ 		if (stream->readpos > 0) {
+ 			/* Back the buffer up */
+-			memcpy(stream->readbuf, stream->readbuf + stream->readpos, stream->writepos - stream->readpos);
++			memmove(stream->readbuf, stream->readbuf + stream->readpos, stream->writepos - stream->readpos);
++			stream->writepos -= stream->readpos;
+ 			stream->readpos = 0;
+-			stream->writepos -= stream->readpos;
+ 		}
+ 		if (flushed_size > (stream->readbuflen - stream->writepos)) {
+ 			/* Grow the buffer */
+--- a/ext/phar/phar.c
++++ b/ext/phar/phar.c
+@@ -2845,8 +2845,12 @@
+ 			newentry = phar_open_jit(phar, entry, error TSRMLS_CC);
+ 			if (!newentry) {
+ 				/* major problem re-opening, so we ignore this file and the error */
+-				efree(*error);
+-				*error = NULL;
++				if (error) {
++					if (*error) {
++						efree(*error);
++					}
++					*error = NULL;
++				}
+ 				continue;
+ 			}
+ 			entry = newentry;

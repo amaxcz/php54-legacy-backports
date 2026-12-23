@@ -1,0 +1,885 @@
+Description: Fix all -Wpointer-sign warnings at libxml2/expat boundaries in ext/dom, ext/simplexml, and ext/xml (preserving expat_compat.h ABI).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/ext/dom/attr.c b/ext/dom/attr.c
+index ebbc41f6..e0809d32 100644
+--- a/ext/dom/attr.c
++++ b/ext/dom/attr.c
+@@ -79,7 +79,7 @@ PHP_METHOD(domattr, __construct)
+ 		RETURN_FALSE;
+ 	}
+ 
+-	nodep = xmlNewProp(NULL, (xmlChar *) name, value);
++	nodep = xmlNewProp(NULL, (const xmlChar *) name, (const xmlChar *) value);
+ 
+ 	if (!nodep) {
+ 		php_dom_throw_error(INVALID_STATE_ERR, 1 TSRMLS_CC);
+@@ -157,7 +157,7 @@ int dom_attr_value_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 
+ 	
+ 	if ((content = xmlNodeGetContent((xmlNodePtr) attrp)) != NULL) {
+-		ZVAL_STRING(*retval, content, 1);
++		ZVAL_STRING(*retval, (const char *) content, 1);
+ 		xmlFree(content);
+ 	} else {
+ 		ZVAL_EMPTY_STRING(*retval);
+@@ -192,7 +192,7 @@ int dom_attr_value_write(dom_object *obj, zval *newval TSRMLS_DC)
+ 		convert_to_string(newval);
+ 	}
+ 
+-	xmlNodeSetContentLen((xmlNodePtr) attrp, Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
++	xmlNodeSetContentLen((xmlNodePtr) attrp, (const xmlChar *) Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
+ 
+ 	if (newval == &value_copy) {
+ 		zval_dtor(newval);
+diff --git a/ext/dom/characterdata.c b/ext/dom/characterdata.c
+index 92eb2801..90e8638c 100644
+--- a/ext/dom/characterdata.c
++++ b/ext/dom/characterdata.c
+@@ -91,7 +91,7 @@ int dom_characterdata_data_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 	ALLOC_ZVAL(*retval);
+ 	
+ 	if ((content = xmlNodeGetContent(nodep)) != NULL) {
+-		ZVAL_STRING(*retval, content, 1);
++		ZVAL_STRING(*retval, (const char *) content, 1);
+ 		xmlFree(content);
+ 	} else {
+ 		ZVAL_EMPTY_STRING(*retval);
+@@ -121,7 +121,7 @@ int dom_characterdata_data_write(dom_object *obj, zval *newval TSRMLS_DC)
+ 		convert_to_string(newval);
+ 	}
+ 
+-	xmlNodeSetContentLen(nodep, Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
++	xmlNodeSetContentLen(nodep, (const xmlChar *) Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
+ 
+ 	if (newval == &value_copy) {
+ 		zval_dtor(newval);
+@@ -207,7 +207,7 @@ PHP_FUNCTION(dom_characterdata_substring_data)
+ 	xmlFree(cur);
+ 
+ 	if (substring) {
+-		RETVAL_STRING(substring, 1);
++		RETVAL_STRING((const char *) substring, 1);
+ 		xmlFree(substring);
+ 	} else {
+ 		RETVAL_EMPTY_STRING();
+@@ -243,7 +243,7 @@ PHP_FUNCTION(dom_characterdata_append_data)
+     }
+     nodep->properties = NULL;
+ #else
+-	xmlTextConcat(nodep, arg, arg_len);
++	xmlTextConcat(nodep, (const xmlChar *) arg, arg_len);
+ #endif
+ 	RETURN_TRUE;
+ }
+@@ -287,7 +287,7 @@ PHP_FUNCTION(dom_characterdata_insert_data)
+ 	xmlFree(cur);
+ 
+ 	xmlNodeSetContent(node, first);
+-	xmlNodeAddContent(node, arg);
++	xmlNodeAddContent(node, (const xmlChar *) arg);
+ 	xmlNodeAddContent(node, second);
+ 	
+ 	xmlFree(first);
+@@ -399,7 +399,7 @@ PHP_FUNCTION(dom_characterdata_replace_data)
+ 		second = xmlUTF8Strsub(cur, offset + count, length - offset);
+ 	}
+ 
+-	substring = xmlStrcat(substring, arg);
++	substring = xmlStrcat(substring, (const xmlChar *) arg);
+ 	substring = xmlStrcat(substring, second);
+ 
+ 	xmlNodeSetContent(node, substring);
+diff --git a/ext/dom/document.c b/ext/dom/document.c
+index 2fef41ba..e370c42f 100644
+--- a/ext/dom/document.c
++++ b/ext/dom/document.c
+@@ -919,7 +919,7 @@ PHP_FUNCTION(dom_document_create_element)
+ 		RETURN_FALSE;
+ 	}
+ 
+-	node = xmlNewDocNode(docp, NULL, name, value);
++	node = xmlNewDocNode(docp, NULL, (const xmlChar *) name, (const xmlChar *) value);
+ 	if (!node) {
+ 		RETURN_FALSE;
+ 	}
+@@ -1132,7 +1132,7 @@ PHP_FUNCTION(dom_document_create_entity_reference)
+ 		RETURN_FALSE;
+ 	}
+ 
+-	node = xmlNewReference(docp, name);
++	node = xmlNewReference(docp, (const xmlChar *) name);
+ 	if (!node) {
+ 		RETURN_FALSE;
+ 	}
+@@ -1248,9 +1248,9 @@ PHP_FUNCTION(dom_document_create_element_ns)
+ 
+ 	if (errorcode == 0) {
+ 		if (xmlValidateName((xmlChar *) localname, 0) == 0) {
+-			nodep = xmlNewDocNode (docp, NULL, localname, value);
++			nodep = xmlNewDocNode (docp, NULL, (const xmlChar *) localname, (const xmlChar *) value);
+ 			if (nodep != NULL && uri != NULL) {
+-				nsptr = xmlSearchNsByHref (nodep->doc, nodep, uri);
++				nsptr = xmlSearchNsByHref (nodep->doc, nodep, (const xmlChar *) uri);
+ 				if (nsptr == NULL) {
+ 					nsptr = dom_get_ns(nodep, uri, &errorcode, prefix);
+ 				}
+@@ -1312,9 +1312,9 @@ PHP_FUNCTION(dom_document_create_attribute_ns)
+ 		errorcode = dom_check_qname(name, &localname, &prefix, uri_len, name_len);
+ 		if (errorcode == 0) {
+ 			if (xmlValidateName((xmlChar *) localname, 0) == 0) {
+-				nodep = (xmlNodePtr) xmlNewDocProp(docp, localname, NULL);
++				nodep = (xmlNodePtr) xmlNewDocProp(docp, (const xmlChar *) localname, NULL);
+ 				if (nodep != NULL && uri_len > 0) {
+-					nsptr = xmlSearchNsByHref (nodep->doc, root, uri);
++					nsptr = xmlSearchNsByHref (nodep->doc, root, (const xmlChar *) uri);
+ 					if (nsptr == NULL) {
+ 						nsptr = dom_get_ns(root, uri, &errorcode, prefix);
+ 					}
+@@ -1465,7 +1465,7 @@ PHP_METHOD(domdocument, __construct)
+ 	}
+ 
+ 	zend_restore_error_handling(&error_handling TSRMLS_CC);
+-	docp = xmlNewDoc(version);
++	docp = xmlNewDoc((const xmlChar *) version);
+ 
+ 	if (!docp) {
+ 		php_dom_throw_error(INVALID_STATE_ERR, 1 TSRMLS_CC);
+@@ -1473,7 +1473,7 @@ PHP_METHOD(domdocument, __construct)
+ 	}
+ 
+ 	if (encoding_len > 0) {
+-		docp->encoding = (const xmlChar*)xmlStrdup(encoding);
++		docp->encoding = (const xmlChar*)xmlStrdup((const xmlChar *) encoding);
+ 	}
+ 
+ 	intern = (dom_object *)zend_object_store_get_object(id TSRMLS_CC);
+@@ -1503,8 +1503,8 @@ char *_dom_get_valid_file_path(char *source, char *resolved_path, int resolved_p
+ 	int isFileUri = 0;
+ 
+ 	uri = xmlCreateURI();
+-	escsource = xmlURIEscapeStr(source, ":");
+-	xmlParseURIReference(uri, escsource);
++	escsource = xmlURIEscapeStr((const xmlChar *) source, (const xmlChar *) ":");
++	xmlParseURIReference(uri, (const char *) escsource);
+ 	xmlFree(escsource);
+ 
+ 	if (uri->scheme != NULL) {
+@@ -1656,7 +1656,7 @@ static xmlDocPtr dom_document_parser(zval *id, int mode, char *source, int sourc
+ 		}
+ 		/* If loading from memory, set the base reference uri for the document */
+ 		if (ret && ret->URL == NULL && ctxt->directory != NULL) {
+-			ret->URL = xmlStrdup(ctxt->directory);
++			ret->URL = xmlStrdup((const xmlChar *) ctxt->directory);
+ 		}
+ 	} else {
+ 		ret = NULL;
+@@ -1842,7 +1842,7 @@ PHP_FUNCTION(dom_document_savexml)
+ 			xmlBufferFree(buf);
+ 			RETURN_FALSE;
+ 		}
+-		RETVAL_STRING(mem, 1);
++		RETVAL_STRING((const char *) mem, 1);
+ 		xmlBufferFree(buf);
+ 	} else {
+ 		if (options & LIBXML_SAVE_NOEMPTYTAG) {
+@@ -1857,7 +1857,7 @@ PHP_FUNCTION(dom_document_savexml)
+ 		if (!size) {
+ 			RETURN_FALSE;
+ 		}
+-		RETVAL_STRINGL(mem, size, 1);
++		RETVAL_STRINGL((const char *) mem, size, 1);
+ 		xmlFree(mem);
+ 	}
+ }
+@@ -2210,7 +2210,7 @@ static void dom_load_html(INTERNAL_FUNCTION_PARAMETERS, int mode) /* {{{ */
+ 		}
+ 		ctxt = htmlCreateFileParserCtxt(source, NULL);
+ 	} else {
+-		source_len = xmlStrlen(source);
++		source_len = xmlStrlen((const xmlChar *) source);
+ 		ctxt = htmlCreateMemoryParserCtxt(source, source_len);
+ 	}
+ 
+diff --git a/ext/dom/documentfragment.c b/ext/dom/documentfragment.c
+index d155129f..ed5a4fd7 100644
+--- a/ext/dom/documentfragment.c
++++ b/ext/dom/documentfragment.c
+@@ -141,7 +141,7 @@ PHP_METHOD(domdocumentfragment, appendXML) {
+ 
+ 	if (data) {
+ 		PHP_LIBXML_SANITIZE_GLOBALS(parse);
+-		err = xmlParseBalancedChunkMemory(nodep->doc, NULL, NULL, 0, data, &lst);
++		err = xmlParseBalancedChunkMemory(nodep->doc, NULL, NULL, 0, (const xmlChar *) data, &lst);
+ 		PHP_LIBXML_RESTORE_GLOBALS(parse);
+ 		if (err != 0) {
+ 			RETURN_FALSE;
+diff --git a/ext/dom/dom_iterators.c b/ext/dom/dom_iterators.c
+index fa7cc5e0..2f736247 100644
+--- a/ext/dom/dom_iterators.c
++++ b/ext/dom/dom_iterators.c
+@@ -190,7 +190,7 @@ static int php_dom_iterator_current_key(zend_object_iterator *iter, char **str_k
+ 		}
+ 
+ 		namelen = xmlStrlen(curnode->name);
+-		*str_key = estrndup(curnode->name, namelen);
++		*str_key = estrndup((const char *) curnode->name, namelen);
+ 		*str_key_len = namelen + 1;
+ 		return HASH_KEY_IS_STRING;
+ 	}
+@@ -250,7 +250,7 @@ static void php_dom_iterator_move_forward(zend_object_iterator *iter TSRMLS_DC)
+ 					} else {
+ 						goto err;
+ 					}
+-					curnode = dom_get_elements_by_tag_name_ns_raw(basenode, objmap->ns, objmap->local, &previndex, iter->index);
++					curnode = dom_get_elements_by_tag_name_ns_raw(basenode, (char *) objmap->ns, (char *) objmap->local, &previndex, iter->index);
+ 				}
+ 			}
+ 		} else {
+@@ -330,7 +330,7 @@ zend_object_iterator *php_dom_get_iterator(zend_class_entry *ce, zval *object, i
+ 					} else {
+ 						nodep = nodep->children;
+ 					}
+-					curnode = dom_get_elements_by_tag_name_ns_raw(nodep, objmap->ns, objmap->local, &curindex, 0);
++					curnode = dom_get_elements_by_tag_name_ns_raw(nodep, (char *) objmap->ns, (char *) objmap->local, &curindex, 0);
+ 				}
+ 			}
+ 		} else {
+diff --git a/ext/dom/domimplementation.c b/ext/dom/domimplementation.c
+index 3893c4a0..2a301b36 100644
+--- a/ext/dom/domimplementation.c
++++ b/ext/dom/domimplementation.c
+@@ -107,9 +107,9 @@ PHP_METHOD(domimplementation, createDocumentType)
+ 	}
+ 
+ 	if (publicid_len > 0)
+-		pch1 = publicid;
++		pch1 = (xmlChar *) publicid;
+ 	if (systemid_len > 0)
+-		pch2 = systemid;
++		pch2 = (xmlChar *) systemid;
+ 
+ 	if (strstr(name, "%00")) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "URI must not contain percent-encoded NUL bytes");
+@@ -118,7 +118,7 @@ PHP_METHOD(domimplementation, createDocumentType)
+ 
+ 	uri = xmlParseURI(name);
+ 	if (uri != NULL && uri->opaque != NULL) {
+-		localname = xmlStrdup(uri->opaque);
++		localname = xmlStrdup((const xmlChar *) uri->opaque);
+ 		if (xmlStrchr(localname, (xmlChar) ':') != NULL) {
+ 			php_dom_throw_error(NAMESPACE_ERR, 1 TSRMLS_CC);
+ 			xmlFreeURI(uri);
+@@ -126,7 +126,7 @@ PHP_METHOD(domimplementation, createDocumentType)
+ 			RETURN_FALSE;
+ 		}
+ 	} else {
+-		localname = xmlStrdup(name);
++		localname = xmlStrdup((const xmlChar *) name);
+ 	}
+ 
+ 	/* TODO: Test that localname has no invalid chars 
+@@ -185,7 +185,7 @@ PHP_METHOD(domimplementation, createDocument)
+ 
+ 	if (name_len > 0) {
+ 		errorcode = dom_check_qname(name, &localname, &prefix, 1, name_len);
+-		if (errorcode == 0 && uri_len > 0 && ((nsptr = xmlNewNs(NULL, uri, prefix)) == NULL)) {
++		if (errorcode == 0 && uri_len > 0 && ((nsptr = xmlNewNs(NULL, (const xmlChar *) uri, (const xmlChar *) prefix)) == NULL)) {
+ 			errorcode = NAMESPACE_ERR;
+ 		}
+ 	}
+@@ -220,7 +220,7 @@ PHP_METHOD(domimplementation, createDocument)
+ 	}
+ 
+ 	if (localname != NULL) {
+-		nodep = xmlNewDocNode (docp, nsptr, localname, NULL);
++		nodep = xmlNewDocNode (docp, nsptr, (const xmlChar *) localname, NULL);
+ 		if (!nodep) {
+ 			if (doctype != NULL) {
+ 				docp->intSubset = NULL;
+diff --git a/ext/dom/element.c b/ext/dom/element.c
+index b570471b..19a7e08b 100644
+--- a/ext/dom/element.c
++++ b/ext/dom/element.c
+@@ -200,7 +200,7 @@ PHP_METHOD(domelement, __construct)
+ 		}
+ 	} else {
+ 	    /* If you don't pass a namespace uri, then you can't set a prefix */
+-	    localname = xmlSplitQName2((xmlChar *)name, (xmlChar **) &prefix);
++	    localname = (char *) xmlSplitQName2((const xmlChar *)name, (xmlChar **) &prefix);
+ 	    if (prefix != NULL) {
+ 			xmlFree(localname);
+ 			xmlFree(prefix);
+diff --git a/ext/dom/entity.c b/ext/dom/entity.c
+index 803bb70e..b9a5d99b 100644
+--- a/ext/dom/entity.c
++++ b/ext/dom/entity.c
+@@ -116,7 +116,7 @@ int dom_entity_notation_name_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 	if (nodep->etype != XML_EXTERNAL_GENERAL_UNPARSED_ENTITY) {
+ 		ZVAL_NULL(*retval);
+ 	} else {
+-		content = xmlNodeGetContent((xmlNodePtr) nodep);
++		content = (char *) xmlNodeGetContent((xmlNodePtr) nodep);
+ 		ZVAL_STRING(*retval, content, 1);
+ 		xmlFree(content);
+ 	}
+diff --git a/ext/dom/entityreference.c b/ext/dom/entityreference.c
+index f2fe3945..f16d9206 100644
+--- a/ext/dom/entityreference.c
++++ b/ext/dom/entityreference.c
+@@ -70,7 +70,7 @@ PHP_METHOD(domentityreference, __construct)
+ 		RETURN_FALSE;
+ 	}
+ 
+-	node = xmlNewReference(NULL, name);
++	node = xmlNewReference(NULL, (const xmlChar *) name);
+ 
+ 	if (!node) {
+ 		php_dom_throw_error(INVALID_STATE_ERR, 1 TSRMLS_CC);
+diff --git a/ext/dom/namednodemap.c b/ext/dom/namednodemap.c
+index d3c8cee5..98a33917 100644
+--- a/ext/dom/namednodemap.c
++++ b/ext/dom/namednodemap.c
+@@ -149,9 +149,9 @@ PHP_FUNCTION(dom_namednodemap_get_named_item)
+ 			objmap->nodetype == XML_ENTITY_NODE) {
+ 			if (objmap->ht) {
+ 				if (objmap->nodetype == XML_ENTITY_NODE) {
+-					itemnode = (xmlNodePtr)xmlHashLookup(objmap->ht, named);
++					itemnode = (xmlNodePtr)xmlHashLookup(objmap->ht, (const xmlChar *) named);
+ 				} else {
+-					notep = (xmlNotation *)xmlHashLookup(objmap->ht, named);
++					notep = (xmlNotation *)xmlHashLookup(objmap->ht, (const xmlChar *) named);
+ 					if (notep) {
+ 						itemnode = create_notation(notep->name, notep->PublicID, notep->SystemID);
+ 					}
+@@ -160,7 +160,7 @@ PHP_FUNCTION(dom_namednodemap_get_named_item)
+ 		} else {
+ 			nodep = dom_object_get_node(objmap->baseobj);
+ 			if (nodep) {
+-				itemnode = (xmlNodePtr)xmlHasProp(nodep, named);
++				itemnode = (xmlNodePtr)xmlHasProp(nodep, (const xmlChar *) named);
+ 			}
+ 		}
+ 	}
+@@ -281,9 +281,9 @@ PHP_FUNCTION(dom_namednodemap_get_named_item_ns)
+ 			objmap->nodetype == XML_ENTITY_NODE) {
+ 			if (objmap->ht) {
+ 				if (objmap->nodetype == XML_ENTITY_NODE) {
+-					itemnode = (xmlNodePtr)xmlHashLookup(objmap->ht, named);
++					itemnode = (xmlNodePtr)xmlHashLookup(objmap->ht, (const xmlChar *) named);
+ 				} else {
+-					notep = (xmlNotation *)xmlHashLookup(objmap->ht, named);
++					notep = (xmlNotation *)xmlHashLookup(objmap->ht, (const xmlChar *) named);
+ 					if (notep) {
+ 						itemnode = create_notation(notep->name, notep->PublicID, notep->SystemID);
+ 					}
+@@ -292,7 +292,7 @@ PHP_FUNCTION(dom_namednodemap_get_named_item_ns)
+ 		} else {
+ 			nodep = dom_object_get_node(objmap->baseobj);
+ 			if (nodep) {
+-				itemnode = (xmlNodePtr)xmlHasNsProp(nodep, named, uri);
++				itemnode = (xmlNodePtr)xmlHasNsProp(nodep, (const xmlChar *) named, (const xmlChar *) uri);
+ 			}
+ 		}
+ 	}
+diff --git a/ext/dom/node.c b/ext/dom/node.c
+index ae74ea04..52fff095 100644
+--- a/ext/dom/node.c
++++ b/ext/dom/node.c
+@@ -216,9 +216,9 @@ int dom_node_node_name_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 			ns = nodep->ns;
+ 			if (ns != NULL && ns->prefix) {
+ 				qname = xmlStrdup(ns->prefix);
+-				qname = xmlStrcat(qname, ":");
++				qname = xmlStrcat(qname, (const xmlChar *) ":");
+ 				qname = xmlStrcat(qname, nodep->name);
+-				str = qname;
++				str = (char *) qname;
+ 			} else {
+ 				str = (char *) nodep->name;
+ 			}
+@@ -226,10 +226,10 @@ int dom_node_node_name_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 		case XML_NAMESPACE_DECL:
+ 			ns = nodep->ns;
+ 			if (ns != NULL && ns->prefix) {
+-				qname = xmlStrdup("xmlns");
+-				qname = xmlStrcat(qname, ":");
++				qname = xmlStrdup((const xmlChar *) "xmlns");
++				qname = xmlStrcat(qname, (const xmlChar *) ":");
+ 				qname = xmlStrcat(qname, nodep->name);
+-				str = qname;
++				str = (char *) qname;
+ 			} else {
+ 				str = (char *) nodep->name;
+ 			}
+@@ -305,10 +305,10 @@ int dom_node_node_value_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 		case XML_COMMENT_NODE:
+ 		case XML_CDATA_SECTION_NODE:
+ 		case XML_PI_NODE:
+-			str = xmlNodeGetContent(nodep);
++			str = (char *) xmlNodeGetContent(nodep);
+ 			break;
+ 		case XML_NAMESPACE_DECL:
+-			str = xmlNodeGetContent(nodep->children);
++			str = (char *) xmlNodeGetContent(nodep->children);
+ 			break;
+ 		default:
+ 			str = NULL;
+@@ -360,7 +360,7 @@ int dom_node_node_value_write(dom_object *obj, zval *newval TSRMLS_DC)
+ 				}
+ 				convert_to_string(newval);
+ 			}
+-			xmlNodeSetContentLen(nodep, Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
++			xmlNodeSetContentLen(nodep, (const xmlChar *) Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
+ 			if (newval == &value_copy) {
+ 				zval_dtor(newval);
+ 			}
+@@ -806,10 +806,10 @@ int dom_node_prefix_write(dom_object *obj, zval *newval TSRMLS_DC)
+ 			if (nsnode && nodep->ns != NULL && !xmlStrEqual(nodep->ns->prefix, (xmlChar *)prefix)) {
+ 				strURI = (char *) nodep->ns->href;
+ 				if (strURI == NULL || 
+-					(!strcmp (prefix, "xml") && strcmp(strURI, XML_XML_NAMESPACE)) ||
++					(!strcmp ((const char *) prefix, "xml") && strcmp((const char *) strURI, XML_XML_NAMESPACE)) ||
+ 					(nodep->type == XML_ATTRIBUTE_NODE && !strcmp (prefix, "xmlns") &&
+-					 strcmp (strURI, DOM_XMLNS_NAMESPACE)) ||
+-					(nodep->type == XML_ATTRIBUTE_NODE && !strcmp (nodep->name, "xmlns"))) {
++					 strcmp ((const char *) strURI, DOM_XMLNS_NAMESPACE)) ||
++					(nodep->type == XML_ATTRIBUTE_NODE && !strcmp ((const char *) nodep->name, "xmlns"))) {
+ 					ns = NULL;
+ 				} else {
+ 					curns = nsnode->nsDef;
+@@ -926,7 +926,7 @@ int dom_node_text_content_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 		return FAILURE;
+ 	}
+ 
+-	str = xmlNodeGetContent(nodep);
++	str = (char *) xmlNodeGetContent(nodep);
+ 
+ 	ALLOC_ZVAL(*retval);
+ 
+@@ -1627,7 +1627,7 @@ PHP_FUNCTION(dom_node_lookup_prefix)
+ 				lookupp =  nodep->parent;
+ 		} 
+ 
+-		if (lookupp != NULL && (nsptr = xmlSearchNsByHref(lookupp->doc, lookupp, uri))) {
++		if (lookupp != NULL && (nsptr = xmlSearchNsByHref(lookupp->doc, lookupp, (const xmlChar *) uri))) {
+ 			if (nsptr->prefix != NULL) {
+ 				RETURN_STRING((char *) nsptr->prefix, 1);
+ 			}
+@@ -1662,7 +1662,7 @@ PHP_FUNCTION(dom_node_is_default_namespace)
+ 
+ 	if (nodep && uri_len > 0) {
+ 		nsptr = xmlSearchNs(nodep->doc, nodep, NULL);
+-		if (nsptr && xmlStrEqual(nsptr->href, uri)) {
++		if (nsptr && xmlStrEqual(nsptr->href, (const xmlChar *) uri)) {
+ 			RETURN_TRUE;
+ 		}
+ 	}
+@@ -1696,7 +1696,7 @@ PHP_FUNCTION(dom_node_lookup_namespace_uri)
+ 		}
+ 	}
+ 
+-	nsptr = xmlSearchNs(nodep->doc, nodep, prefix);
++	nsptr = xmlSearchNs(nodep->doc, nodep, (const xmlChar *) prefix);
+ 	if (nsptr && nsptr->href != NULL) {
+ 		RETURN_STRING((char *) nsptr->href, 1);
+ 	}
+@@ -1788,7 +1788,7 @@ static void dom_canonicalization(INTERNAL_FUNCTION_PARAMETERS, int mode) /* {{{
+ 		if (nodep->type != XML_DOCUMENT_NODE) {
+ 			ctxp = xmlXPathNewContext(docp);
+ 			ctxp->node = nodep;
+-			xpathobjp = xmlXPathEvalExpression("(.//. | .//@* | .//namespace::*)", ctxp);
++			xpathobjp = xmlXPathEvalExpression((const xmlChar *) "(.//. | .//@* | .//namespace::*)", ctxp);
+ 			ctxp->node = NULL;
+ 			if (xpathobjp && xpathobjp->type == XPATH_NODESET) {
+ 				nodeset = xpathobjp->nodesetval;
+@@ -1829,14 +1829,14 @@ static void dom_canonicalization(INTERNAL_FUNCTION_PARAMETERS, int mode) /* {{{
+ 
+ 					if (zend_hash_get_current_key_ex(Z_ARRVAL_PP(tmp), 
+ 						&prefix, &prefix_key_len, &idx, 0, NULL) == HASH_KEY_IS_STRING) {
+-						xmlXPathRegisterNs(ctxp, prefix, Z_STRVAL_PP(tmpns));
++						xmlXPathRegisterNs(ctxp, (const xmlChar *) prefix, (const xmlChar *) Z_STRVAL_PP(tmpns));
+ 					}
+ 				}
+ 				zend_hash_move_forward(Z_ARRVAL_PP(tmp));
+ 			}
+ 		}
+ 
+-		xpathobjp = xmlXPathEvalExpression(xquery, ctxp);
++		xpathobjp = xmlXPathEvalExpression((const xmlChar *) xquery, ctxp);
+ 		ctxp->node = NULL;
+ 		if (xpathobjp && xpathobjp->type == XPATH_NODESET) {
+ 			nodeset = xpathobjp->nodesetval;
+@@ -1859,7 +1859,7 @@ static void dom_canonicalization(INTERNAL_FUNCTION_PARAMETERS, int mode) /* {{{
+ 				sizeof(xmlChar *), 0);
+ 			while (zend_hash_get_current_data(Z_ARRVAL_P(ns_prefixes), (void **)&tmpns) == SUCCESS) {
+ 				if (Z_TYPE_PP(tmpns) == IS_STRING) {
+-					inclusive_ns_prefixes[nscount++] = Z_STRVAL_PP(tmpns);
++					inclusive_ns_prefixes[nscount++] = (xmlChar *) Z_STRVAL_PP(tmpns);
+ 				}
+ 				zend_hash_move_forward(Z_ARRVAL_P(ns_prefixes));
+ 			}
+@@ -1950,7 +1950,7 @@ PHP_METHOD(domnode, getNodePath)
+ 	
+ 	DOM_GET_THIS_OBJ(nodep, id, xmlNodePtr, intern);
+ 
+-	value = xmlGetNodePath(nodep);
++	value = (char *) xmlGetNodePath(nodep);
+ 	if (value == NULL) {
+ 		RETURN_NULL();
+ 	} else {
+diff --git a/ext/dom/nodelist.c b/ext/dom/nodelist.c
+index 1a0c8111..18658088 100644
+--- a/ext/dom/nodelist.c
++++ b/ext/dom/nodelist.c
+@@ -84,7 +84,7 @@ int dom_nodelist_length_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 						} else {
+ 							nodep = nodep->children;
+ 						}
+-						curnode = dom_get_elements_by_tag_name_ns_raw(nodep, objmap->ns, objmap->local, &count, -1);
++						curnode = dom_get_elements_by_tag_name_ns_raw(nodep, (char *) objmap->ns, (char *) objmap->local, &count, -1);
+ 					}
+ 				}
+ 			}
+@@ -155,7 +155,7 @@ PHP_FUNCTION(dom_nodelist_item)
+ 							} else {
+ 								nodep = nodep->children;
+ 							}
+-							itemnode = dom_get_elements_by_tag_name_ns_raw(nodep, objmap->ns, objmap->local, &count, index);
++							itemnode = dom_get_elements_by_tag_name_ns_raw(nodep, (char *) objmap->ns, (char *) objmap->local, &count, index);
+ 						}
+ 					}
+ 				}
+diff --git a/ext/dom/processinginstruction.c b/ext/dom/processinginstruction.c
+index 5a415efc..90f77fe0 100644
+--- a/ext/dom/processinginstruction.c
++++ b/ext/dom/processinginstruction.c
+@@ -135,7 +135,7 @@ int dom_processinginstruction_data_read(dom_object *obj, zval **retval TSRMLS_DC
+ 
+ 	
+ 	if ((content = xmlNodeGetContent(nodep)) != NULL) {
+-		ZVAL_STRING(*retval, content, 1);
++		ZVAL_STRING(*retval, (const char *) content, 1);
+ 		xmlFree(content);
+ 	} else {
+ 		ZVAL_EMPTY_STRING(*retval);
+@@ -165,7 +165,7 @@ int dom_processinginstruction_data_write(dom_object *obj, zval *newval TSRMLS_DC
+ 		convert_to_string(newval);
+ 	}
+ 
+-	xmlNodeSetContentLen(nodep, Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
++	xmlNodeSetContentLen(nodep, (const xmlChar *) Z_STRVAL_P(newval), Z_STRLEN_P(newval) + 1);
+ 
+ 	if (newval == &value_copy) {
+ 		zval_dtor(newval);
+diff --git a/ext/dom/text.c b/ext/dom/text.c
+index 212d0408..1140f10d 100644
+--- a/ext/dom/text.c
++++ b/ext/dom/text.c
+@@ -127,7 +127,7 @@ int dom_text_whole_text_read(dom_object *obj, zval **retval TSRMLS_DC)
+ 
+ 	ALLOC_ZVAL(*retval);
+ 	if (wholetext != NULL) {
+-		ZVAL_STRING(*retval, wholetext, 1);
++		ZVAL_STRING(*retval, (const char *) wholetext, 1);
+ 		xmlFree(wholetext);
+ 	} else {
+ 		ZVAL_EMPTY_STRING(*retval);
+diff --git a/ext/dom/xpath.c b/ext/dom/xpath.c
+index a7540ba3..e3dd6662 100644
+--- a/ext/dom/xpath.c
++++ b/ext/dom/xpath.c
+@@ -194,7 +194,7 @@ static void dom_xpath_ext_function_php(xmlXPathParserContextPtr ctxt, int nargs,
+ 		return; 
+ 	}
+ 	INIT_PZVAL(&handler);
+-	ZVAL_STRING(&handler, obj->stringval, 1);
++	ZVAL_STRING(&handler, (const char *) obj->stringval, 1);
+ 	xmlXPathFreeObject(obj);
+ 
+ 	fci.function_name = &handler;
+@@ -238,7 +238,7 @@ static void dom_xpath_ext_function_php(xmlXPathParserContextPtr ctxt, int nargs,
+ 				valuePush(ctxt, xmlXPathNewString((xmlChar *)""));
+ 			} else {
+ 				convert_to_string_ex(&retval);
+-				valuePush(ctxt, xmlXPathNewString( Z_STRVAL_P(retval)));
++				valuePush(ctxt, xmlXPathNewString((const xmlChar *) Z_STRVAL_P(retval)));
+ 			}
+ 			zval_ptr_dtor(&retval);
+ 		}
+@@ -444,7 +444,7 @@ static void php_xpath_eval(INTERNAL_FUNCTION_PARAMETERS, int type) /* {{{ */
+     ctxp->namespaces = ns;
+     ctxp->nsNr = nsnbr;
+ 
+-	xpathobjp = xmlXPathEvalExpression(expr, ctxp);
++	xpathobjp = xmlXPathEvalExpression((const xmlChar *) expr, ctxp);
+ 	ctxp->node = NULL;
+ 
+ 	if (ns != NULL) {
+@@ -488,12 +488,12 @@ static void php_xpath_eval(INTERNAL_FUNCTION_PARAMETERS, int type) /* {{{ */
+ 						nsparent = node->_private;
+ 						curns = xmlNewNs(NULL, node->name, NULL);
+ 						if (node->children) {
+-							curns->prefix = xmlStrdup((char *) node->children);
++							curns->prefix = xmlStrdup((const xmlChar *) node->children);
+ 						}
+ 						if (node->children) {
+-							node = xmlNewDocNode(docp, NULL, (char *) node->children, node->name);
++							node = xmlNewDocNode(docp, NULL, (const xmlChar *) node->children, node->name);
+ 						} else {
+-							node = xmlNewDocNode(docp, NULL, "xmlns", node->name);
++							node = xmlNewDocNode(docp, NULL, (const xmlChar *) "xmlns", node->name);
+ 						}
+ 						node->type = XML_NAMESPACE_DECL;
+ 						node->parent = nsparent;
+@@ -518,7 +518,7 @@ static void php_xpath_eval(INTERNAL_FUNCTION_PARAMETERS, int type) /* {{{ */
+ 			break;
+ 
+ 		case XPATH_STRING:
+-			RETVAL_STRING(xpathobjp->stringval, 1);
++			RETVAL_STRING((const char *) xpathobjp->stringval, 1);
+ 			break;
+ 
+ 		default:
+diff --git a/ext/simplexml/simplexml.c b/ext/simplexml/simplexml.c
+index 487b82d6..40a67890 100644
+--- a/ext/simplexml/simplexml.c
++++ b/ext/simplexml/simplexml.c
+@@ -801,7 +801,7 @@ static int sxe_prop_dim_exists(zval *object, zval *member, int check_empty, zend
+ 				}
+ 			}
+ 			if (exists && check_empty == 1 &&
+-				(!attr->children || !attr->children->content || !attr->children->content[0] || !xmlStrcmp(attr->children->content, "0")) ) {
++				(!attr->children || !attr->children->content || !attr->children->content[0] || !xmlStrcmp(attr->children->content, (const xmlChar *) "0")) ) {
+ 				/* Attribute with no content in it's text node */
+ 				exists = 0;
+ 			}
+@@ -829,7 +829,7 @@ static int sxe_prop_dim_exists(zval *object, zval *member, int check_empty, zend
+ 				exists = 1;
+                                 if (check_empty == 1 &&
+ 					(!node->children || (node->children->type == XML_TEXT_NODE && !node->children->next &&
+-						(!node->children->content || !node->children->content[0] || !xmlStrcmp(node->children->content, "0")))) ) {
++						(!node->children->content || !node->children->content[0] || !xmlStrcmp(node->children->content, (const xmlChar *) "0")))) ) {
+ 					exists = 0;
+ 				}
+ 			}
+@@ -1411,7 +1411,7 @@ SXE_METHOD(asXML)
+ 
+ 	if (node) {
+ 		if (node->parent && (XML_DOCUMENT_NODE == node->parent->type)) {
+-			xmlDocDumpMemoryEnc((xmlDocPtr) sxe->document->ptr, &strval, &strval_len, ((xmlDocPtr) sxe->document->ptr)->encoding);
++			xmlDocDumpMemoryEnc((xmlDocPtr) sxe->document->ptr, &strval, &strval_len, (const char *) ((xmlDocPtr) sxe->document->ptr)->encoding);
+ 			RETVAL_STRINGL((char *)strval, strval_len, 1);
+ 			xmlFree(strval);
+ 		} else {
+@@ -1422,7 +1422,7 @@ SXE_METHOD(asXML)
+ 				RETURN_FALSE;
+ 			}
+ 
+-			xmlNodeDumpOutput(outbuf, (xmlDocPtr) sxe->document->ptr, node, 0, 0, ((xmlDocPtr) sxe->document->ptr)->encoding);
++			xmlNodeDumpOutput(outbuf, (xmlDocPtr) sxe->document->ptr, node, 0, 0, (const char *) ((xmlDocPtr) sxe->document->ptr)->encoding);
+ 			xmlOutputBufferFlush(outbuf);
+ #ifdef LIBXML2_NEW_BUFFER
+ 			RETVAL_STRINGL((char *)xmlOutputBufferGetContent(outbuf), xmlOutputBufferGetSize(outbuf), 1);
+diff --git a/ext/xml/compat.c b/ext/xml/compat.c
+index 56d3ad91..49fde37e 100644
+--- a/ext/xml/compat.c
++++ b/ext/xml/compat.c
+@@ -369,7 +369,7 @@ _external_entity_ref_handler(void *user, const xmlChar *names, int type, const x
+ 		return;
+ 	}
+ 
+-	parser->h_external_entity_ref(parser, names, "", sys_id, pub_id);
++	parser->h_external_entity_ref(parser, names, (const XML_Char *) "", sys_id, pub_id);
+ }
+ 
+ static xmlEntityPtr
+@@ -604,7 +604,7 @@ has been defined and none can be detected */
+ 	}
+ #endif
+ 
+-	error = xmlParseChunk(parser->parser, data, data_len, is_final);
++	error = xmlParseChunk(parser->parser, (const char *) data, data_len, is_final);
+ 	if (!error) {
+ 		return 1;
+ 	} else if (parser->parser->lastError.level > XML_ERR_WARNING ){
+@@ -730,7 +730,7 @@ PHPAPI const XML_Char *
+ XML_ErrorString(int code)
+ {
+ 	if (code < 0 || code >= (int)(sizeof(error_mapping) / sizeof(error_mapping[0]))) {
+-		return "Unknown";
++		return (const XML_Char *) "Unknown";
+ 	}
+ 	return error_mapping[code];
+ }
+@@ -765,7 +765,7 @@ XML_GetCurrentByteCount(XML_Parser parser)
+ 
+ PHPAPI const XML_Char *XML_ExpatVersion(void)
+ {
+-	return "1.0";
++	return (const XML_Char *) "1.0";
+ }
+ 
+ PHPAPI void
+diff --git a/ext/xml/xml.c b/ext/xml/xml.c
+index 11630d66..6841a093 100644
+--- a/ext/xml/xml.c
++++ b/ext/xml/xml.c
+@@ -292,7 +292,7 @@ static int le_xml_parser;
+ /* {{{ startup, shutdown and info functions */
+ static PHP_GINIT_FUNCTION(xml)
+ {
+-	xml_globals->default_encoding = "UTF-8";
++	xml_globals->default_encoding = (XML_Char *) "UTF-8";
+ }
+ 
+ static void *php_xml_malloc_wrapper(size_t sz)
+@@ -599,7 +599,7 @@ static xml_encoding *xml_get_encoding(const XML_Char *name)
+ 	xml_encoding *enc = &xml_encodings[0];
+ 
+ 	while (enc && enc->name) {
+-		if (strcasecmp(name, enc->name) == 0) {
++		if (strcasecmp((const char *) name, (const char *) enc->name) == 0) {
+ 			return enc;
+ 		}
+ 		enc++;
+@@ -759,7 +759,7 @@ static char *_xml_decode_tag(xml_parser *parser, const char *tag)
+ 	char *newstr;
+ 	int out_len;
+ 
+-	newstr = xml_utf8_decode(tag, strlen(tag), &out_len, parser->target_encoding);
++	newstr = xml_utf8_decode((const XML_Char *) tag, strlen(tag), &out_len, parser->target_encoding);
+ 
+ 	if (parser->case_folding) {
+ 		php_strtoupper(newstr, out_len);
+@@ -782,7 +782,7 @@ void _xml_startElementHandler(void *userData, const XML_Char *name, const XML_Ch
+ 	if (parser) {
+ 		parser->level++;
+ 
+-		tag_name = _xml_decode_tag(parser, name);
++		tag_name = _xml_decode_tag(parser, (const char *) name);
+ 
+ 		if (parser->startElementHandler) {
+ 			args[0] = _xml_resource_zval(parser->index);
+@@ -791,8 +791,8 @@ void _xml_startElementHandler(void *userData, const XML_Char *name, const XML_Ch
+ 			array_init(args[2]);
+ 
+ 			while (attributes && *attributes) {
+-				att = _xml_decode_tag(parser, attributes[0]);
+-				val = xml_utf8_decode(attributes[1], strlen(attributes[1]), &val_len, parser->target_encoding);
++				att = _xml_decode_tag(parser, (const char *) attributes[0]);
++				val = xml_utf8_decode(attributes[1], strlen((const char *) attributes[1]), &val_len, parser->target_encoding);
+ 
+ 				add_assoc_stringl(args[2], att, val, val_len, 0);
+ 
+@@ -831,8 +831,8 @@ void _xml_startElementHandler(void *userData, const XML_Char *name, const XML_Ch
+ 				attributes = (const XML_Char **) attrs;
+ 
+ 				while (attributes && *attributes) {
+-					att = _xml_decode_tag(parser, attributes[0]);
+-					val = xml_utf8_decode(attributes[1], strlen(attributes[1]), &val_len, parser->target_encoding);
++					att = _xml_decode_tag(parser, (const char *) attributes[0]);
++					val = xml_utf8_decode(attributes[1], strlen((const char *) attributes[1]), &val_len, parser->target_encoding);
+ 
+ 					add_assoc_stringl(atr,att,val,val_len,0);
+ 
+@@ -869,7 +869,7 @@ void _xml_endElementHandler(void *userData, const XML_Char *name)
+ 	if (parser) {
+ 		zval *retval, *args[2];
+ 
+-		tag_name = _xml_decode_tag(parser, name);
++		tag_name = _xml_decode_tag(parser, (const char *) name);
+ 
+ 		if (parser->endElementHandler) {
+ 			args[0] = _xml_resource_zval(parser->index);
+@@ -1193,11 +1193,11 @@ static void php_xml_parser_create_impl(INTERNAL_FUNCTION_PARAMETERS, int ns_supp
+ 			encoding = XML(default_encoding);
+ 			auto_detect = 1;
+ 		} else if (strcasecmp(encoding_param, "ISO-8859-1") == 0) {
+-			encoding = "ISO-8859-1";
++			encoding = (XML_Char *) "ISO-8859-1";
+ 		} else if (strcasecmp(encoding_param, "UTF-8") == 0) {
+-			encoding = "UTF-8";
++			encoding = (XML_Char *) "UTF-8";
+ 		} else if (strcasecmp(encoding_param, "US-ASCII") == 0) {
+-			encoding = "US-ASCII";
++			encoding = (XML_Char *) "US-ASCII";
+ 		} else {
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "unsupported source encoding \"%s\"", encoding_param);
+ 			RETURN_FALSE;
+@@ -1212,7 +1212,7 @@ static void php_xml_parser_create_impl(INTERNAL_FUNCTION_PARAMETERS, int ns_supp
+ 
+ 	parser = ecalloc(1, sizeof(xml_parser));
+ 	parser->parser = XML_ParserCreate_MM((auto_detect ? NULL : encoding),
+-                                         &php_xml_mem_hdlrs, ns_param);
++                                         &php_xml_mem_hdlrs, (const XML_Char *) ns_param);
+ 
+ 	parser->target_encoding = encoding;
+ 	parser->case_folding = 1;
+@@ -1457,7 +1457,7 @@ PHP_FUNCTION(xml_parse)
+ 	ZEND_FETCH_RESOURCE(parser,xml_parser *, &pind, -1, "XML Parser", le_xml_parser);
+ 
+ 	parser->isparsing = 1;
+-	ret = XML_Parse(parser->parser, data, data_len, isFinal);
++	ret = XML_Parse(parser->parser, (const XML_Char *) data, data_len, isFinal);
+ 	parser->isparsing = 0;
+ 	RETVAL_LONG(ret);
+ }
+@@ -1502,7 +1502,7 @@ PHP_FUNCTION(xml_parse_into_struct)
+ 	XML_SetCharacterDataHandler(parser->parser, _xml_characterDataHandler);
+ 
+ 	parser->isparsing = 1;
+-	ret = XML_Parse(parser->parser, data, data_len, 1);
++	ret = XML_Parse(parser->parser, (const XML_Char *) data, data_len, 1);
+ 	parser->isparsing = 0;
+ 
+ 	RETVAL_LONG(ret);
+@@ -1650,7 +1650,7 @@ PHP_FUNCTION(xml_parser_set_option)
+ 		case PHP_XML_OPTION_TARGET_ENCODING: {
+ 			xml_encoding *enc;
+ 			convert_to_string_ex(val);
+-			enc = xml_get_encoding(Z_STRVAL_PP(val));
++			enc = xml_get_encoding((const XML_Char *) Z_STRVAL_PP(val));
+ 			if (enc == NULL) {
+ 				php_error_docref(NULL TSRMLS_CC, E_WARNING, "Unsupported target encoding \"%s\"", Z_STRVAL_PP(val));
+ 				RETURN_FALSE;
+@@ -1685,7 +1685,7 @@ PHP_FUNCTION(xml_parser_get_option)
+ 			RETURN_LONG(parser->case_folding);
+ 			break;
+ 		case PHP_XML_OPTION_TARGET_ENCODING:
+-			RETURN_STRING(parser->target_encoding, 1);
++			RETURN_STRING((const char *) parser->target_encoding, 1);
+ 			break;
+ 		default:
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Unknown option");
+@@ -1709,11 +1709,11 @@ PHP_FUNCTION(utf8_encode)
+ 		return;
+ 	}
+ 
+-	encoded = xml_utf8_encode(arg, arg_len, &len, "ISO-8859-1");
++	encoded = (XML_Char *) xml_utf8_encode(arg, arg_len, &len, (const XML_Char *) "ISO-8859-1");
+ 	if (encoded == NULL) {
+ 		RETURN_FALSE;
+ 	}
+-	RETVAL_STRINGL(encoded, len, 0);
++	RETVAL_STRINGL((char *) encoded, len, 0);
+ }
+ /* }}} */
+ 
+@@ -1729,11 +1729,11 @@ PHP_FUNCTION(utf8_decode)
+ 		return;
+ 	}
+ 
+-	decoded = xml_utf8_decode(arg, arg_len, &len, "ISO-8859-1");
++	decoded = (XML_Char *) xml_utf8_decode((const XML_Char *) arg, arg_len, &len, (const XML_Char *) "ISO-8859-1");
+ 	if (decoded == NULL) {
+ 		RETURN_FALSE;
+ 	}
+-	RETVAL_STRINGL(decoded, len, 0);
++	RETVAL_STRINGL((char *) decoded, len, 0);
+ }
+ /* }}} */
+ 

@@ -1,0 +1,50 @@
+Description: Fix 64-bit stack smash in ODBC, UAF in curl_copy_handle, and 1-byte overflow in openssl_seal
+ - ext/odbc/php_odbc.c: pass SQLPOINTER to SQLParamData() instead of a 4-byte
+   int so 64-bit ODBC drivers cannot overwrite adjacent stack variables.
+ - ext/curl/interface.c: set CURLOPT_PASSWDDATA on dupch->cp instead of ch->cp
+   in curl_copy_handle() to prevent use-after-free after curl_close($dup).
+ - ext/openssl/openssl.c: allocate the missing +1 byte for the trailing NUL
+   in openssl_seal().
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/odbc/php_odbc.c
++++ b/ext/odbc/php_odbc.c
+@@ -1436,10 +1436,12 @@
+ 	result->fetched = 0;
+ 	if (rc == SQL_NEED_DATA) {
+ 		char buf[4096];
+-		int fp, nbytes;
++		SQLPOINTER fp_ptr = NULL;
++		int nbytes;
+ 		while (rc == SQL_NEED_DATA) {
+-			rc = SQLParamData(result->stmt, (void*)&fp);
++			rc = SQLParamData(result->stmt, &fp_ptr);
+ 			if (rc == SQL_NEED_DATA) {
++				int fp = (int)(zend_intptr_t)fp_ptr;
+ 				while ((nbytes = read(fp, &buf, 4096)) > 0) {
+ 					SQLPutData(result->stmt, (void*)&buf, nbytes);
+ 				}
+--- a/ext/curl/interface.c
++++ b/ext/curl/interface.c
+@@ -1657,7 +1657,7 @@
+ 	if (ch->handlers->passwd) {
+ 		zval_add_ref(&ch->handlers->passwd);
+ 		dupch->handlers->passwd = ch->handlers->passwd;
+-		curl_easy_setopt(ch->cp, CURLOPT_PASSWDDATA, (void *) dupch);
++		curl_easy_setopt(dupch->cp, CURLOPT_PASSWDDATA, (void *) dupch);
+ 	}
+ #endif
+ 	if (ch->handlers->write->func_name) {
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -4350,7 +4350,7 @@
+ 	iv = ivlen ? emalloc(ivlen + 1) : NULL;
+ #endif
+ 	/* allocate one byte extra to make room for \0 */
+-	buf = emalloc(data_len + EVP_CIPHER_CTX_block_size(&ctx));
++	buf = emalloc(data_len + EVP_CIPHER_CTX_block_size(&ctx) + 1);
+ 	EVP_CIPHER_CTX_cleanup(&ctx);
+ 
+ 	if (EVP_SealInit(&ctx, cipher, eks, eksl, NULL, pkeys, nkeys) <= 0 ||

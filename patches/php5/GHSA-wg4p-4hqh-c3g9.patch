@@ -1,0 +1,139 @@
+From: Niels Dossche <7771979+nielsdos@users.noreply.github.com>
+Date: Wed, 18 Dec 2024 18:44:05 +0100
+Subject: Fix GHSA-wg4p-4hqh-c3g9
+
+Origin: https://github.com/php/php-src/commit/0e715e71d945b68f8ccedd62c5960df747af6625
+Bug: https://github.com/php/php-src/security/advisories/GHSA-wg4p-4hqh-c3g9
+---
+ ext/xml/tests/toffset_bounds.phpt | 42 +++++++++++++++++++++++++++++++++++++++
+ ext/xml/xml.c                     | 14 ++++++++-----
+ 2 files changed, 51 insertions(+), 5 deletions(-)
+diff --git a/ext/xml/tests/toffset_bounds.phpt b/ext/xml/tests/toffset_bounds.phpt
+index e69de29..5a3fd22 100644
+--- a/ext/xml/tests/toffset_bounds.phpt
++++ b/ext/xml/tests/toffset_bounds.phpt
+@@ -0,0 +1,42 @@
++--TEST--
++XML_OPTION_SKIP_TAGSTART bounds
++--EXTENSIONS--
++xml
++--FILE--
++<?php
++$sample = "<?xml version=\"1.0\"?><test><child/></test>";
++$parser = xml_parser_create();
++xml_parser_set_option($parser, XML_OPTION_SKIP_TAGSTART, 100);
++$res = xml_parse_into_struct($parser,$sample,$vals,$index);
++var_dump($vals);
++?>
++--EXPECT--
++array(3) {
++  [0]=>
++  array(3) {
++    ["tag"]=>
++    string(0) ""
++    ["type"]=>
++    string(4) "open"
++    ["level"]=>
++    int(1)
++  }
++  [1]=>
++  array(3) {
++    ["tag"]=>
++    string(0) ""
++    ["type"]=>
++    string(8) "complete"
++    ["level"]=>
++    int(2)
++  }
++  [2]=>
++  array(3) {
++    ["tag"]=>
++    string(0) ""
++    ["type"]=>
++    string(5) "close"
++    ["level"]=>
++    int(1)
++  }
++}
+diff --git a/ext/xml/xml.c b/ext/xml/xml.c
+index 5c88a56..11630d6 100644
+--- a/ext/xml/xml.c
++++ b/ext/xml/xml.c
+@@ -66,6 +66,8 @@ ZEND_GET_MODULE(xml)
+ #endif /* COMPILE_DL_XML */
+ /* }}} */
+ 
++#define SKIP_TAGSTART(str) ((str) + (parser->toffset > strlen(str) ? strlen(str) : parser->toffset))
++
+ /* {{{ function prototypes */
+ PHP_MINIT_FUNCTION(xml);
+ PHP_MINFO_FUNCTION(xml);
+@@ -784,7 +786,7 @@ void _xml_startElementHandler(void *userData, const XML_Char *name, const XML_Ch
+ 
+ 		if (parser->startElementHandler) {
+ 			args[0] = _xml_resource_zval(parser->index);
+-			args[1] = _xml_string_zval(((char *) tag_name) + parser->toffset);
++			args[1] = _xml_string_zval(SKIP_TAGSTART((char *) tag_name));
+ 			MAKE_STD_ZVAL(args[2]);
+ 			array_init(args[2]);
+ 
+@@ -815,9 +817,11 @@ void _xml_startElementHandler(void *userData, const XML_Char *name, const XML_Ch
+ 				array_init(tag);
+ 				array_init(atr);
+ 
+-				_xml_add_to_info(parser,((char *) tag_name) + parser->toffset);
++				char *skipped_tag_name = SKIP_TAGSTART((char *) tag_name);
++
++				_xml_add_to_info(parser, skipped_tag_name);
+ 
+-				add_assoc_string(tag,"tag",((char *) tag_name) + parser->toffset,1); /* cast to avoid gcc-warning */
++				add_assoc_string(tag, "tag", skipped_tag_name, 1);
+ 				add_assoc_string(tag,"type","open",1);
+ 				add_assoc_long(tag,"level",parser->level);
+ 
+@@ -869,7 +873,7 @@ void _xml_endElementHandler(void *userData, const XML_Char *name)
+ 
+ 		if (parser->endElementHandler) {
+ 			args[0] = _xml_resource_zval(parser->index);
+-			args[1] = _xml_string_zval(((char *) tag_name) + parser->toffset);
++			args[1] = _xml_string_zval(SKIP_TAGSTART((char *) tag_name));
+ 
+ 			if ((retval = xml_call_handler(parser, parser->endElementHandler, parser->endElementPtr, 2, args))) {
+ 				zval_ptr_dtor(&retval);
+@@ -886,9 +890,11 @@ void _xml_endElementHandler(void *userData, const XML_Char *name)
+ 
+ 				array_init(tag);
+ 
+-				_xml_add_to_info(parser,((char *) tag_name) + parser->toffset);
++				char *skipped_tag_name = SKIP_TAGSTART((char *) tag_name);
+ 
+-				add_assoc_string(tag,"tag",((char *) tag_name) + parser->toffset,1); /* cast to avoid gcc-warning */
++				_xml_add_to_info(parser, skipped_tag_name);
++
++				add_assoc_string(tag, "tag", skipped_tag_name, 1);
+ 				add_assoc_string(tag,"type","close",1);
+ 				add_assoc_long(tag,"level",parser->level);
+ 
+@@ -989,9 +995,9 @@ void _xml_characterDataHandler(void *userData, const XML_Char *s, int len)
+ 
+ 						array_init(tag);
+ 
+-						_xml_add_to_info(parser,parser->ltags[parser->level-1] + parser->toffset);
++						_xml_add_to_info(parser,SKIP_TAGSTART(parser->ltags[parser->level-1]));
+ 
+-						add_assoc_string(tag,"tag",parser->ltags[parser->level-1] + parser->toffset,1);
++						add_assoc_string(tag,"tag",SKIP_TAGSTART(parser->ltags[parser->level-1]),1);
+ 						add_assoc_string(tag,"value",decoded_value,0);
+ 						add_assoc_string(tag,"type","cdata",1);
+ 						add_assoc_long(tag,"level",parser->level);
+@@ -1632,6 +1638,10 @@ PHP_FUNCTION(xml_parser_set_option)
+ 		case PHP_XML_OPTION_SKIP_TAGSTART:
+ 			convert_to_long_ex(val);
+ 			parser->toffset = Z_LVAL_PP(val);
++			if (parser->toffset < 0) {
++				php_error_docref(NULL TSRMLS_CC, E_NOTICE, "tagstart ignored, because it is out of range");
++				parser->toffset = 0;
++			}
+ 			break;
+ 		case PHP_XML_OPTION_SKIP_WHITE:
+ 			convert_to_long_ex(val);

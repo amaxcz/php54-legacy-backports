@@ -1,0 +1,47 @@
+Description: Fix two UAF/double-free bugs in igbinary PHP 5 unserializer
+ - In PS_SERIALIZER_DECODE_FUNC(igbinary), use zval_ptr_dtor(&z) instead of
+   unconditional zval_dtor(z); FREE_ZVAL(z) so session self-references do not
+   cause use-after-free or double-free.
+ - In igbinary_unserialize_array(), retain overwritten numeric object
+   properties in igsd->dtor_vars before zend_hash_update() to prevent dangling
+   references.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -629,8 +629,7 @@
+ 		}
+ 		zend_hash_move_forward_ex(tmp_hash, &tmp_hash_pos);
+ 	}
+-	zval_dtor(z);
+-	FREE_ZVAL(z);
++	zval_ptr_dtor(&z);
+ 
+ 	return SUCCESS;
+ }
+@@ -1971,13 +1970,19 @@
+ 			if (UNEXPECTED(object)) {
+ 				char id[32], *p;
+ 				int len;
++				zval **old_v = NULL;
+ 				p = smart_str_print_long(id + sizeof(id) - 1, (long)key_index);
+ 				len = id + sizeof(id) - 1 - p;
+-				/*if (zend_symtable_find(h, key, key_len + 1, (void **)&old_v) == SUCCESS) {
+-					var_push_dtor(var_hash, old_v);
+-				} */
++				if (zend_hash_find(h, p, len + 1, (void **)&old_v) == SUCCESS && old_v && *old_v) {
++					if (igsd->dtor_vars_count >= igsd->dtor_vars_capacity) {
++						size_t new_cap = igsd->dtor_vars_capacity ? igsd->dtor_vars_capacity * 2 : 16;
++						igsd->dtor_vars = (zval **)erealloc(igsd->dtor_vars, sizeof(zval *) * new_cap);
++						igsd->dtor_vars_capacity = new_cap;
++					}
++					Z_ADDREF_PP(old_v);
++					igsd->dtor_vars[igsd->dtor_vars_count++] = *old_v;
++				}
+ 				zend_hash_update(h, p, len + 1, &v, sizeof(v), NULL); /* See process_nested_data from ext/standard/var_unserializer.re */
+-			} else {
+ 				zend_hash_index_update(h, key_index, &v, sizeof(v), NULL);
+ 			}
+ 		}

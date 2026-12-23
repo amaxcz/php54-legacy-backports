@@ -1,0 +1,1735 @@
+Description: Deep audit fixes for APCu 4.0.11 (P0/P1/P2)
+ - apc_cache.c: pre-allocate slot in apc_cache_insert() before APC_LOCK to
+   prevent recursive expunge deadlock/UAF (P0-1); return NULL from make_slot()
+   if key copy fails (P0-2); wrap apc_cache_info/stat RLOCK sections in
+   zend_try/zend_catch (P0-3); always copy Bucket key bytes in PHP 5.4
+   my_copy_hashtable_ex() instead of storing per-request IS_INTERNED pointers
+   in SHM (P0-6); verify key.len == keylen before memcmp() in all 6 lookup
+   functions (P0-7); fix inverted ~IS_CONSTANT_TYPE_MASK in apc_cache_update()
+   (P0-8); guard NULL cache in exists/update/stat (P0-10); fix PHP 5.4
+   APC_COPY_OUT empty HashTable nTableMask/persistent and pDataPtr leak (P1-3);
+   check EG(exception), OOM free, and explicit NUL termination in
+   APC_SERIALIZER_NAME(php)/my_serialize_object() (P1-4); harden
+   apc.preload_path data_unserialize/apc_load_data (P1-8); fix dead else in
+   apc_cache_defense() and initialize key->owner (P2-1); check TTL and update
+   mtime only on success in apc_cache_update() (P2-2).
+ - apc_bin.c: copy zval header to stack instead of mutating SHM under RLOCK,
+   fix !cache->serializer path, and release lock on !ctxt.pool (P0-4);
+   zero-init ctxt, avoid leaking SHM pool per entry, fix failure NULL-deref
+   and stray HANDLE_UNBLOCK_INTERRUPTIONS(), validate offsets in
+   apc_unswizzle_bd() (P0-5); fix swizzled_ptrs alignment (replaces bd->size-2),
+   *ptr range check, and apc_swizzle_cb_t signature (P1-2).
+ - apc_iterator.c: wrap RLOCK sections in zend_try/zend_catch (P0-3); fix
+   == vs <= stack_idx checks in valid/current/key (P0-9); clean up resources
+   in apc_iterator_free() and re-construct, remove leaked Z_ADDREF_P(search),
+   re-resolve PCRE safely (P1-5); cap initial stack hint (P1-14); clear stack
+   and fix slot_idx/expiry/deleted list in fetch_deleted/totals (P2-4).
+ - php_apc.c: guard apcu_key_info() (P0-10); unblock interruptions in
+   IS_ARRAY branch of apc_store_helper() (P0-11); save bd->size before efree()
+   in dumpfile functions (P1-1); validate sizeof(apc_bd_t), copy input buffer,
+   close/free on error, and return real status in apcu_bin_load/loadfile
+   (P0-5); fix zval_dtor/key_copy/zend_hash_update in fetch/exists (P1-6); fix
+   OnUpdateRfc1867Freq empty check and percentage sign (P1-7); make Win64 buf
+   static (P1-12); bound MINFO serializer loop (P2-5); clamp negative ttl, use
+   unsigned math in inc/dec, reset apc_user_cache = NULL on MSHUTDOWN (P2-6).
+ - apc_rfc1867.c: fix prefix/key overflow, tracking_key reset, key_length+1,
+   size_t* bytes_processed, and percentage freq calculation (P1-7).
+ - apc_signal.c: align APC_CLEAR_SIGNAL macro, preserve SA_SIGINFO with |=
+   SA_RESETHAND, avoid free() in crash handler, restore previous handlers and
+   NULL prev on shutdown (P1-9).
+ - apc_lock_api.h, apc_lock.c: add atomic ops for APC_FCNTL_LOCK and use
+   mkstemp() with >= 0 check (P1-10); fix APC_SPIN_LOCK duplicate
+   apc_lock_init, volatile int state, and xchgl memory barrier (P1-13).
+ - apc_sma.c, apc_stack.c: cache sma->last locally (P1-11); use
+   sizeof(apc_word_t) and check stack capacity overflow (P1-14); fix
+   header->avail and mask length check (P2-3).
+ - apc_mmap.c, apc_shm.c: check mktemp()[0], add O_EXCL, use 0200 (P2-3).
+ - apc_pool.c, apc_serializer.h: init parent.used/owner and forward config
+   (P2-5).
+ - apc.c, config.m4: guard empty apc_substr(), fix POSIX = and $PHP_APCU_MMAP
+   (P2-6).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+--- a/apc.c	2016-04-20 13:38:56
++++ b/apc.c	2026-12-26 12:13:13
+@@ -178,6 +178,10 @@
+     char* substr;
+     int src_len = strlen(s);
+ 
++    if (src_len == 0) {
++        return apc_estrdup("" TSRMLS_CC);
++    }
++
+     /* bring start into range */
+     if (start < 0) {
+         start = 0;
+--- a/apc_bin.c	2016-04-20 13:38:56
++++ b/apc_bin.c	2026-12-26 12:13:13
+@@ -84,7 +84,7 @@
+ static void apc_bd_free(void *ptr TSRMLS_DC);
+ static void *apc_bd_alloc_ex(void *ptr_new, size_t size TSRMLS_DC);
+ 
+-typedef void (*apc_swizzle_cb_t)(apc_bd_t *bd, zend_llist *ll, void *ptr TSRMLS_DC);
++typedef void (*apc_swizzle_cb_t)(apc_bd_t *bd, apc_context_t *ctxt, zend_llist *ll, void *ptr TSRMLS_DC);
+ 
+ #if APC_BINDUMP_DEBUG
+ #define apc_swizzle_ptr(bd, ctxt, ll, ptr) _apc_swizzle_ptr(bd, ctxt, ll, (void*)ptr, __FILE__, __LINE__ TSRMLS_CC)
+@@ -154,8 +154,8 @@
+             printf("[%06d] apc_swizzle_ptr: %x -> %x ", zend_llist_count(ll), ptr, *ptr);
+             printf(" in %s on line %d \n", file, line);
+ #endif
+-        } else if((size_t)ptr > bd->size) {
+-            apc_error("pointer to be swizzled is not within allowed memory range! (%x < %x < %x) in %s on %d" TSRMLS_CC, (ptrdiff_t)bd, *ptr, ((ptrdiff_t)bd + bd->size), file, line); \
++        } else if((size_t)*ptr > bd->size) {
++            apc_error("pointer to be swizzled is not within allowed memory range! (%p < %p < %p) in %s on %d" TSRMLS_CC, (void*)bd, *ptr, (void*)((unsigned char*)bd + bd->size), file, line);
+             return;
+         }
+     }
+@@ -171,10 +171,10 @@
+         bp_prev = bp;
+         bp = &(*bp)->pListNext;
+         if(is_ptr) {
+-            swizzle_cb(bd, ll, *(void**)(*bp_prev)->pData TSRMLS_CC);
++            swizzle_cb(bd, ctxt, ll, *(void**)(*bp_prev)->pData TSRMLS_CC);
+             apc_swizzle_ptr(bd, ctxt, ll, (*bp_prev)->pData);
+         } else {
+-            swizzle_cb(bd, ll, (void**)(*bp_prev)->pData TSRMLS_CC);
++            swizzle_cb(bd, ctxt, ll, (void**)(*bp_prev)->pData TSRMLS_CC);
+         }
+ #ifdef ZEND_ENGINE_2_4
+         if ((*bp_prev)->nKeyLength) {
+@@ -275,11 +275,16 @@
+     SWIZZLE(bd, bd->entries);
+ 
+     if(count > 0) {
+-        bd = erealloc(bd, bd->size + (count * sizeof(void**)));
++        size_t offset = (bd->size + sizeof(void**) - 1) & ~(sizeof(void**) - 1);
++        size_t new_size = offset + (size_t)count * sizeof(void**) + 1;
++        bd = erealloc(bd, new_size);
++        if (offset > bd->size) {
++            memset((unsigned char *)bd + bd->size, 0, offset - bd->size);
++        }
+         bd->num_swizzled_ptrs = count;
+-        bd->swizzled_ptrs = (void***)((unsigned char *)bd + bd->size -2);   /* extra -1 for null termination */
+-        bd->size += count * sizeof(void**);
+-        memcpy(bd->swizzled_ptrs, ptr_list, count * sizeof(void**));
++        bd->swizzled_ptrs = (void***)((unsigned char *)bd + offset);
++        bd->size = (unsigned int)new_size;
++        memcpy(bd->swizzled_ptrs, ptr_list, (size_t)count * sizeof(void**));
+         SWIZZLE(bd, bd->swizzled_ptrs);
+     } else {
+         bd->num_swizzled_ptrs = 0;
+@@ -312,7 +317,13 @@
+     PHP_MD5_CTX context;
+     register php_uint32 crc;
+     php_uint32 crc_orig;
++    size_t entries_off;
++    size_t swizzled_off;
+ 
++    if (!bd || bd->size < sizeof(apc_bd_t) || bd->num_swizzled_ptrs < 0) {
++        return -1;
++    }
++
+     /* Verify the md5 or crc32 before we unswizzle */
+     memmove(md5_orig, bd->md5, 16);
+     memset(bd->md5, 0, 16);
+@@ -324,6 +335,8 @@
+         PHP_MD5Update(&context, (const unsigned char*)bd, bd->size);
+         PHP_MD5Final(digest, &context);
+         if(memcmp(md5_orig, digest, 16)) {
++            memcpy(bd->md5, md5_orig, 16);
++            bd->crc = crc_orig;
+             apc_error("MD5 checksum of binary dump failed." TSRMLS_CC);
+             return -1;
+         }
+@@ -331,6 +344,8 @@
+     if(flags & APC_BIN_VERIFY_CRC32) {
+         crc = apc_crc32((unsigned char*)bd, bd->size);
+         if(crc_orig != crc) {
++            memcpy(bd->md5, md5_orig, 16);
++            bd->crc = crc_orig;
+             apc_error("CRC32 checksum of binary dump failed." TSRMLS_CC);
+             return -1;
+         }
+@@ -338,13 +353,40 @@
+     memcpy(bd->md5, md5_orig, 16); /* add back md5 checksum */
+     bd->crc = crc_orig;
+ 
++    entries_off = (size_t)bd->entries;
++    if (bd->num_entries > 0 &&
++        (entries_off < sizeof(apc_bd_t) || entries_off >= bd->size ||
++         (size_t)bd->num_entries > (bd->size - entries_off) / sizeof(apc_bd_entry_t))) {
++        apc_error("Invalid entries offset in binary dump." TSRMLS_CC);
++        return -1;
++    }
++    swizzled_off = (size_t)bd->swizzled_ptrs;
++    if (bd->num_swizzled_ptrs > 0 &&
++        (swizzled_off < sizeof(apc_bd_t) || swizzled_off >= bd->size ||
++         (size_t)bd->num_swizzled_ptrs > (bd->size - swizzled_off) / sizeof(void**))) {
++        apc_error("Invalid swizzled_ptrs offset in binary dump." TSRMLS_CC);
++        return -1;
++    }
++
+     UNSWIZZLE(bd, bd->entries);
+-    UNSWIZZLE(bd, bd->swizzled_ptrs);
+-    for(i=0; i < bd->num_swizzled_ptrs; i++) {
+-        if(bd->swizzled_ptrs[i]) {
+-            UNSWIZZLE(bd, bd->swizzled_ptrs[i]);
+-            if(*bd->swizzled_ptrs[i] && (*bd->swizzled_ptrs[i] < (void*)bd)) {
+-                UNSWIZZLE(bd, *bd->swizzled_ptrs[i]);
++    if (bd->num_swizzled_ptrs > 0) {
++        UNSWIZZLE(bd, bd->swizzled_ptrs);
++        for(i=0; i < (unsigned int)bd->num_swizzled_ptrs; i++) {
++            size_t slot_off = (size_t)bd->swizzled_ptrs[i];
++            if (slot_off) {
++                if (slot_off < sizeof(apc_bd_t) || slot_off > bd->size - sizeof(void*)) {
++                    apc_error("Invalid swizzled pointer offset in binary dump." TSRMLS_CC);
++                    return -1;
++                }
++                UNSWIZZLE(bd, bd->swizzled_ptrs[i]);
++                if(*bd->swizzled_ptrs[i] && (*bd->swizzled_ptrs[i] < (void*)bd)) {
++                    size_t target_off = (size_t)*bd->swizzled_ptrs[i];
++                    if (target_off < sizeof(apc_bd_t) || target_off >= bd->size) {
++                        apc_error("Invalid swizzled target offset in binary dump." TSRMLS_CC);
++                        return -1;
++                    }
++                    UNSWIZZLE(bd, *bd->swizzled_ptrs[i]);
++                }
+             }
+         }
+     }
+@@ -413,7 +455,16 @@
+ 
+ 	ctxt.serializer = cache->serializer;
+     ctxt.pool = apc_pool_create(APC_UNPOOL, apc_bd_alloc, apc_bd_free, NULL, NULL TSRMLS_CC);  /* ideally the pool wouldn't be alloc'd as part of this */
+-    if (!ctxt.pool) { /* TODO need to cleanup */
++    if (!ctxt.pool) {
++        APC_RUNLOCK(cache->header);
++        zend_llist_destroy(&ll);
++        zend_hash_destroy(&APCG(apc_bd_alloc_list));
++        if (user_vars) {
++            zend_hash_destroy(user_vars);
++            efree(user_vars);
++        }
++        efree(pool_ptr);
++        efree(bd);
+         apc_warning("Unable to allocate memory for pool." TSRMLS_CC);
+         return NULL;
+     }
+@@ -438,26 +489,43 @@
+ 
+                 if ((Z_TYPE_P(sp->value->val) == IS_ARRAY && cache->serializer)
+                         || Z_TYPE_P(sp->value->val) == IS_OBJECT) {
+-                    /* avoiding hash copy, hack */
+-                    uint type = Z_TYPE_P(sp->value->val);
+-                    Z_TYPE_P(sp->value->val) = IS_STRING;
+-                    ep->val.val = apc_copy_zval(NULL, sp->value->val, &ctxt TSRMLS_CC);
+-					
+-                    Z_TYPE_P(ep->val.val) = IS_OBJECT;
+-                    sp->value->val->type = type;
++                    /* copy header to stack instead of mutating SHM under RLOCK */
++                    zval tmp_zv = *sp->value->val;
++                    Z_TYPE(tmp_zv) = IS_STRING;
++                    ep->val.val = apc_copy_zval(NULL, &tmp_zv, &ctxt TSRMLS_CC);
++                    if (ep->val.val) {
++                        Z_TYPE_P(ep->val.val) = IS_OBJECT;
++                    }
+                 } else if (Z_TYPE_P(sp->value->val) == IS_ARRAY && !cache->serializer) {
+-                    /* this is a little complicated, we have to unserialize it first, then serialize it again */
+-                    zval *garbage;
+-                    ctxt.copy = APC_COPY_OUT;
+-                    garbage = apc_copy_zval(NULL, sp->value->val, &ctxt TSRMLS_CC);
+-                    ctxt.copy = APC_COPY_IN;
+-                    ep->val.val = apc_copy_zval(NULL, garbage, &ctxt TSRMLS_CC);
+-                    ep->val.val->type = IS_OBJECT;
+-                    /* a memleak can not be avoided: zval_ptr_dtor(&garbage); */
++                    /* copy out into local temp context, serialize with php serializer, copy string into bd */
++                    apc_context_t tmp_ctxt = {0,};
++                    zval *garbage = NULL;
++                    unsigned char *ser_buf = NULL;
++                    size_t ser_len = 0;
++                    if (apc_cache_make_context(cache, &tmp_ctxt, APC_CONTEXT_NOSHARE, APC_UNPOOL, APC_COPY_OUT, 0 TSRMLS_CC)) {
++                        garbage = apc_copy_zval(NULL, sp->value->val, &tmp_ctxt TSRMLS_CC);
++                        if (garbage && APC_SERIALIZER_NAME(php)(&ser_buf, &ser_len, garbage, NULL TSRMLS_CC)) {
++                            zval ser_zv;
++                            INIT_ZVAL(ser_zv);
++                            ZVAL_STRINGL(&ser_zv, (char*)ser_buf, ser_len, 0);
++                            ep->val.val = apc_copy_zval(NULL, &ser_zv, &ctxt TSRMLS_CC);
++                            if (ep->val.val) {
++                                Z_TYPE_P(ep->val.val) = IS_OBJECT;
++                            }
++                            efree(ser_buf);
++                        }
++                        if (garbage) {
++                            zval_ptr_dtor(&garbage);
++                        }
++                        apc_cache_destroy_context(&tmp_ctxt TSRMLS_CC);
++                    }
+                     ctxt.copy = APC_COPY_OTHER;
+                 } else {
+                     ep->val.val = apc_copy_zval(NULL, sp->value->val, &ctxt TSRMLS_CC);
+                 }
++                if (!ep->val.val) {
++                    continue;
++                }
+                 ep->val.ttl = sp->value->ttl;
+ 
+                 /* swizzle pointers */
+@@ -498,8 +566,11 @@
+ PHP_APCU_API int apc_bin_load(apc_cache_t* cache, apc_bd_t *bd, int flags TSRMLS_DC) {
+     apc_bd_entry_t *ep;
+     uint i;
+-    apc_context_t ctxt;
+ 
++    if (!cache || !bd) {
++        return -1;
++    }
++
+     if (bd->swizzled) {
+         if(apc_unswizzle_bd(bd, flags TSRMLS_CC) < 0) {
+             return -1;
+@@ -507,26 +578,28 @@
+     }
+ 
+     for(i = 0; i < bd->num_entries; i++) {
+-        ctxt.pool = apc_pool_create(APC_SMALL_POOL, (apc_malloc_t) apc_sma_malloc, (apc_free_t) apc_sma_free, apc_sma_protect, apc_sma_unprotect TSRMLS_CC);
+-        if (!ctxt.pool) { /* TODO need to cleanup previous pools */
+-            apc_warning("Unable to allocate memory for pool." TSRMLS_CC);
+-            goto failure;
+-        }
+         ep = &bd->entries[i];
++        if (!ep->val.val) {
++            continue;
++        }
+         {
+-            zval *data;
++            zval *data = NULL;
+             uint use_copy = 0;
+-            switch (Z_TYPE_P(ep->val.val)) {
+-                case IS_OBJECT:
+-                    ctxt.copy = APC_COPY_OUT;
+-                    data = apc_copy_zval(NULL, ep->val.val, &ctxt TSRMLS_CC);
+-                    use_copy = 1;
+-                break;
+-                default:
+-                    data = ep->val.val;
+-                break;
++            if (Z_TYPE_P(ep->val.val) == IS_OBJECT) {
++                apc_context_t ctxt = {0,};
++                if (!apc_cache_make_context(cache, &ctxt, APC_CONTEXT_NOSHARE, APC_UNPOOL, APC_COPY_OUT, 0 TSRMLS_CC)) {
++                    apc_warning("Unable to allocate memory for apc binary load/dump functionality." TSRMLS_CC);
++                    return -1;
++                }
++                data = apc_copy_zval(NULL, ep->val.val, &ctxt TSRMLS_CC);
++                apc_cache_destroy_context(&ctxt TSRMLS_CC);
++                use_copy = 1;
++                if (!data) {
++                    continue;
++                }
++            } else {
++                data = ep->val.val;
+             }
+-            ctxt.copy = APC_COPY_IN;
+ 
+             apc_cache_store(
+ 				cache, ep->key.str, ep->key.len, data, ep->val.ttl, 0 TSRMLS_CC);
+@@ -538,13 +611,6 @@
+     }
+ 
+     return 0;
+-
+-failure:
+-    apc_pool_destroy(ctxt.pool TSRMLS_CC);
+-    apc_warning("Unable to allocate memory for apc binary load/dump functionality." TSRMLS_CC);
+-
+-    HANDLE_UNBLOCK_INTERRUPTIONS();
+-    return -1;
+ } /* }}} */
+ 
+ /*
+--- a/apc_cache.c	2016-04-20 13:38:56
++++ b/apc_cache.c	2026-12-26 12:13:14
+@@ -114,6 +114,9 @@
+ 			value->pool TSRMLS_CC
+ 		);
+ 
++		if (!strkey) {
++			return NULL;
++		}
+ 		if (strkey) {
+ 			/* set idenfieir */
+ 			key->str = strkey;
+@@ -240,6 +243,10 @@
+     PHP_VAR_SERIALIZE_INIT(var_hash);
+     php_var_serialize(&strbuf, (zval**)&value, &var_hash TSRMLS_CC);
+     PHP_VAR_SERIALIZE_DESTROY(var_hash);
++    if (EG(exception)) {
++        smart_str_free(&strbuf);
++        return 0;
++    }
+     if(strbuf.c) {
+         *buf = (unsigned char*)strbuf.c;
+         *buf_len = strbuf.len;
+@@ -370,11 +377,14 @@
+     FILE *fp;
+     php_unserialize_data_t var_hash = {0,};
+ 
+-    if(VCWD_STAT(filename, &sb) == -1) {
++    if(VCWD_STAT(filename, &sb) == -1 || sb.st_size <= 0 || !S_ISREG(sb.st_mode)) {
+         return NULL;
+     }
+ 
+     fp = fopen(filename, "rb");
++    if (!fp) {
++        return NULL;
++    }
+ 
+     len = sizeof(char)*sb.st_size;
+ 
+@@ -385,21 +395,22 @@
+         return NULL;
+     }
+ 
+-    if(fread(contents, 1, len, fp) < 1) {	
++    if(fread(contents, 1, len, fp) != (size_t)len) {
+         fclose(fp);
+         free(contents);
+         return NULL;
+     }
+ 
+-    MAKE_STD_ZVAL(retval);
++    ALLOC_INIT_ZVAL(retval);
+ 
+     PHP_VAR_UNSERIALIZE_INIT(var_hash);
+     
+     /* I wish I could use json */
+     if(!php_var_unserialize(&retval, (const unsigned char**)&tmp, (const unsigned char*)(contents+len), &var_hash TSRMLS_CC)) {
++        PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
+         fclose(fp);
+         free(contents);
+-        FREE_ZVAL(retval);
++        zval_ptr_dtor(&retval);
+         return NULL;
+     }
+ 
+@@ -431,6 +442,7 @@
+             data = data_unserialize(data_file TSRMLS_CC);
+             if(data) {
+                 apc_cache_store(cache, key, key_len, data, 0, 1 TSRMLS_CC);
++                zval_ptr_dtor(&data);
+             }
+             return 1;
+         }
+@@ -745,6 +757,12 @@
+ 		return result;
+ 	}
+ 
++	{
++		apc_cache_slot_t* new_slot = make_slot(cache, &key, value, NULL, t TSRMLS_CC);
++		if (!new_slot) {
++			return result;
++		}
++
+ 	/* lock header */
+ 	APC_LOCK(cache->header);
+ 	
+@@ -763,7 +781,7 @@
+ 		while (*slot) {
+ 			
+ 			/* check for a match by hash and string */
+-		    if (((*slot)->key.h == key.h) && (!memcmp((*slot)->key.str, key.str, key.len))) {
++		    if (((*slot)->key.h == key.h) && ((*slot)->key.len == key.len) && (!memcmp((*slot)->key.str, key.str, key.len))) {
+ 
+ 		        /* 
+ 		         * At this point we have found the user cache entry.  If we are doing 
+@@ -797,17 +815,16 @@
+             slot = &(*slot)->next;      
+ 		}
+ 
+-		if ((*slot = make_slot(cache, &key, value, *slot, t TSRMLS_CC)) != NULL) {
+-            /* set value size from pool size */
+-            value->mem_size = ctxt->pool->size;
++		new_slot->next = *slot;
++		*slot = new_slot;
++		/* set value size from pool size */
++		value->mem_size = ctxt->pool->size;
+ 
+-            cache->header->mem_size += ctxt->pool->size;
+-            cache->header->nentries++;
+-            cache->header->ninserts++;
+-		} else {
+-			goto nothing;
+-		}
++		cache->header->mem_size += ctxt->pool->size;
++		cache->header->nentries++;
++		cache->header->ninserts++;
+ 	}
++	}
+ 
+     /* unlock and return succesfull */	
+     APC_UNLOCK(cache->header);
+@@ -848,7 +865,7 @@
+ 
+ 		while (*slot) {
+ 			/* check for a matching key by has and identifier */
+-		    if ((h == (*slot)->key.h) && !memcmp((*slot)->key.str, strkey, keylen)) {
++		    if ((h == (*slot)->key.h) && ((*slot)->key.len == keylen) && !memcmp((*slot)->key.str, strkey, keylen)) {
+ 
+ 		        /* Check to make sure this entry isn't expired by a hard TTL */
+ 		        if((*slot)->value->ttl && (time_t) ((*slot)->ctime + (*slot)->value->ttl) < t) {
+@@ -928,7 +945,7 @@
+ /* {{{ apc_cache_exists */
+ PHP_APCU_API apc_cache_entry_t* apc_cache_exists(apc_cache_t* cache, char *strkey, zend_uint keylen, time_t t TSRMLS_DC)
+ {
+-    if(apc_cache_busy(cache TSRMLS_CC))
++    if(!cache || apc_cache_busy(cache TSRMLS_CC))
+     {
+         /* cache cleanup in progress */ 
+         return NULL;
+@@ -953,6 +970,7 @@
+ 		while (*slot) {
+ 			/* check for match by hash and identifier */
+ 		    if ((h == (*slot)->key.h) &&
++		        ((*slot)->key.len == keylen) &&
+ 		        !memcmp((*slot)->key.str, strkey, keylen)) {
+ 
+ 		        /* Check to make sure this entry isn't expired by a hard TTL */
+@@ -994,7 +1012,7 @@
+     zend_bool retval = 0;
+     zend_ulong h, s;
+ 
+-    if(apc_cache_busy(cache TSRMLS_CC))
++    if(!cache || apc_cache_busy(cache TSRMLS_CC))
+     {
+         /* cannot service request right now */ 
+         return 0;
+@@ -1012,9 +1030,18 @@
+     while (*slot) {
+ 		/* check for a match by hash and identifier */
+         if ((h == (*slot)->key.h) &&
++            ((*slot)->key.len == keylen) &&
+             !memcmp((*slot)->key.str, strkey, keylen)) {
++			/* check TTL */
++			{
++				time_t now = apc_time();
++				if ((*slot)->value->ttl && (time_t)((*slot)->ctime + (*slot)->value->ttl) < now) {
++					APC_UNLOCK(cache->header);
++					return 0;
++				}
++			}
+ 			/* attempt to perform update */
+-            switch(Z_TYPE_P((*slot)->value->val) & ~IS_CONSTANT_TYPE_MASK) {
++            switch(Z_TYPE_P((*slot)->value->val) & IS_CONSTANT_TYPE_MASK) {
+                 case IS_ARRAY:
+                 case IS_OBJECT:
+                 {
+@@ -1033,7 +1060,9 @@
+ 						cache, (*slot)->value, data);
+ 
+ 					/* set modified time */
+-                    (*slot)->key.mtime = apc_time();
++                    if (retval) {
++                        (*slot)->key.mtime = apc_time();
++                    }
+                 }
+                 break;
+             }
+@@ -1077,6 +1106,7 @@
+     while (*slot) {
+ 		/* check for a match by hash and identifier */
+         if ((h == (*slot)->key.h) && 
++            ((*slot)->key.len == keylen) &&
+             !memcmp((*slot)->key.str, strkey, keylen)) {
+ 			/* executing removal */
+             apc_cache_remove_slot(
+@@ -1117,6 +1147,7 @@
+     key->len = len;
+     key->h = zend_inline_hash_func((char *)key->str, key->len);
+     key->mtime = apc_time();
++    key->owner = 0;
+ 
+     return 1;
+ }
+@@ -1136,16 +1167,30 @@
+     }
+ 
+     if(serialize((unsigned char**)&buf.c, &buf.len, src, config TSRMLS_CC)) {
+-        dst->type = src->type & ~IS_CONSTANT; 
++        dst->type = src->type & ~IS_CONSTANT;
+         dst->value.str.len = buf.len;
+-        CHECK(dst->value.str.val = apc_pmemcpy(buf.c, (buf.len + 1), pool TSRMLS_CC));
++        dst->value.str.val = (char*)pool->palloc(pool, buf.len + 1 TSRMLS_CC);
++        if (!dst->value.str.val) {
++            if (buf.c) {
++                smart_str_free(&buf);
++            }
++            return NULL;
++        }
++        if (buf.len > 0 && buf.c) {
++            memcpy(dst->value.str.val, buf.c, buf.len);
++        }
++        dst->value.str.val[buf.len] = '\0';
++        if (buf.c) {
++            smart_str_free(&buf);
++        }
++        return dst;
+     }
+ 
+     if(buf.c) {
+-		smart_str_free(&buf);
+-	}
++        smart_str_free(&buf);
++    }
+ 
+-    return dst;
++    return NULL;
+ }
+ /* }}} */
+ 
+@@ -1194,6 +1239,12 @@
+     }
+ 
+     memcpy(dst, src, sizeof(src[0]));
++    if (ctxt->copy == APC_COPY_OUT) {
++        dst->persistent = 0;
++        if (dst->nTableMask == 0 && dst->nTableSize > 0) {
++            dst->nTableMask = dst->nTableSize - 1;
++        }
++    }
+ 
+     /* allocate buckets for the new hashtable */
+     CHECK((dst->arBuckets = pool->palloc(pool, (dst->nTableSize * sizeof(Bucket*)) TSRMLS_CC)));
+@@ -1225,12 +1276,11 @@
+ #ifdef ZEND_ENGINE_2_4
+         if (!curr->nKeyLength) {
+             CHECK((newp = (Bucket*) apc_pmemcpy(curr, sizeof(Bucket), pool TSRMLS_CC)));
+-        } else if (IS_INTERNED(curr->arKey)) {
+-            CHECK((newp = (Bucket*) apc_pmemcpy(curr, sizeof(Bucket), pool TSRMLS_CC)));
+         } else {
+-            /* I repeat, this is ugly */
+-            CHECK((newp = (Bucket*) apc_pmemcpy(curr, sizeof(Bucket) + curr->nKeyLength, pool TSRMLS_CC)));
+-            newp->arKey = (const char*)(newp+1);
++            CHECK((newp = (Bucket*) pool->palloc(pool, sizeof(Bucket) + curr->nKeyLength TSRMLS_CC)));
++            memcpy(newp, curr, sizeof(Bucket));
++            memcpy(newp + 1, curr->arKey, curr->nKeyLength);
++            newp->arKey = (const char*)(newp + 1);
+         }
+ #else
+         CHECK((newp = (Bucket*) apc_pmemcpy(curr,
+@@ -1250,14 +1300,16 @@
+         dst->arBuckets[n] = newp;
+ 
+         /* copy the bucket data using our 'copy_fn' callback function */
+-        CHECK((newp->pData = copy_fn(NULL, curr->pData, ctxt TSRMLS_CC)));
+-
+-        if (holds_ptrs) {
+-            memcpy(&newp->pDataPtr, newp->pData, sizeof(void*));
++        if (holds_ptrs && ctxt->copy == APC_COPY_OUT) {
++            CHECK((newp->pData = copy_fn((void*)&newp->pDataPtr, curr->pData, ctxt TSRMLS_CC)));
++        } else {
++            CHECK((newp->pData = copy_fn(NULL, curr->pData, ctxt TSRMLS_CC)));
++            if (holds_ptrs) {
++                memcpy(&newp->pDataPtr, newp->pData, sizeof(void*));
++            } else {
++                newp->pDataPtr = NULL;
++            }
+         }
+-        else {
+-            newp->pDataPtr = NULL;
+-        }
+ 
+         /* insert 'newp' into the table-thread linked list */
+         newp->pListLast = prev;
+@@ -1612,6 +1664,9 @@
+     apc_cache_slot_t** slot;
+ 	zend_ulong h, s;
+     
++	if (!cache) {
++		return NULL;
++	}
+ 	/* calculate hash and slot */
+ 	apc_cache_hash_slot(cache, strkey, keylen, &h, &s);
+ 	
+@@ -1620,13 +1675,14 @@
+ 
+     /* read lock header */
+ 	APC_RLOCK(cache->header);
++	zend_try {
+ 
+ 	/* find head */
+ 	slot = &cache->slots[s];
+ 
+ 	while (*slot) {
+ 		/* check for a matching key by has and identifier */
+-	    if ((h == (*slot)->key.h) && !memcmp((*slot)->key.str, strkey, keylen)) {
++	    if ((h == (*slot)->key.h) && ((*slot)->key.len == keylen) && !memcmp((*slot)->key.str, strkey, keylen)) {
+             array_init(stat);
+             
+             add_assoc_long(stat, "hits",  (*slot)->nhits);
+@@ -1644,6 +1700,10 @@
+ 	    slot = &(*slot)->next;		
+ 	}
+     
++    } zend_catch {
++        APC_RUNLOCK(cache->header);
++        zend_bailout();
++    } zend_end_try();
+     APC_RUNLOCK(cache->header);
+     
+     return stat;
+@@ -1675,29 +1735,28 @@
+ 		apc_cache_key_t *last = &cache->header->lastkey;
+ 
+ 		/* check the hash and length match */
+-		if(last->h == key->h && last->len == key->len) {
++		if(last->h == key->h && last->len == key->len &&
++		   last->mtime == key->mtime &&
++		   FROM_DIFFERENT_THREAD(last)) {
+ 
+-			/* check the time ( last second considered slam ) and context */
+-			if(last->mtime == key->mtime && 
+-			   FROM_DIFFERENT_THREAD(last)) {
++		    /* potential cache slam */
++		    apc_debug(
++				"Potential cache slam averted for key '%s'" TSRMLS_CC, key->str);
++		    result = 1;
++		} else {
++			/* sets enough information for an educated guess, but is not exact */
++			APC_LOCK(cache->header);
++			last->h = key->h;
++			last->len = key->len;
++			last->mtime = key->mtime;
+ 
+-			    /* potential cache slam */
+-			    apc_debug(
+-					"Potential cache slam averted for key '%s'" TSRMLS_CC, key->str);
+-			    result = 1;
+-			} else {
+-				/* sets enough information for an educated guess, but is not exact */
+-				last->h = key->h;
+-				last->len = key->len;
+-				last->mtime = apc_time();
+-
+-				/* required to tell contexts apart */
++			/* required to tell contexts apart */
+ #ifdef ZTS
+-				last->owner = TSRMLS_C;
++			last->owner = TSRMLS_C;
+ #else
+-				last->owner = getpid();
+-#endif				
+-			}
++			last->owner = getpid();
++#endif
++			APC_UNLOCK(cache->header);
+ 		}
+ 	}
+ 
+--- a/apc_iterator.c	2016-04-20 13:38:56
++++ b/apc_iterator.c	2026-12-26 12:13:13
+@@ -112,35 +112,38 @@
+ }
+ /* }}} */
+ 
+-/* {{{ apc_iterator_destroy */
+-static void apc_iterator_destroy(void *object, zend_object_handle handle TSRMLS_DC) {
+-    apc_iterator_t *iterator = (apc_iterator_t*)object;
+-
+-    if (iterator->initialized == 0) {
+-        return;
++static void apc_iterator_cleanup(apc_iterator_t *iterator TSRMLS_DC) {
++    if (iterator->stack) {
++        while (apc_stack_size(iterator->stack) > 0) {
++            apc_iterator_item_dtor(apc_stack_pop(iterator->stack));
++        }
++        apc_stack_destroy(iterator->stack TSRMLS_CC);
++        iterator->stack = NULL;
+     }
+-
+-    while (apc_stack_size(iterator->stack) > 0) {
+-        apc_iterator_item_dtor(apc_stack_pop(iterator->stack));
+-    }
+-    apc_stack_destroy(iterator->stack TSRMLS_CC);
+-
+ #ifdef ITERATOR_PCRE
+     if (iterator->regex) {
+         efree(iterator->regex);
++        iterator->regex = NULL;
+     }
++    iterator->re = NULL;
+ #endif
+     if (iterator->search_hash) {
+         zend_hash_destroy(iterator->search_hash);
+         efree(iterator->search_hash);
++        iterator->search_hash = NULL;
+     }
+     iterator->initialized = 0;
++}
+ 
++/* {{{ apc_iterator_destroy */
++static void apc_iterator_destroy(void *object, zend_object_handle handle TSRMLS_DC) {
++    apc_iterator_cleanup((apc_iterator_t*)object TSRMLS_CC);
+ }
+ /* }}} */
+ 
+ /* {{{ acp_iterator_free */
+ static void apc_iterator_free(void *object TSRMLS_DC) {
++    apc_iterator_cleanup((apc_iterator_t*)object TSRMLS_CC);
+     zend_object_std_dtor(object TSRMLS_CC);
+     efree(object);
+ }
+@@ -161,6 +164,10 @@
+     iterator->obj.guards = NULL;
+     iterator->initialized = 0;
+     iterator->stack = NULL;
++    iterator->regex = NULL;
++#ifdef ITERATOR_PCRE
++    iterator->re = NULL;
++#endif
+     iterator->regex_len = 0;
+     iterator->search_hash = NULL;
+     retval.handle = zend_objects_store_put(iterator, apc_iterator_destroy, apc_iterator_free, NULL TSRMLS_CC);
+@@ -173,7 +180,7 @@
+ /* {{{ apc_iterator_search_match
+  *       Verify if the key matches our search parameters
+  */
+-static int apc_iterator_search_match(apc_iterator_t *iterator, apc_cache_slot_t **slot) {
++static int apc_iterator_search_match(apc_iterator_t *iterator, apc_cache_slot_t **slot TSRMLS_DC) {
+     char *key;
+     int key_len;
+     char *fname_key = NULL;
+@@ -185,7 +192,11 @@
+ 
+ #ifdef ITERATOR_PCRE
+     if (iterator->regex) {
+-        rval = (pcre_exec(iterator->re, NULL, key, strlen(key), 0, 0, NULL, 0) >= 0);
++        pcre *re = pcre_get_compiled_regex(iterator->regex, NULL, NULL TSRMLS_CC);
++        if (!re) {
++            return 0;
++        }
++        rval = (pcre_exec(re, NULL, key, key_len > 0 ? key_len - 1 : 0, 0, 0, NULL, 0) >= 0);
+     }
+ #endif
+             
+@@ -235,22 +246,27 @@
+     }
+ 
+ 	APC_RLOCK(apc_user_cache->header);
+-    while(count <= iterator->chunk_size && iterator->slot_idx < apc_user_cache->nslots) {
+-        slot = &apc_user_cache->slots[iterator->slot_idx];
+-        while(*slot) {
+-            if (apc_iterator_check_expiry(apc_user_cache, slot, t)) {
+-                if (apc_iterator_search_match(iterator, slot)) {
+-                    count++;
+-                    item = apc_iterator_item_ctor(iterator, slot TSRMLS_CC);
+-                    if (item) {
+-                        apc_stack_push(iterator->stack, item TSRMLS_CC);
++    zend_try {
++        while(count <= iterator->chunk_size && iterator->slot_idx < apc_user_cache->nslots) {
++            slot = &apc_user_cache->slots[iterator->slot_idx];
++            while(*slot) {
++                if (apc_iterator_check_expiry(apc_user_cache, slot, t)) {
++                    if (apc_iterator_search_match(iterator, slot TSRMLS_CC)) {
++                        count++;
++                        item = apc_iterator_item_ctor(iterator, slot TSRMLS_CC);
++                        if (item) {
++                            apc_stack_push(iterator->stack, item TSRMLS_CC);
++                        }
+                     }
+                 }
++                slot = &(*slot)->next;
+             }
+-            slot = &(*slot)->next;
++            iterator->slot_idx++;
+         }
+-        iterator->slot_idx++;
+-    }
++    } zend_catch {
++        APC_RUNLOCK(apc_user_cache->header);
++        zend_bailout();
++    } zend_end_try();
+ 	APC_RUNLOCK(apc_user_cache->header);
+ 
+     iterator->stack_idx = 0;
+@@ -264,25 +280,33 @@
+     apc_cache_slot_t **slot;
+     apc_iterator_item_t *item;
+ 
+-	APC_RLOCK(apc_user_cache->header);
+-    slot = &apc_user_cache->header->gc;
+-    while ((*slot) && count <= iterator->slot_idx) {
+-        count++;
+-        slot = &(*slot)->next;
++    while (apc_stack_size(iterator->stack) > 0) {
++        apc_iterator_item_dtor(apc_stack_pop(iterator->stack));
+     }
+-    count = 0;
+-    while ((*slot) && count < iterator->chunk_size) {
+-        if (apc_iterator_search_match(iterator, slot)) {
++
++	APC_RLOCK(apc_user_cache->header);
++    zend_try {
++        slot = &apc_user_cache->header->gc;
++        while ((*slot) && count < iterator->slot_idx) {
+             count++;
+-            item = apc_iterator_item_ctor(iterator, slot TSRMLS_CC);
+-            if (item) {
+-                apc_stack_push(iterator->stack, item TSRMLS_CC);
++            slot = &(*slot)->next;
++        }
++        count = 0;
++        while ((*slot) && count < iterator->chunk_size) {
++            if (apc_iterator_search_match(iterator, slot TSRMLS_CC)) {
++                count++;
++                item = apc_iterator_item_ctor(iterator, slot TSRMLS_CC);
++                if (item) {
++                    apc_stack_push(iterator->stack, item TSRMLS_CC);
++                }
+             }
++            iterator->slot_idx++;
++            slot = &(*slot)->next;
+         }
+-        slot = &(*slot)->next;
+-    }
+-
+-    iterator->slot_idx += count;
++    } zend_catch {
++        APC_RUNLOCK(apc_user_cache->header);
++        zend_bailout();
++    } zend_end_try();
+     iterator->stack_idx = 0;
+ 	APC_RUNLOCK(apc_user_cache->header);
+ 
+@@ -294,19 +318,38 @@
+ static void apc_iterator_totals(apc_iterator_t *iterator TSRMLS_DC) {
+     apc_cache_slot_t **slot;
+     int i;
++    time_t t = apc_time();
+ 	
+ 	APC_RLOCK(apc_user_cache->header);
+-    for (i=0; i < apc_user_cache->nslots; i++) {
+-        slot = &apc_user_cache->slots[i];
+-        while((*slot)) {
+-            if (apc_iterator_search_match(iterator, slot)) {
+-                iterator->size += (*slot)->value->mem_size;
+-                iterator->hits += (*slot)->nhits;
+-                iterator->count++;
++    zend_try {
++        if (iterator->fetch == apc_iterator_fetch_deleted) {
++            slot = &apc_user_cache->header->gc;
++            while ((*slot)) {
++                if (apc_iterator_search_match(iterator, slot TSRMLS_CC)) {
++                    iterator->size += (*slot)->value->mem_size;
++                    iterator->hits += (*slot)->nhits;
++                    iterator->count++;
++                }
++                slot = &(*slot)->next;
+             }
+-            slot = &(*slot)->next;
++        } else {
++            for (i=0; i < apc_user_cache->nslots; i++) {
++                slot = &apc_user_cache->slots[i];
++                while((*slot)) {
++                    if (apc_iterator_check_expiry(apc_user_cache, slot, t) &&
++                        apc_iterator_search_match(iterator, slot TSRMLS_CC)) {
++                        iterator->size += (*slot)->value->mem_size;
++                        iterator->hits += (*slot)->nhits;
++                        iterator->count++;
++                    }
++                    slot = &(*slot)->next;
++                }
++            }
+         }
+-    }
++    } zend_catch {
++        APC_RUNLOCK(apc_user_cache->header);
++        zend_bailout();
++    } zend_end_try();
+ 	APC_RUNLOCK(apc_user_cache->header);
+ 
+     iterator->totals_flag = 1;
+@@ -366,11 +409,12 @@
+     }
+ #endif
+ 	
++    apc_iterator_cleanup(iterator TSRMLS_CC);
+     iterator->slot_idx = 0;
+     iterator->stack_idx = 0;
+     iterator->key_idx = 0;
+     iterator->chunk_size = chunk_size == 0 ? APC_DEFAULT_CHUNK_SIZE : chunk_size;
+-    iterator->stack = apc_stack_create(chunk_size TSRMLS_CC);
++    iterator->stack = apc_stack_create(iterator->chunk_size > APC_DEFAULT_CHUNK_SIZE ? APC_DEFAULT_CHUNK_SIZE : iterator->chunk_size TSRMLS_CC);
+     iterator->format = format;
+     iterator->totals_flag = 0;
+     iterator->count = 0;
+@@ -392,7 +436,6 @@
+         apc_error("Regular expressions support is not enabled, please enable PCRE for APCIterator regex support" TSRMLS_CC);
+ #endif
+     } else if (search && Z_TYPE_P(search) == IS_ARRAY) {
+-        Z_ADDREF_P(search);
+         iterator->search_hash = apc_flip_hash(Z_ARRVAL_P(search));
+     }
+     iterator->initialized = 1;
+@@ -430,11 +473,11 @@
+         RETURN_FALSE;
+     }
+ 
+-    if (apc_stack_size(iterator->stack) == iterator->stack_idx) {
++    if (apc_stack_size(iterator->stack) <= iterator->stack_idx) {
+         iterator->fetch(iterator TSRMLS_CC);
+     }
+ 
+-    RETURN_BOOL(apc_stack_size(iterator->stack) == 0 ? 0 : 1);
++    RETURN_BOOL(iterator->stack_idx < apc_stack_size(iterator->stack));
+ }
+ /* }}} */
+ 
+@@ -451,7 +494,7 @@
+         RETURN_FALSE;
+     }
+ 
+-    if (apc_stack_size(iterator->stack) == iterator->stack_idx) {
++    if (apc_stack_size(iterator->stack) <= iterator->stack_idx) {
+         if (iterator->fetch(iterator TSRMLS_CC) == 0) {
+             RETURN_FALSE;
+         }
+@@ -475,7 +518,7 @@
+         RETURN_FALSE;
+     }
+ 
+-    if (apc_stack_size(iterator->stack) == iterator->stack_idx) {
++    if (apc_stack_size(iterator->stack) <= iterator->stack_idx) {
+         if (iterator->fetch(iterator TSRMLS_CC) == 0) {
+             RETURN_FALSE;
+         }
+--- a/apc_lock.c	2016-04-20 13:38:56
++++ b/apc_lock.c	2026-12-26 12:13:13
+@@ -59,20 +59,15 @@
+         }
+ #   endif
+ # else
+-PHP_APCU_API int apc_lock_init(apc_lock_t* lock)
+-{
+-    lock->state = 0;
+-}
+-
+ PHP_APCU_API int apc_lock_try(apc_lock_t* lock)
+ {
+     int failed = 1;
+     
+     asm volatile
+     (
+-        "xchgl %0, 0(%1)" :
+-        "=r" (failed) : "r" (&lock->state), 
+-        "0" (failed)    
++        "xchgl %0, %1" :
++        "=r" (failed), "+m" (lock->state) :
++        "0" (failed) : "memory"
+     );
+     
+     return failed;   
+@@ -98,8 +93,8 @@
+     int released = 0;
+     
+     asm volatile (
+-        "xchg %0, 0(%1)" : "=r" (released) : "r" (&lock->state),
+-        "0" (released)
++        "xchgl %0, %1" : "=r" (released), "+m" (lock->state) :
++        "0" (released) : "memory"
+     );
+     
+     return !released;
+@@ -181,10 +176,8 @@
+     {
+         /* FCNTL */
+         char lock_path[] = "/tmp/.apc.XXXXXX";
+-        mktemp(
+-            lock_path);
+-        (*lock) = open(lock_path, O_RDWR|O_CREAT, 0666);
+-        if((*lock) > 0 ) {
++        (*lock) = mkstemp(lock_path);
++        if((*lock) >= 0 ) {
+             unlink(
+                 lock_path);
+             return 1;
+--- a/apc_lock_api.h	2016-04-20 13:38:56
++++ b/apc_lock_api.h	2026-12-26 12:13:13
+@@ -49,10 +49,8 @@
+ # else
+ # define APC_LOCK_NICE 1
+ typedef struct {
+-    unsigned long state;
++    volatile int state;
+ } apc_lock_t;
+-
+-PHP_APCU_API int apc_lock_init(apc_lock_t* lock);
+ PHP_APCU_API int apc_lock_try(apc_lock_t* lock);
+ PHP_APCU_API int apc_lock_get(apc_lock_t* lock);
+ PHP_APCU_API int apc_lock_release(apc_lock_t* lock);
+@@ -124,9 +122,22 @@
+ 		apc_lock_wunlock(&(c)->header->lock); \
+ 	} \
+ } while(0)
++#elif defined(HAVE_ATOMIC_OPERATIONS)
++# define ATOMIC_INC(c, a) __sync_add_and_fetch(&a, 1)
++# define ATOMIC_DEC(c, a) __sync_sub_and_fetch(&a, 1)
+ #else
+-# define ATOMIC_INC(c, a) (a)++
+-# define ATOMIC_DEC(c, a) (a)--
++# define ATOMIC_INC(c, a) do { \
++	if (apc_lock_wlock(&(c)->header->lock)) { \
++		(a)++; \
++		apc_lock_wunlock(&(c)->header->lock); \
++	} \
++} while(0)
++# define ATOMIC_DEC(c, a) do { \
++	if (apc_lock_wlock(&(c)->header->lock)) { \
++		(a)--; \
++		apc_lock_wunlock(&(c)->header->lock); \
++	} \
++} while(0)
+ #endif
+ 
+ #endif
+--- a/apc_mmap.c	2016-04-20 13:38:56
++++ b/apc_mmap.c	2026-12-26 12:13:13
+@@ -94,11 +94,11 @@
+          * On FreeBSD these are mapped onto the regular filesystem so you can put whatever
+          * path you want here.
+          */
+-        if(!mktemp(file_mask)) {
++        if(!mktemp(file_mask) || file_mask[0] == '\0') {
+             apc_error("apc_mmap: mktemp on %s failed:" TSRMLS_CC, file_mask);
+             goto error;
+         }
+-        fd = shm_open(file_mask, O_CREAT|O_RDWR, S_IRUSR|S_IWUSR);
++        fd = shm_open(file_mask, O_CREAT|O_EXCL|O_RDWR, S_IRUSR|S_IWUSR);
+         if(fd == -1) {
+             apc_error("apc_mmap: shm_open on %s failed:" TSRMLS_CC, file_mask);
+             goto error;
+--- a/apc_pool.c	2016-04-20 13:38:56
++++ b/apc_pool.c	2026-12-26 12:13:13
+@@ -449,6 +449,7 @@
+     rpool->parent.deallocate = deallocate;
+ 
+     rpool->parent.size = sizeof(apc_realpool) + ALIGNWORD(dsize);
++    rpool->parent.used = 0;
+ 
+     rpool->parent.palloc = apc_realpool_alloc;
+     rpool->parent.pfree  = apc_realpool_free;
+@@ -461,6 +462,7 @@
+     rpool->dsize = dsize;
+     rpool->head = NULL;
+     rpool->count = 0;
++    rpool->owner = NULL;
+ 
+     INIT_POOL_BLOCK(rpool, &(rpool->first), dsize);
+ 
+--- a/apc_rfc1867.c	2016-04-20 13:38:56
++++ b/apc_rfc1867.c	2026-12-26 12:13:13
+@@ -39,7 +39,7 @@
+ 
+ #ifdef MULTIPART_EVENT_FORMDATA
+ static zend_bool update_bytes_processed(apc_cache_t* cache, apc_cache_entry_t* entry, void* data) {
+-    int *bytes_ptr = (int*)data;
++    size_t *bytes_ptr = (size_t*)data;
+     zval* val = entry->val;
+ 
+     if(Z_TYPE_P(val) == IS_ARRAY) {
+@@ -49,7 +49,7 @@
+             if(curr->nKeyLength == 8 && 
+                 (!memcmp(curr->arKey, "current", curr->nKeyLength))) {
+                 zval* current =  ((zval**)curr->pData)[0];
+-                current->value.lval = *bytes_ptr;
++                current->value.lval = (long)*bytes_ptr;
+                 return 1;
+             }
+         }
+@@ -93,8 +93,8 @@
+                 RFC1867_DATA(update_freq)       = (int) APCG(rfc1867_freq);
+                 RFC1867_DATA(started)           = 0;
+                 
+-                if(RFC1867_DATA(update_freq) < 0) {  // frequency is a percentage, not bytes
+-                    RFC1867_DATA(update_freq) = (int) (RFC1867_DATA(content_length) * APCG(rfc1867_freq) / 100); 
++                if(APCG(rfc1867_freq) < 0.0) {  /* frequency is a negative fraction (-tmp/100.0) */
++                    RFC1867_DATA(update_freq) = (int) (RFC1867_DATA(content_length) * (-APCG(rfc1867_freq)));
+                 }
+             }
+             break;
+@@ -106,10 +106,9 @@
+                 if(data->name && !strncasecmp(data->name, APCG(rfc1867_name), strlen(APCG(rfc1867_name))) 
+                     && data->value && data->length) { 
+                     
+-                    if(data->length >= sizeof(RFC1867_DATA(tracking_key)) - prefix_len) {
+-                        apc_warning("Key too long for '%s'. Maximum size is '%d' characters." TSRMLS_CC, 
+-                                    APCG(rfc1867_name), 
+-                                    sizeof(RFC1867_DATA(tracking_key)) - prefix_len);
++                    if(prefix_len < 0 || (size_t)prefix_len >= sizeof(RFC1867_DATA(tracking_key)) - 1 ||
++                       data->length >= sizeof(RFC1867_DATA(tracking_key)) - (size_t)prefix_len) {
++                        apc_warning("Key too long for '%s'." TSRMLS_CC, APCG(rfc1867_name));
+                         break;
+                     }
+ 
+@@ -119,9 +118,10 @@
+                         break;
+                     }
+ 
+-                    strlcat(RFC1867_DATA(tracking_key), APCG(rfc1867_prefix), 63);
+-                    strlcat(RFC1867_DATA(tracking_key), *data->value, 63);
+-                    RFC1867_DATA(key_length) = data->length + prefix_len;
++                    RFC1867_DATA(tracking_key)[0] = '\0';
++                    strlcpy(RFC1867_DATA(tracking_key), APCG(rfc1867_prefix), sizeof(RFC1867_DATA(tracking_key)));
++                    strlcat(RFC1867_DATA(tracking_key), *data->value, sizeof(RFC1867_DATA(tracking_key)));
++                    RFC1867_DATA(key_length) = strlen(RFC1867_DATA(tracking_key));
+                     RFC1867_DATA(bytes_processed) = data->post_bytes_processed;
+                 }
+             }
+@@ -156,7 +156,7 @@
+                 multipart_event_file_data *data = (multipart_event_file_data *) event_data;
+                 RFC1867_DATA(bytes_processed) = data->post_bytes_processed;
+                 if(RFC1867_DATA(bytes_processed) - RFC1867_DATA(prev_bytes_processed) > (uint) RFC1867_DATA(update_freq)) {
+-                    if(!apc_cache_update(apc_user_cache, RFC1867_DATA(tracking_key), RFC1867_DATA(key_length), update_bytes_processed, &RFC1867_DATA(bytes_processed) TSRMLS_CC)) {
++                    if(!apc_cache_update(apc_user_cache, RFC1867_DATA(tracking_key), RFC1867_DATA(key_length) + 1, update_bytes_processed, &RFC1867_DATA(bytes_processed) TSRMLS_CC)) {
+                         ALLOC_INIT_ZVAL(track);
+                         array_init(track);
+                         add_assoc_long(track, "total", RFC1867_DATA(content_length));
+--- a/apc_serializer.h	2016-04-20 13:38:56
++++ b/apc_serializer.h	2026-12-26 12:13:13
+@@ -68,7 +68,7 @@
+         apc_register_serializer_t register_func = (apc_register_serializer_t)(Z_LVAL(apc_magic_constant));
+ #endif
+         if(register_func) {
+-            retval = register_func(name, serialize, unserialize, NULL TSRMLS_CC);
++            retval = register_func(name, serialize, unserialize, config TSRMLS_CC);
+         }
+         zval_dtor(&apc_magic_constant);
+     }
+--- a/apc_shm.c	2016-04-20 13:38:56
++++ b/apc_shm.c	2026-12-26 12:13:13
+@@ -44,7 +44,7 @@
+ # define SHM_R 0444 /* read permission */
+ #endif
+ #ifndef SHM_A
+-# define SHM_A 0222 /* write permission */
++# define SHM_A 0200 /* owner write permission */
+ #endif
+ 
+ int apc_shm_create(int proj, size_t size TSRMLS_DC)
+--- a/apc_signal.c	2016-04-20 13:38:56
++++ b/apc_signal.c	2026-12-26 12:13:13
+@@ -43,11 +43,12 @@
+ #include "apc_signal.h"
+ 
+ static apc_signal_info_t apc_signal_info = {0};
++static int apc_signals_initialized = 0;
+ 
+ static int apc_register_signal(int signo, void (*handler)(int, siginfo_t*, void*) TSRMLS_DC);
+ static void apc_rehandle_signal(int signo, siginfo_t *siginfo, void *context);
+ static void apc_core_unmap(int signo, siginfo_t *siginfo, void *context);
+-#if defined(SIGUSR1) && defined(APC_SIGNAL_CLEAR)
++#if defined(SIGUSR1) && defined(APC_CLEAR_SIGNAL)
+ static void apc_clear_cache(int signo, siginfo_t *siginfo, void *context);
+ #endif
+ 
+@@ -60,7 +61,7 @@
+ {
+     TSRMLS_FETCH();
+ 	
+-    apc_sma_cleanup(TSRMLS_C);
++    /* async-signal-safe: avoid calling free() inside crash handler */
+     apc_rehandle_signal(signo, siginfo, context);
+ 
+ #if !defined(WIN32) && !defined(NETWARE)
+@@ -71,7 +72,7 @@
+ } /* }}} */
+ 
+ 
+-#if defined(SIGUSR1) && defined(APC_SIGNAL_CLEAR)
++#if defined(SIGUSR1) && defined(APC_CLEAR_SIGNAL)
+ /* {{{ apc_reload_cache */
+ static void apc_clear_cache(int signo, siginfo_t *siginfo, void *context) {
+ 	TSRMLS_FETCH();
+@@ -137,14 +138,14 @@
+         } else {
+             /* inherit flags and mask if already set */
+             sigemptyset(&sa.sa_mask);
+-            sa.sa_flags = 0;
+-            sa.sa_flags |= SA_SIGINFO; /* we'll use a siginfo handler */
++            sa.sa_flags = SA_SIGINFO; /* we'll use a siginfo handler */
++        }
+ #if defined(SA_ONESHOT)
+-            sa.sa_flags = SA_ONESHOT;
++        sa.sa_flags |= SA_ONESHOT;
+ #elif defined(SA_RESETHAND)
+-            sa.sa_flags = SA_RESETHAND;
++        sa.sa_flags |= SA_RESETHAND;
+ #endif
+-        }
++        sa.sa_flags |= SA_SIGINFO;
+         sa.sa_handler = (void*)handler;
+ 
+         if (sigaction(signo, &sa, NULL) < 0) {
+@@ -160,8 +161,9 @@
+  *  Install our signal handlers */
+ void apc_set_signals(TSRMLS_D) 
+ {
+-	if (apc_signal_info.installed == 0) {
+-#if defined(SIGUSR1) && defined(APC_SIGNAL_CLEAR)
++	if (!apc_signals_initialized) {
++		apc_signals_initialized = 1;
++#if defined(SIGUSR1) && defined(APC_CLEAR_SIGNAL)
+ 		apc_register_signal(SIGUSR1, apc_clear_cache TSRMLS_CC);
+ #endif
+ 		if (APCG(coredump_unmap)) {
+@@ -209,11 +211,18 @@
+     int i=0;
+     if (apc_signal_info.installed > 0) {
+         for (i=0;  (i < apc_signal_info.installed);  i++) {
++            struct sigaction restore;
++            sigemptyset(&restore.sa_mask);
++            restore.sa_flags = apc_signal_info.prev[i]->siginfo ? SA_SIGINFO : 0;
++            restore.sa_handler = (void (*)(int))apc_signal_info.prev[i]->handler;
++            sigaction(apc_signal_info.prev[i]->signo, &restore, NULL);
+             apc_efree(apc_signal_info.prev[i] TSRMLS_CC);
+         }
+         apc_efree(apc_signal_info.prev TSRMLS_CC);
++        apc_signal_info.prev = NULL;
+         apc_signal_info.installed = 0; /* just in case */
+ 	}
++    apc_signals_initialized = 0;
+ }
+ /* }}} */
+ 
+--- a/apc_sma.c	2026-12-26 12:13:13
++++ b/apc_sma.c	2026-12-26 12:13:13
+@@ -377,38 +377,39 @@
+ 
+ PHP_APCU_API void* apc_sma_api_malloc_ex(apc_sma_t* sma, zend_ulong n, zend_ulong fragment, zend_ulong* allocated TSRMLS_DC) {
+ 	size_t off;
+-    uint i;
++    uint i, last;
+     int nuked = 0;
+ 
+ restart:
+     assert(sma->initialized);
++    last = sma->last;
+ 
+-    WLOCK(&SMA_LCK(sma, sma->last));
++    WLOCK(&SMA_LCK(sma, last));
+ 
+-    off = sma_allocate(SMA_HDR(sma, sma->last), n, fragment, allocated);
++    off = sma_allocate(SMA_HDR(sma, last), n, fragment, allocated);
+ 
+     if(off == -1) {
+         /* retry failed allocation after we expunge */
+-        WUNLOCK(&SMA_LCK(sma, sma->last));
++        WUNLOCK(&SMA_LCK(sma, last));
+ 		sma->expunge(
+ 			*(sma->data), (n+fragment) TSRMLS_CC);
+-        WLOCK(&SMA_LCK(sma, sma->last));
+-        off = sma_allocate(SMA_HDR(sma, sma->last), n, fragment, allocated);
++        WLOCK(&SMA_LCK(sma, last));
++        off = sma_allocate(SMA_HDR(sma, last), n, fragment, allocated);
+     }
+ 
+     if (off != -1) {
+-        void* p = (void *)(SMA_ADDR(sma, sma->last) + off);
+-        WUNLOCK(&SMA_LCK(sma, sma->last));
++        void* p = (void *)(SMA_ADDR(sma, last) + off);
++        WUNLOCK(&SMA_LCK(sma, last));
+ #ifdef VALGRIND_MALLOCLIKE_BLOCK
+         VALGRIND_MALLOCLIKE_BLOCK(p, n, 0, 0);
+ #endif
+         return p;
+     }
+     
+-    WUNLOCK(&SMA_LCK(sma, sma->last));
++    WUNLOCK(&SMA_LCK(sma, last));
+ 
+     for (i = 0; i < sma->num; i++) {
+-        if (i == sma->last) {
++        if (i == last) {
+             continue;
+         }
+         WLOCK(&SMA_LCK(sma, i));
+--- a/apc_stack.c	2016-04-20 13:38:56
++++ b/apc_stack.c	2026-12-26 12:13:13
+@@ -41,6 +41,10 @@
+     apc_stack_t* stack = (apc_stack_t*) apc_emalloc(sizeof(apc_stack_t) TSRMLS_CC);
+ 
+     stack->capacity = (size_hint > 0) ? size_hint : 10;
++    if ((size_t)stack->capacity > ((size_t)-1) / sizeof(void*)) {
++        apc_efree(stack TSRMLS_CC);
++        return NULL;
++    }
+     stack->size = 0;
+     stack->data = (void**) apc_emalloc(sizeof(void*) * stack->capacity TSRMLS_CC);
+ 
+@@ -65,6 +69,10 @@
+ {
+     assert(stack != NULL);
+     if (stack->size == stack->capacity) {
++        if ((size_t)stack->capacity > (((size_t)-1) / sizeof(void*)) / 2) {
++            apc_error("apc_stack capacity overflow" TSRMLS_CC);
++            return;
++        }
+         stack->capacity *= 2;
+         stack->data = apc_erealloc(stack->data, sizeof(void*)*stack->capacity TSRMLS_CC);
+     }
+--- a/config.m4	2016-04-20 13:38:56
++++ b/config.m4	2026-12-26 12:13:13
+@@ -48,7 +48,7 @@
+ AC_ARG_ENABLE(apcu-mmap,
+ [  --disable-apcu-mmap     Disable mmap, falls back on shm],
+ [ PHP_APCU_MMAP="$enableval" ], [ PHP_APCU_MMAP=yes ])
+-if test "x$enableval" = "xno"; then
++if test "x$PHP_APCU_MMAP" = "xno"; then
+   AC_MSG_RESULT(shm)
+ else
+   AC_MSG_RESULT(mmap)
+@@ -157,7 +157,7 @@
+ 		fi
+ 	fi
+   
+-  if test "$PHP_APCU_RWLOCKS" == "no"; then
++  if test "$PHP_APCU_RWLOCKS" = "no"; then
+     orig_LIBS="$LIBS"
+ 	  LIBS="$LIBS -lpthread"
+ 	  AC_TRY_RUN(
+@@ -210,8 +210,8 @@
+ 	  LIBS="$orig_LIBS"
+   fi
+   
+-  if test "$PHP_APCU_RWLOCKS" == "no"; then
+-   if test "$PHP_APCU_MUTEX" == "no"; then
++  if test "$PHP_APCU_RWLOCKS" = "no"; then
++   if test "$PHP_APCU_MUTEX" = "no"; then
+     if test "$PHP_APCU_SPINLOCK" != "no"; then
+       AC_DEFINE(APC_SPIN_LOCK, 1, [ ])
+       AC_MSG_WARN([APCu spin locking enabled])
+--- a/php_apc.c	2016-04-20 13:38:56
++++ b/php_apc.c	2026-12-26 12:13:13
+@@ -156,12 +156,12 @@
+         apc_error("rfc1867_freq must be greater than or equal to zero." TSRMLS_CC);
+         return FAILURE;
+     }
+-    if (new_value[new_value_length-1] == '%') {
++    if (new_value_length > 0 && new_value[new_value_length-1] == '%') {
+         if (tmp > 100) {
+             apc_error("rfc1867_freq cannot be over 100%%" TSRMLS_CC);
+             return FAILURE;
+         }
+-        APCG(rfc1867_freq) = tmp / 100.0;
++        APCG(rfc1867_freq) = -(tmp / 100.0);
+     } else {
+         APCG(rfc1867_freq) = tmp;
+     }
+@@ -223,7 +223,7 @@
+         int i;
+     
+         for( i = 0, serializer = apc_get_serializers(TSRMLS_C); 
+-                    serializer->name != NULL; 
++                    i < 16 && serializer->name != NULL; 
+                     serializer++, i++) {
+             if (i != 0) {
+ 			    smart_str_appends(&names, ", ");
+@@ -289,7 +289,7 @@
+ /* XXX pack this into macros when there are more hooks to handle */
+ #if defined(PHP_WIN32) && defined(_WIN64)
+ 			do {
+-				 char buf[65];
++				 static char buf[65];
+ 
+ 				 if (!_i64toa_s((__int64)_apc_register_serializer, buf, 65, 10)) {
+ 					REGISTER_STRING_CONSTANT(APC_SERIALIZER_CONSTANT, buf, CONST_PERSISTENT | CONST_CS);
+@@ -384,6 +384,7 @@
+ 
+ 			/* destroy cache pointer */
+ 			apc_cache_destroy(apc_user_cache TSRMLS_CC);
++			apc_user_cache = NULL;
+ 			/* cleanup shared memory */
+ 			apc_sma.cleanup(TSRMLS_C);
+ 
+@@ -510,9 +511,17 @@
+     if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &strkey, &keylen) == FAILURE) {
+         return;
+     }
++
++    if (!APCG(enabled) || !apc_user_cache) {
++        RETURN_NULL();
++    }
+     
+     stat = apc_cache_stat(
+         apc_user_cache, strkey, keylen+1 TSRMLS_CC);
++
++    if (!stat) {
++        RETURN_NULL();
++    }
+     
+     RETURN_ZVAL(stat, 0, 1);
+ }
+@@ -615,6 +624,10 @@
+         RETURN_FALSE;
+     }
+ 
++    if (ttl < 0) {
++        ttl = 0;
++    }
++
+     HANDLE_BLOCK_INTERRUPTIONS();
+     
+ 	/* keep it tidy */
+@@ -650,6 +663,7 @@
+ 		        }
+ 		        zend_hash_move_forward_ex(hash, &hpos);
+ 		    }
++			HANDLE_UNBLOCK_INTERRUPTIONS();
+ 			return;
+ 		} else {
+             if (Z_TYPE_P(key) == IS_STRING) {
+@@ -710,7 +724,7 @@
+     zval* val = entry->val;
+ 
+     if (Z_TYPE_P(val) == IS_LONG) {
+-        Z_LVAL_P(val) += args->step;
++        Z_LVAL_P(val) = (long)((unsigned long)Z_LVAL_P(val) + (unsigned long)args->step);
+         args->lval = Z_LVAL_P(val);
+         return 1;
+     }
+@@ -767,7 +781,7 @@
+ 		zval_dtor(success);
+ 	}
+ 
+-    args.step = args.step * -1;
++    args.step = (long)(0UL - (unsigned long)args.step);
+ 
+     if (php_apc_update(strkey, strkey_len, php_inc_updater, &args TSRMLS_CC)) {
+         if (success) ZVAL_TRUE(success);
+@@ -843,12 +857,20 @@
+     t = apc_time();
+ 
+     if (success) {
++        zval_dtor(success);
+         ZVAL_BOOL(success, 0);
+     }
+ 
+-	if (Z_TYPE_P(key) != IS_STRING && Z_TYPE_P(key) != IS_ARRAY) {
+-	    convert_to_string(key);
+-	}
++	{
++	    zval key_copy;
++	    zend_bool use_copy = 0;
++	    if (Z_TYPE_P(key) != IS_STRING && Z_TYPE_P(key) != IS_ARRAY) {
++	        key_copy = *key;
++	        zval_copy_ctor(&key_copy);
++	        convert_to_string(&key_copy);
++	        key = &key_copy;
++	        use_copy = 1;
++	    }
+ 	
+ 	/* check for a string, or array of strings */
+ 	if (Z_TYPE_P(key) == IS_ARRAY || (Z_TYPE_P(key) == IS_STRING && Z_STRLEN_P(key) > 0)) {
+@@ -900,7 +922,7 @@
+ 						    apc_cache_release(
+ 								apc_user_cache, entry TSRMLS_CC);
+ 							/* add the emalloced value to return array */
+-						    zend_hash_add(
++						    zend_hash_update(
+ 								Z_ARRVAL_P(result), Z_STRVAL_PP(hentry), Z_STRLEN_PP(hentry) +1, &result_entry, sizeof(zval*), NULL);
+ 						}
+ 				    } else {
+@@ -926,8 +948,15 @@
+ 
+ 	} else { 
+ 		apc_warning("apc_fetch() expects a string or array of strings." TSRMLS_CC);
++		if (use_copy) {
++		    zval_dtor(&key_copy);
++		}
+ 		RETURN_FALSE; 
+ 	}
++	if (use_copy) {
++	    zval_dtor(&key_copy);
++	}
++	}
+     return;
+ }
+ /* }}} */
+@@ -948,19 +977,32 @@
+ 
+     t = apc_time();
+ 
+-    if (Z_TYPE_P(key) != IS_STRING && Z_TYPE_P(key) != IS_ARRAY) {
+-        convert_to_string(key);
+-    }
++    {
++        zval key_copy;
++        zend_bool use_copy = 0;
++        if (Z_TYPE_P(key) != IS_STRING && Z_TYPE_P(key) != IS_ARRAY) {
++            key_copy = *key;
++            zval_copy_ctor(&key_copy);
++            convert_to_string(&key_copy);
++            key = &key_copy;
++            use_copy = 1;
++        }
+ 
+-    if (Z_TYPE_P(key) == IS_STRING) {
+-        if (Z_STRLEN_P(key)) {
+-		    if (apc_cache_exists(apc_user_cache, Z_STRVAL_P(key), Z_STRLEN_P(key) + 1, t TSRMLS_CC)) {
+-		        RETURN_TRUE;
+-		    } else {
+-				RETURN_FALSE;			
+-			}
+-		}
+-    } else if (Z_TYPE_P(key) == IS_ARRAY) {
++        if (Z_TYPE_P(key) == IS_STRING) {
++            zend_bool exists = 0;
++            if (Z_STRLEN_P(key)) {
++                exists = (apc_cache_exists(apc_user_cache, Z_STRVAL_P(key), Z_STRLEN_P(key) + 1, t TSRMLS_CC) != NULL);
++            }
++            if (use_copy) {
++                zval_dtor(&key_copy);
++            }
++            RETURN_BOOL(exists);
++        }
++        if (use_copy) {
++            zval_dtor(&key_copy);
++        }
++    }
++    if (Z_TYPE_P(key) == IS_ARRAY) {
+     	HashPosition hpos;
+ 		zval **hentry;
+ 		zval *result;
+@@ -977,7 +1019,7 @@
+ 		            MAKE_STD_ZVAL(result_entry);
+ 		            ZVAL_BOOL(result_entry, 1);
+ 				
+-		            zend_hash_add(
++		            zend_hash_update(
+ 						Z_ARRVAL_P(result), 
+ 						Z_STRVAL_PP(hentry), Z_STRLEN_PP(hentry) +1, 
+ 						&result_entry, sizeof(zval*), NULL
+@@ -1176,19 +1218,18 @@
+         RETURN_FALSE;
+     }
+ 
+-    numbytes = php_stream_write(stream, (char*)bd, bd->size);
+-    if (numbytes != bd->size) {
+-        numbytes = -1;
++    {
++        unsigned int bd_size = bd->size;
++        int written = php_stream_write(stream, (char*)bd, bd_size);
++        numbytes = (written == (int)bd_size) ? written : -1;
++        php_stream_close(stream);
++        efree(bd);
++        if (numbytes < 0) {
++            apc_error("Only %d of %u bytes written, possibly out of free disk space" TSRMLS_CC, written, bd_size);
++            RETURN_FALSE;
++        }
+     }
+ 
+-    php_stream_close(stream);
+-    efree(bd);
+-
+-    if (numbytes < 0) {
+-        apc_error("Only %d of %d bytes written, possibly out of free disk space" TSRMLS_CC, numbytes, bd->size);
+-        RETURN_FALSE;
+-    }
+-
+     RETURN_LONG(numbytes);
+ }
+ /* }}} */
+@@ -1252,19 +1293,18 @@
+         RETURN_FALSE;
+     }
+ 
+-    numbytes = php_stream_write(stream, (char*)bd, bd->size);
+-    if(numbytes != bd->size) {
+-        numbytes = -1;
++    {
++        unsigned int bd_size = bd->size;
++        int written = php_stream_write(stream, (char*)bd, bd_size);
++        numbytes = (written == (int)bd_size) ? written : -1;
++        php_stream_close(stream);
++        efree(bd);
++        if (numbytes < 0) {
++            apc_error("Only %d of %u bytes written, possibly out of free disk space" TSRMLS_CC, written, bd_size);
++            RETURN_FALSE;
++        }
+     }
+ 
+-    php_stream_close(stream);
+-    efree(bd);
+-
+-    if(numbytes < 0) {
+-        apc_error("Only %d of %d bytes written, possibly out of free disk space" TSRMLS_CC, numbytes, bd->size);
+-        RETURN_FALSE;
+-    }
+-
+     RETURN_LONG(numbytes);
+ }
+ /* }}} */
+@@ -1288,15 +1328,20 @@
+         return;
+     }
+ 
+-    if (!data_len || data_len != ((apc_bd_t*)data)->size -1) {
+-        apc_error("apc_bin_load string argument does not appear to be a valid APC binary dump due to size (%d vs expected %d)." TSRMLS_CC, data_len, 
+-((apc_bd_t*)data)->size -1);
++    if (data_len < (int)sizeof(apc_bd_t) || (unsigned int)data_len != ((apc_bd_t*)data)->size - 1) {
++        apc_error("apc_bin_load string argument does not appear to be a valid APC binary dump due to size (%d)." TSRMLS_CC, data_len);
+         RETURN_FALSE;
+     }
+ 
+-    apc_bin_load(apc_user_cache, (apc_bd_t*)data, (int)flags TSRMLS_CC);
+-
+-    RETURN_TRUE;
++    {
++        char *copy = emalloc((size_t)data_len + 1);
++        int ret;
++        memcpy(copy, data, (size_t)data_len);
++        copy[data_len] = '\0';
++        ret = apc_bin_load(apc_user_cache, (apc_bd_t*)copy, (int)flags TSRMLS_CC);
++        efree(copy);
++        RETURN_BOOL(ret == 0);
++    }
+ }
+ /* }}} */
+ 
+@@ -1337,23 +1382,26 @@
+     }
+ 
+     len = php_stream_copy_to_mem(stream, &data, PHP_STREAM_COPY_ALL, 0);
++    php_stream_close(stream);
+     if (len == 0) {
++        if (data) efree(data);
+         apc_warning("File passed to apc_bin_loadfile was empty: %s." TSRMLS_CC, filename);
+         RETURN_FALSE;
+     } else if (len < 0) {
++        if (data) efree(data);
+         apc_warning("Error reading file passed to apc_bin_loadfile: %s." TSRMLS_CC, filename);
+         RETURN_FALSE;
+-    } else if (len != ((apc_bd_t*)data)->size) {
+-        apc_warning("file passed to apc_bin_loadfile does not appear to be valid due to size (%d vs expected %d)." TSRMLS_CC, len, 
+-((apc_bd_t*)data)->size -1);
++    } else if (len < (int)sizeof(apc_bd_t) || (unsigned int)len != ((apc_bd_t*)data)->size) {
++        apc_warning("file passed to apc_bin_loadfile does not appear to be valid due to size (%d)." TSRMLS_CC, len);
++        efree(data);
+         RETURN_FALSE;
+     }
+-    php_stream_close(stream);
+ 
+-    apc_bin_load(apc_user_cache, (apc_bd_t*)data, (int)flags TSRMLS_CC);
+-    efree(data);
+-
+-    RETURN_TRUE;
++    {
++        int ret = apc_bin_load(apc_user_cache, (apc_bd_t*)data, (int)flags TSRMLS_CC);
++        efree(data);
++        RETURN_BOOL(ret == 0);
++    }
+ }
+ /* }}} */
+ 

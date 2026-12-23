@@ -1,0 +1,206 @@
+Description: Fix APCu deadlocks under RLOCK, apc_bin validation, and zval leaks
+ - apc_cache.c: wrap apc_cache_info() under APC_RLOCK in zend_try/zend_catch
+   so bailout cannot leave the rwlock held and signals blocked; release cache
+   entry on context creation failure or bailout in apc_cache_fetch(); free
+   newly allocated zval in apc_copy_zval() when my_copy_zval() returns a
+   previously copied recursive reference.
+ - apc_bin.c: fix signed/unsigned pointer checks in SWIZZLE; zero-allocate
+   ptr_list and bd->entries; update bd->num_entries after skipped entries;
+   wrap apc_bin_dump() body under APC_RLOCK in zend_try/zend_catch; reject
+   unswizzled dumps in apc_bin_load() so checksum/bounds checks are mandatory.
+ - apc_iterator.c: check apc_cache_make_context() return value and call
+   apc_cache_destroy_context() instead of apc_pool_destroy().
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/apc_cache.c
++++ b/apc_cache.c
+@@ -923,9 +923,14 @@
+ 
+ 		/* create unpool context */
+ 		if (apc_cache_make_context(cache, &ctxt, APC_CONTEXT_NOSHARE, APC_UNPOOL, APC_COPY_OUT, 0 TSRMLS_CC)) {
+-
+-			/* copy to destination */
+-			apc_cache_fetch_zval(&ctxt, *dst, entry->val TSRMLS_CC);
++			zend_try {
++				/* copy to destination */
++				apc_cache_fetch_zval(&ctxt, *dst, entry->val TSRMLS_CC);
++			} zend_catch {
++				apc_cache_release(cache, entry TSRMLS_CC);
++				apc_cache_destroy_context(&ctxt TSRMLS_CC);
++				zend_bailout();
++			} zend_end_try();
+ 
+ 			/* release entry */
+ 			apc_cache_release(
+@@ -936,6 +941,8 @@
+ 
+ 			/* set result */
+ 			ret = 1;
++		} else {
++			apc_cache_release(cache, entry TSRMLS_CC);
+ 		}
+ 	}
+ 	
+@@ -1465,17 +1472,27 @@
+     
+     assert(src != NULL);
+ 
+-    if (!dst) {
+-        if(ctxt->copy == APC_COPY_OUT) {
+-            ALLOC_ZVAL(dst);
+-            CHECK(dst);
+-        } else {
+-            CHECK(dst = (zval*) pool->palloc(pool, sizeof(zval) TSRMLS_CC));
+-        }
+-    }
+-
+-    CHECK(dst = my_copy_zval(dst, src, ctxt TSRMLS_CC));
+-    return dst;
++    {
++        zval *orig_dst = dst;
++        int allocated_out = 0;
++        if (!dst) {
++            if(ctxt->copy == APC_COPY_OUT) {
++                ALLOC_ZVAL(dst);
++                CHECK(dst);
++                orig_dst = dst;
++                allocated_out = 1;
++            } else {
++                CHECK(dst = (zval*) pool->palloc(pool, sizeof(zval) TSRMLS_CC));
++                orig_dst = dst;
++            }
++        }
++
++        CHECK(dst = my_copy_zval(dst, src, ctxt TSRMLS_CC));
++        if (allocated_out && dst != orig_dst) {
++            FREE_ZVAL(orig_dst);
++        }
++        return dst;
++    }
+ }
+ /* }}} */
+ 
+@@ -1589,6 +1606,7 @@
+ 
+     /* read lock header */
+     APC_RLOCK(cache->header);
++    zend_try {
+ 
+     array_init(info);
+     add_assoc_long(info, "num_slots", cache->nslots);
+@@ -1646,6 +1664,10 @@
+         add_assoc_zval(info, "deleted_list", gc);
+         add_assoc_zval(info, "slot_distribution", slots);
+     }
++    } zend_catch {
++        APC_RUNLOCK(cache->header);
++        zend_bailout();
++    } zend_end_try();
+ 	
+ 	/* unlock header */
+ 	APC_RUNLOCK(cache->header);
+--- a/apc_bin.c
++++ b/apc_bin.c
+@@ -43,12 +43,12 @@
+ 
+ #define SWIZZLE(bd, ptr)  \
+     do { \
+-        if((ptrdiff_t)bd < (ptrdiff_t)ptr && (size_t)ptr < ((size_t)bd + bd->size)) { \
+-            printf("SWIZZLE: %x ~> ", ptr); \
+-            ptr = (void*)((ptrdiff_t)(ptr) - (ptrdiff_t)(bd)); \
+-            printf("%x in %s on line %d", ptr, __FILE__, __LINE__); \
+-        } else if((ptrdiff_t)ptr > bd->size) { /* not swizzled */ \
+-            apc_error("pointer to be swizzled is not within allowed memory range! (%x < %x < %x) in %s on %d" TSRMLS_CC, (ptrdiff_t)bd, ptr, ((size_t)bd + bd->size), __FILE__, __LINE__); \
++        if((size_t)(ptr) > (size_t)(bd) && (size_t)(ptr) < ((size_t)(bd) + (size_t)(bd)->size)) { \
++            printf("SWIZZLE: %p ~> ", (void*)(ptr)); \
++            ptr = (void*)((size_t)(ptr) - (size_t)(bd)); \
++            printf("%p in %s on line %d", (void*)(ptr), __FILE__, __LINE__); \
++        } else if((size_t)(ptr) > (size_t)(bd)->size) { /* not swizzled */ \
++            apc_error("pointer to be swizzled is not within allowed memory range! (%p < %p < %p) in %s on %d" TSRMLS_CC, (void*)(bd), (void*)(ptr), (void*)((size_t)(bd) + (size_t)(bd)->size), __FILE__, __LINE__); \
+             return; \
+         } \
+         printf("\n"); \
+@@ -267,7 +267,7 @@
+     void ***ptr_list;
+ 
+     count = zend_llist_count(ll);
+-    ptr_list = emalloc(count * sizeof(void**));
++    ptr_list = ecalloc(count ? count : 1, sizeof(void**));
+     ptr = zend_llist_get_first(ll);
+     for(i=0; i < count; i++) {
+ #if APC_BINDUMP_DEBUG
+@@ -485,10 +485,14 @@
+         return NULL;
+     }
+ 
++    zend_try {
+     ctxt.copy = APC_COPY_OTHER; /* avoid stupid ALLOC_ZVAL calls here, hack */
+     apc_bd_alloc_ex((void*)((unsigned char *)bd + header_size), bd->size - header_size - 1 TSRMLS_CC);
+     bd->num_entries = count;
+     bd->entries = apc_bd_alloc_ex(NULL, sizeof(apc_bd_entry_t) * count TSRMLS_CC);
++    if (bd->entries && count > 0) {
++        memset(bd->entries, 0, sizeof(apc_bd_entry_t) * count);
++    }
+ 
+     /* User entries */
+     zend_hash_init(&ctxt.copied, 0, NULL, NULL, 0);
+@@ -558,6 +562,7 @@
+             }
+         }
+     }
++    bd->num_entries = count;
+     zend_hash_destroy(&ctxt.copied);
+     ctxt.copied.nTableSize=0;
+ 
+@@ -565,6 +570,10 @@
+     bd = apc_swizzle_bd(bd, &ll TSRMLS_CC);
+     zend_llist_destroy(&ll);
+     zend_hash_destroy(&APCG(apc_bd_alloc_list));
++    } zend_catch {
++        APC_RUNLOCK(cache->header);
++        zend_bailout();
++    } zend_end_try();
+ 
+     APC_RUNLOCK(cache->header);
+ 
+@@ -587,10 +596,11 @@
+         return -1;
+     }
+ 
+-    if (bd->swizzled) {
+-        if(apc_unswizzle_bd(bd, flags TSRMLS_CC) < 0) {
+-            return -1;
+-        }
++    if (!bd->swizzled) {
++        return -1;
++    }
++    if (apc_unswizzle_bd(bd, flags TSRMLS_CC) < 0) {
++        return -1;
+     }
+ 
+     for(i = 0; i < bd->num_entries; i++) {
+--- a/apc_iterator.c
++++ b/apc_iterator.c
+@@ -54,13 +54,13 @@
+     }
+ 
+     if (APC_ITER_VALUE & iterator->format) {
+-    	apc_cache_make_context(
+-    		apc_user_cache, &ctxt, APC_CONTEXT_NOSHARE, APC_UNPOOL, APC_COPY_OUT, 0 TSRMLS_CC);
+-    	
+-        MAKE_STD_ZVAL(zvalue);
+-        apc_cache_fetch_zval(&ctxt, zvalue, slot->value->val TSRMLS_CC);
+-        apc_pool_destroy(ctxt.pool TSRMLS_CC);
+-        add_assoc_zval(item->value, "value", zvalue);
++        if (apc_cache_make_context(
++                apc_user_cache, &ctxt, APC_CONTEXT_NOSHARE, APC_UNPOOL, APC_COPY_OUT, 0 TSRMLS_CC)) {
++            MAKE_STD_ZVAL(zvalue);
++            apc_cache_fetch_zval(&ctxt, zvalue, slot->value->val TSRMLS_CC);
++            apc_cache_destroy_context(&ctxt TSRMLS_CC);
++            add_assoc_zval(item->value, "value", zvalue);
++        }
+     }
+     if (APC_ITER_NUM_HITS & iterator->format) {
+         add_assoc_long(item->value, "num_hits", ATOMIC_READ(apc_user_cache, slot->nhits));

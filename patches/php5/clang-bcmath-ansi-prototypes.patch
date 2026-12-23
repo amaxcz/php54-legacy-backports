@@ -1,0 +1,208 @@
+Description: Convert K&R function definitions in ext/bcmath/libbcmath to ANSI C
+ Convert all 18 K&R-style function definitions across ext/bcmath/libbcmath/src/*.c
+ to ANSI C prototypes to eliminate all -Wdeprecated-non-prototype warnings.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/ext/bcmath/libbcmath/src/add.c
++++ b/ext/bcmath/libbcmath/src/add.c
+@@ -44,9 +44,7 @@
+    is the minimum scale for the result. */
+ 
+ void
+-bc_add (n1, n2, result, scale_min)
+-     bc_num n1, n2, *result;
+-     int scale_min;
++bc_add(bc_num n1, bc_num n2, bc_num *result, int scale_min)
+ {
+   bc_num sum = NULL;
+   int cmp_res;
+--- a/ext/bcmath/libbcmath/src/compare.c
++++ b/ext/bcmath/libbcmath/src/compare.c
+@@ -44,10 +44,7 @@
+    compare the magnitudes. */
+ 
+  int
+-_bc_do_compare (n1, n2, use_sign, ignore_last)
+-     bc_num n1, n2;
+-     int use_sign;
+-     int ignore_last;
++_bc_do_compare(bc_num n1, bc_num n2, int use_sign, int ignore_last)
+ {
+   char *n1ptr, *n2ptr;
+   int  count;
+@@ -153,8 +150,7 @@
+ /* This is the "user callable" routine to compare numbers N1 and N2. */
+ 
+ int
+-bc_compare (n1, n2)
+-     bc_num n1, n2;
++bc_compare(bc_num n1, bc_num n2)
+ {
+   return _bc_do_compare (n1, n2, TRUE, FALSE);
+ }
+--- a/ext/bcmath/libbcmath/src/debug.c
++++ b/ext/bcmath/libbcmath/src/debug.c
+@@ -57,10 +57,7 @@
+ 
+ /* pv prints a character array as if it was a string of bcd digits. */
+ void
+-pv (name, num, len)
+-     char *name;
+-     unsigned char *num;
+-     int len;
++pv(char *name, unsigned char *num, int len)
+ {
+   int i;
+   printf ("%s=", name);
+--- a/ext/bcmath/libbcmath/src/div.c
++++ b/ext/bcmath/libbcmath/src/div.c
+@@ -45,10 +45,7 @@
+    the same pointers.  */
+ 
+ static void
+-_one_mult (num, size, digit, result)
+-     unsigned char *num;
+-     int size, digit;
+-     unsigned char *result;
++_one_mult(unsigned char *num, int size, int digit, unsigned char *result)
+ {
+   int carry, value;
+   unsigned char *nptr, *rptr;
+--- a/ext/bcmath/libbcmath/src/doaddsub.c
++++ b/ext/bcmath/libbcmath/src/doaddsub.c
+@@ -44,9 +44,7 @@
+    SCALE_MIN is to set the minimum scale of the result. */
+ 
+  bc_num
+-_bc_do_add (n1, n2, scale_min)
+-     bc_num n1, n2;
+-     int scale_min;
++_bc_do_add(bc_num n1, bc_num n2, int scale_min)
+ {
+   bc_num sum;
+   int sum_scale, sum_digits;
+@@ -136,9 +134,7 @@
+    of the result. */
+ 
+  bc_num
+-_bc_do_sub (n1, n2, scale_min)
+-     bc_num n1, n2;
+-     int scale_min;
++_bc_do_sub(bc_num n1, bc_num n2, int scale_min)
+ {
+   bc_num diff;
+   int diff_scale, diff_len;
+--- a/ext/bcmath/libbcmath/src/init.c
++++ b/ext/bcmath/libbcmath/src/init.c
+@@ -45,8 +45,7 @@
+ /* new_num allocates a number and sets fields to known values. */
+ 
+ bc_num
+-_bc_new_num_ex (length, scale, persistent)
+-     int length, scale, persistent;
++_bc_new_num_ex(int length, int scale, int persistent)
+ {
+   bc_num temp;
+   /* PHP Change:  add length check */
+@@ -81,9 +80,7 @@
+    frees the storage if reference count is zero. */
+ 
+ void
+-_bc_free_num_ex (num, persistent)
+-    bc_num *num;
+-    int persistent;
++_bc_free_num_ex(bc_num *num, int persistent)
+ {
+   if (*num == NULL) return;
+   (*num)->n_refs--;
+--- a/ext/bcmath/libbcmath/src/int2num.c
++++ b/ext/bcmath/libbcmath/src/int2num.c
+@@ -42,9 +42,7 @@
+ /* Convert an integer VAL to a bc number NUM. */
+ 
+ void
+-bc_int2num (num, val)
+-     bc_num *num;
+-     int val;
++bc_int2num(bc_num *num, int val)
+ {
+   char buffer[30];
+   char *bptr, *vptr;
+--- a/ext/bcmath/libbcmath/src/nearzero.c
++++ b/ext/bcmath/libbcmath/src/nearzero.c
+@@ -43,9 +43,7 @@
+    Last digit is defined by scale. */
+ 
+ char
+-bc_is_near_zero (num, scale)
+-     bc_num num;
+-     int scale;
++bc_is_near_zero(bc_num num, int scale)
+ {
+   int  count;
+   char *nptr;
+--- a/ext/bcmath/libbcmath/src/neg.c
++++ b/ext/bcmath/libbcmath/src/neg.c
+@@ -41,8 +41,7 @@
+ /* In some places we need to check if the number is negative. */
+ 
+ char
+-bc_is_neg (num)
+-     bc_num num;
++bc_is_neg(bc_num num)
+ {
+   return num->n_sign == MINUS;
+ }
+--- a/ext/bcmath/libbcmath/src/num2long.c
++++ b/ext/bcmath/libbcmath/src/num2long.c
+@@ -44,8 +44,7 @@
+    the NUM for zero after having a zero returned. */
+ 
+ long
+-bc_num2long (num)
+-     bc_num num;
++bc_num2long(bc_num num)
+ {
+   long val;
+   char *nptr;
+--- a/ext/bcmath/libbcmath/src/recmul.c
++++ b/ext/bcmath/libbcmath/src/recmul.c
+@@ -51,9 +51,7 @@
+ /* Multiply utility routines */
+ 
+ static bc_num
+-new_sub_num (length, scale, value)
+-     int length, scale;
+-     char *value;
++new_sub_num(int length, int scale, char *value)
+ {
+   bc_num temp;
+ 
+--- a/ext/bcmath/libbcmath/src/rmzero.c
++++ b/ext/bcmath/libbcmath/src/rmzero.c
+@@ -43,8 +43,7 @@
+    correct place and adjusts the length. */
+ 
+  void
+-_bc_rm_leading_zeros (num)
+-     bc_num num;
++_bc_rm_leading_zeros(bc_num num)
+ {
+   /* We can move n_value to point to the first non zero digit! */
+   while (*num->n_value == 0 && num->n_len > 1) {
+--- a/ext/bcmath/libbcmath/src/sub.c
++++ b/ext/bcmath/libbcmath/src/sub.c
+@@ -44,9 +44,7 @@
+    is the minimum scale for the result. */
+ 
+ void
+-bc_sub (n1, n2, result, scale_min)
+-     bc_num n1, n2, *result;
+-     int scale_min;
++bc_sub(bc_num n1, bc_num n2, bc_num *result, int scale_min)
+ {
+   bc_num diff = NULL;
+   int cmp_res;

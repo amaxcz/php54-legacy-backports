@@ -1,0 +1,92 @@
+Description: FastCGI bounds and error-handling fixes from PHP 5.4 internal audit.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-23
+diff --git a/sapi/cgi/fastcgi.c b/sapi/cgi/fastcgi.c
+index 96441407..06be3f58 100644
+--- a/sapi/cgi/fastcgi.c
++++ b/sapi/cgi/fastcgi.c
+@@ -1009,8 +1009,7 @@ static int fcgi_read_request(fcgi_request *req)
+ 			return 0;
+ 		}
+ 
+-		q = req->env.list;
+-		while (q != NULL) {
++		for (q = req->env.list; q != NULL; q = q->list_next) {
+ 			if (zend_hash_find(&fcgi_mgmt_vars, q->var, q->var_len, (void**) &value) != SUCCESS) {
+ 				continue;
+ 			}
+@@ -1158,6 +1157,8 @@ static inline void fcgi_close(fcgi_request *req, int force, int destroy)
+ 		req->nodelay = 0;
+ #endif
+ 		req->fd = -1;
++		req->in_len = 0;
++		req->in_pad = 0;
+ 	}
+ }
+ 
+diff --git a/sapi/fpm/fpm/fastcgi.c b/sapi/fpm/fpm/fastcgi.c
+index ae8ce648..0a2b418a 100644
+--- a/sapi/fpm/fpm/fastcgi.c
++++ b/sapi/fpm/fpm/fastcgi.c
+@@ -511,6 +511,7 @@ static int fcgi_read_request(fcgi_request *req)
+ 	req->keep = 0;
+ 	req->closed = 0;
+ 	req->in_len = 0;
++	req->in_pad = 0;
+ 	req->out_hdr = NULL;
+ 	req->out_pos = req->out_buf;
+ 	ALLOC_HASHTABLE(req->env);
+@@ -769,6 +770,8 @@ void fcgi_close(fcgi_request *req, int force, int destroy)
+ 		close(req->fd);
+ #endif
+ 		req->fd = -1;
++		req->in_len = 0;
++		req->in_pad = 0;
+ 		fpm_request_finished();
+ 	}
+ }
+@@ -1052,13 +1055,11 @@ int fcgi_finish_request(fcgi_request *req, int force_close)
+ {
+ 	int ret = 1;
+ 
+-	if (req->fd >= 0) {
+-		if (!req->closed) {
+-			ret = fcgi_flush(req, 1);
+-			req->closed = 1;
+-		}
+-		fcgi_close(req, force_close, 1);
++	if (req->fd >= 0 && !req->closed) {
++		ret = fcgi_flush(req, 1);
++		req->closed = 1;
+ 	}
++	fcgi_close(req, force_close, 1);
+ 	return ret;
+ }
+ 
+diff --git a/sapi/fpm/fpm/fpm_log.c b/sapi/fpm/fpm/fpm_log.c
+index 9fa0e20d..29e3a7f9 100644
+--- a/sapi/fpm/fpm/fpm_log.c
++++ b/sapi/fpm/fpm/fpm_log.c
+@@ -425,7 +425,7 @@ int fpm_log_write(char *log_format TSRMLS_DC) /* {{{ */
+ 							}
+ 							s++;
+ 						}
+-						if (s[1] == '\0') {
++						if (*s == '\0' || s[1] == '\0') {
+ 							zlog(ZLOG_WARNING, "missing closing embrace in the access.format");
+ 							return -1;
+ 						}
+diff --git a/sapi/fpm/fpm/fpm_main.c b/sapi/fpm/fpm/fpm_main.c
+index 0df66b01..ac587607 100644
+--- a/sapi/fpm/fpm/fpm_main.c
++++ b/sapi/fpm/fpm/fpm_main.c
+@@ -1522,6 +1522,7 @@ PHP_FUNCTION(fastcgi_finish_request) /* {{{ */
+ 		php_header(TSRMLS_C);
+ 
+ 		fcgi_flush(request, 1);
++		request->closed = 1;
+ 		fcgi_close(request, 0, 0);
+ 		RETURN_TRUE;
+ 	}

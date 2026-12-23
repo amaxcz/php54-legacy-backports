@@ -1,0 +1,23 @@
+[package]
+name = "php5"
+maintainer = "Aleksey Maximov <amaxcz@users.noreply.github.com>"
+version_suffix = "amaxcz"
+append_timestamp = true
+section = "php"
+priority = "optional"
+xz_preset = 6
+
+[apt]
+suite = "wheezy"
+suites = ["wheezy", "precise"]
+component = "main"
+architectures = ["all", "amd64"]
+origin = "php54-legacy-backports"
+label = "PHP 5.4 Legacy Backports"
+description = "Security-hardened PHP 5.4.45 packages for Debian 7 Wheezy and Ubuntu 12.04 Precise."
+base_url = "https://php54-legacy-backports.dont-stop-me-now.com"
+homepage = "https://github.com/amaxcz/php54-legacy-backports"
+portal_url = "https://dont-stop-me-now.com/"
+author = "Aleksey Maximov"
+author_url = "https://github.com/amaxcz"
+keep_versions = 1

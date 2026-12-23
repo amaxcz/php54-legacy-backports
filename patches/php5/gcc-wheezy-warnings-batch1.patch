@@ -1,0 +1,204 @@
+Description: Fix Wheezy GCC 4.7.2 warnings and inifile_filter() ignored error return
+ - ext/dba/libinifile/inifile.c: return ret instead of hardcoded SUCCESS in
+   inifile_filter(); migrate deprecated php_stream_copy_to_stream() calls to
+   php_stream_copy_to_stream_ex(..., NULL) checking == FAILURE.
+ - ext/bcmath/libbcmath/src/recmul.c, ext/standard/mail.c,
+   ext/standard/var.c, ext/openssl/openssl.c, ext/bz2/bz2_filter.c,
+   ext/zlib/zlib_filter.c: remove unused variables and dead assignments.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/dba/libinifile/inifile.c
++++ b/ext/dba/libinifile/inifile.c
+@@ -402,7 +402,7 @@
+ 		return FAILURE;
+ 	}
+ 	php_stream_seek(dba->fp, pos_start, SEEK_SET);
+-	if (!php_stream_copy_to_stream(dba->fp, fp, pos_end - pos_start)) {
++	if (php_stream_copy_to_stream_ex(dba->fp, fp, pos_end - pos_start, NULL) == FAILURE) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Could not copy group [%zu - %zu] to temporary stream", pos_start, pos_end);
+ 		return FAILURE;
+ 	} 
+@@ -427,7 +427,7 @@
+ 			pos_curr = php_stream_tell(from->fp);
+ 			if (pos_start != pos_next) {
+ 				php_stream_seek(from->fp, pos_start, SEEK_SET);
+-				if (!php_stream_copy_to_stream(from->fp, dba->fp, pos_next - pos_start)) {
++				if (php_stream_copy_to_stream_ex(from->fp, dba->fp, pos_next - pos_start, NULL) == FAILURE) {
+ 					php_error_docref(NULL TSRMLS_CC, E_WARNING, "Could not copy [%zu - %zu] from temporary stream", pos_next, pos_start);
+ 					ret = FAILURE;
+ 				}
+@@ -446,13 +446,13 @@
+ 	}
+ 	if (pos_start != pos_next) {
+ 		php_stream_seek(from->fp, pos_start, SEEK_SET);
+-		if (!php_stream_copy_to_stream(from->fp, dba->fp, pos_next - pos_start)) {
++		if (php_stream_copy_to_stream_ex(from->fp, dba->fp, pos_next - pos_start, NULL) == FAILURE) {
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Could not copy [%zu - %zu] from temporary stream", pos_next, pos_start);
+ 			ret = FAILURE;
+ 		}
+ 	}
+ 	inifile_line_free(&ln);
+-	return SUCCESS;
++	return ret;
+ }
+ /* }}} */
+ 
+@@ -497,7 +497,7 @@
+ 			php_stream_seek(dba->fp, 0, SEEK_END);
+ 			if (pos_grp_next != (size_t)php_stream_tell(dba->fp)) {
+ 				php_stream_seek(dba->fp, pos_grp_next, SEEK_SET);
+-				if (!php_stream_copy_to_stream(dba->fp, fp_tmp, PHP_STREAM_COPY_ALL)) {
++				if (php_stream_copy_to_stream_ex(dba->fp, fp_tmp, PHP_STREAM_COPY_ALL, NULL) == FAILURE) {
+ 					php_error_docref(NULL TSRMLS_CC, E_WARNING, "Could not copy remainder to temporary stream");
+ 					ret = FAILURE;
+ 				}
+@@ -538,7 +538,7 @@
+ 		if (fp_tmp && php_stream_tell(fp_tmp)) {
+ 			php_stream_seek(fp_tmp, 0, SEEK_SET);
+ 			php_stream_seek(dba->fp, 0, SEEK_END);
+-			if (!php_stream_copy_to_stream(fp_tmp, dba->fp, PHP_STREAM_COPY_ALL)) {
++			if (php_stream_copy_to_stream_ex(fp_tmp, dba->fp, PHP_STREAM_COPY_ALL, NULL) == FAILURE) {
+ 				php_error_docref(NULL TSRMLS_CC, E_RECOVERABLE_ERROR, "Could not copy from temporary stream - ini file truncated");
+ 				ret = FAILURE;
+ 			}
+--- a/ext/bcmath/libbcmath/src/recmul.c
++++ b/ext/bcmath/libbcmath/src/recmul.c
+@@ -181,7 +181,6 @@
+ 	     int full_scale TSRMLS_DC)
+ { 
+   bc_num u0, u1, v0, v1;
+-  int u0len, v0len;
+   bc_num m1, m2, m3, d1, d2;
+   int n, prodlen, m1zero;
+   int d1len, d2len;
+@@ -214,10 +213,8 @@
+     }
+   _bc_rm_leading_zeros (u1);
+   _bc_rm_leading_zeros (u0);
+-  u0len = u0->n_len;
+   _bc_rm_leading_zeros (v1);
+   _bc_rm_leading_zeros (v0);
+-  v0len = v0->n_len;
+ 
+   m1zero = bc_is_zero(u1 TSRMLS_CC) || bc_is_zero(v1 TSRMLS_CC);
+ 
+--- a/ext/standard/mail.c
++++ b/ext/standard/mail.c
+@@ -223,7 +223,6 @@
+ 
+ static int php_mail_detect_multiple_crlf(char *hdr) {
+ 	/* This function detects multiple/malformed multiple newlines. */
+-	size_t len;
+ 
+ 	if (!hdr || !strlen(hdr)) {
+ 		return 0;
+--- a/ext/standard/var.c
++++ b/ext/standard/var.c
+@@ -965,7 +965,6 @@
+ 	int buf_len;
+ 	const unsigned char *p;
+ 	php_unserialize_data_t var_hash;
+-	int oldlevel;
+ 	zval *old_rval = return_value;
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &buf, &buf_len) == FAILURE) {
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -567,7 +567,7 @@
+ {
+ 	zval **data;
+ 	zval *subitem, *subentries;
+-	int i, j = -1, last = -1, obj_cnt = 0;
++	int i;
+ 	char *sname;
+ 	int nid;
+ 	X509_NAME_ENTRY * ne;
+@@ -589,7 +589,6 @@
+ 		ne  = X509_NAME_get_entry(name, i);
+ 		obj = X509_NAME_ENTRY_get_object(ne);
+ 		nid = OBJ_obj2nid(obj);
+-		obj_cnt = 0;
+ 
+ 		if (shortname) {
+ 			sname = (char *) OBJ_nid2sn(nid);
+@@ -4478,14 +4477,12 @@
+ {
+ 	php_stream *stream;
+ 	SSL *ssl;
+-	X509 *err_cert;
+ 	int err, depth, ret;
+ 	zval **val;
+ 
+ 	ret = preverify_ok;
+ 
+ 	/* determine the status for the current cert */
+-	err_cert = X509_STORE_CTX_get_current_cert(ctx);
+ 	err = X509_STORE_CTX_get_error(ctx);
+ 	depth = X509_STORE_CTX_get_error_depth(ctx);
+ 
+--- a/ext/bz2/bz2_filter.c
++++ b/ext/bz2/bz2_filter.c
+@@ -219,7 +219,6 @@
+ 	size_t consumed = 0;
+ 	int status;
+ 	php_stream_filter_status_t exit_status = PSFS_FEED_ME;
+-	bz_stream *streamp;
+ 
+ 	if (!thisfilter || !thisfilter->abstract) {
+ 		/* Should never happen */
+@@ -227,7 +226,6 @@
+ 	}
+ 
+ 	data = (php_bz2_filter_data *)(thisfilter->abstract);
+-	streamp = &(data->strm);
+ 
+ 	while (buckets_in->head) {
+ 		size_t bin = 0, desired;
+--- a/ext/zlib/zlib_filter.c
++++ b/ext/zlib/zlib_filter.c
+@@ -62,10 +62,9 @@
+ {
+ 	php_zlib_filter_data *data;
+ 	php_stream_bucket *bucket;
+-	size_t consumed = 0, original_out, original_in;
++	size_t consumed = 0;
+ 	int status;
+ 	php_stream_filter_status_t exit_status = PSFS_FEED_ME;
+-	z_stream *streamp;
+ 
+ 	if (!thisfilter || !thisfilter->abstract) {
+ 		/* Should never happen */
+@@ -73,9 +72,6 @@
+ 	}
+ 
+ 	data = (php_zlib_filter_data *)(thisfilter->abstract);
+-	streamp = &(data->strm);
+-	original_in = data->strm.total_in;
+-	original_out = data->strm.total_out;
+ 
+ 	while (buckets_in->head) {
+ 		size_t bin = 0, desired;
+@@ -191,10 +187,9 @@
+ {
+ 	php_zlib_filter_data *data;
+ 	php_stream_bucket *bucket;
+-	size_t consumed = 0, original_out, original_in;
++	size_t consumed = 0;
+ 	int status;
+ 	php_stream_filter_status_t exit_status = PSFS_FEED_ME;
+-	z_stream *streamp;
+ 
+ 	if (!thisfilter || !thisfilter->abstract) {
+ 		/* Should never happen */
+@@ -202,9 +197,6 @@
+ 	}
+ 
+ 	data = (php_zlib_filter_data *)(thisfilter->abstract);
+-	streamp = &(data->strm);
+-	original_in = data->strm.total_in;
+-	original_out = data->strm.total_out;
+ 
+ 	while (buckets_in->head) {
+ 		size_t bin = 0, desired;

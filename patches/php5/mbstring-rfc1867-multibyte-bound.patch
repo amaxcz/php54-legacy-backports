@@ -1,0 +1,66 @@
+Description: Bound multibyte scans in RFC1867 header parsing.
+Origin: PHP 5.4 local safety backport after source audit
+
+diff --git a/ext/mbstring/mbstring.c b/ext/mbstring/mbstring.c
+index 919d1f5a..515c1229 100644
+--- a/ext/mbstring/mbstring.c
++++ b/ext/mbstring/mbstring.c
+@@ -1089,36 +1089,50 @@ static char *php_mb_rfc1867_substring_conf(const zend_encoding *encoding, char *
+ static char *php_mb_rfc1867_getword(const zend_encoding *encoding, char **line, char stop TSRMLS_DC) /* {{{ */
+ {
+ 	char *pos = *line, quote;
++	char *end = pos + strlen(pos);
++	size_t char_len;
+ 	char *res;
+ 
+-	while (*pos && *pos != stop) {
++	while (pos < end && *pos != stop) {
+ 		if ((quote = *pos) == '"' || quote == '\'') {
+ 			++pos;
+-			while (*pos && *pos != quote) {
++			while (pos < end && *pos != quote) {
+ 				if (*pos == '\\' && pos[1] && pos[1] == quote) {
+ 					pos += 2;
+ 				} else {
+ 					++pos;
+ 				}
+ 			}
+-			if (*pos) {
++			if (pos < end) {
+ 				++pos;
+ 			}
+ 		} else {
+-			pos += php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
++			char_len = php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
++			if (char_len > (size_t) (end - pos)) {
++				char_len = end - pos;
++			} else if (char_len == 0) {
++				char_len = 1;
++			}
++			pos += char_len;
+ 
+ 		}
+ 	}
+-	if (*pos == '\0') {
++	if (pos == end) {
+ 		res = estrdup(*line);
+-		*line += strlen(*line);
++		*line = end;
+ 		return res;
+ 	}
+ 
+ 	res = estrndup(*line, pos - *line);
+ 
+-	while (*pos == stop) {
+-		pos += php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
++	while (pos < end && *pos == stop) {
++		char_len = php_mb_mbchar_bytes_ex(pos, (const mbfl_encoding *)encoding);
++		if (char_len > (size_t) (end - pos)) {
++			char_len = end - pos;
++		} else if (char_len == 0) {
++			char_len = 1;
++		}
++		pos += char_len;
+ 	}
+ 
+ 	*line = pos;

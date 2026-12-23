@@ -1,0 +1,128 @@
+Description: Guard NULL dereferences and deref-before-check findings reported by gcc -fanalyzer
+ in SOAP, HTTP stream wrapper, fopen/include path helpers, CGI query parsing, and CLI server.
+Origin: upstream-backport-local
+---
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -509,7 +509,7 @@
+ 		if (encode == NULL) {
+ 			encode = get_conversion(UNKNOWN_TYPE);
+ 		}
+-		if (SOAP_GLOBAL(typemap) && encode->details.type_str) {
++		if (encode && SOAP_GLOBAL(typemap) && encode->details.type_str) {
+ 			smart_str nscat = {0};
+ 			encodePtr *new_enc;
+ 
+@@ -524,7 +524,7 @@
+ 			}
+ 			smart_str_free(&nscat);			
+ 		}
+-		if (encode->to_xml) {
++		if (encode && encode->to_xml) {
+ 			node = encode->to_xml(&encode->details, data, style, parent TSRMLS_CC);
+ 			if (add_type) {
+ 				set_ns_and_type(node, &encode->details);
+--- a/ext/standard/http_fopen_wrapper.c
++++ b/ext/standard/http_fopen_wrapper.c
+@@ -194,7 +194,7 @@
+ 		return NULL;
+ 	}
+ 
+-	if (strncasecmp(resource->scheme, "http", sizeof("http")) && strncasecmp(resource->scheme, "https", sizeof("https"))) {
++	if (!resource->scheme || (strncasecmp(resource->scheme, "http", sizeof("http")) && strncasecmp(resource->scheme, "https", sizeof("https")))) {
+ 		if (!context ||
+ 			php_stream_context_get_option(context, wrapper->wops->label, "proxy", &tmpzval) == FAILURE ||
+ 			Z_TYPE_PP(tmpzval) != IS_STRING ||
+--- a/main/fopen_wrappers.c
++++ b/main/fopen_wrappers.c
+@@ -566,7 +566,7 @@
+ 	 */
+ 	if (zend_is_executing(TSRMLS_C)) {
+ 		const char *exec_fname = zend_get_executed_filename(TSRMLS_C);
+-		int exec_fname_length = strlen(exec_fname);
++		int exec_fname_length = exec_fname ? strlen(exec_fname) : 0;
+ 
+ 		while ((--exec_fname_length >= 0) && !IS_SLASH(exec_fname[exec_fname_length]));
+ 		if (exec_fname && exec_fname[0] != '[' &&
+@@ -643,11 +643,11 @@
+ 	 */
+ 	if (zend_is_executing(TSRMLS_C)) {
+ 		exec_fname = zend_get_executed_filename(TSRMLS_C);
+-		exec_fname_length = strlen(exec_fname);
++		exec_fname_length = exec_fname ? strlen(exec_fname) : 0;
+ 		path_length = strlen(path);
+ 
+ 		while ((--exec_fname_length >= 0) && !IS_SLASH(exec_fname[exec_fname_length]));
+-		if ((exec_fname && exec_fname[0] == '[') || exec_fname_length <= 0) {
++		if ((!exec_fname || exec_fname[0] == '[') || exec_fname_length <= 0) {
+ 			/* [no active file] or no path */
+ 			pathbuf = estrdup(path);
+ 		} else {
+--- a/main/streams/memory.c
++++ b/main/streams/memory.c
+@@ -722,7 +722,7 @@
+ 		stream->ops = &php_stream_rfc2397_ops;
+ 		ts = (php_stream_temp_data*)stream->abstract;
+ 		assert(ts != NULL);
+-		ts->mode = mode && mode[0] == 'r' && mode[1] != '+' ? TEMP_STREAM_READONLY : 0;
++		ts->mode = mode[0] == 'r' && mode[1] != '+' ? TEMP_STREAM_READONLY : 0;
+ 		ts->meta = meta;
+ 	}
+ 	efree(comma);
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -1467,11 +1467,11 @@
+ 	 */
+ 	if (zend_is_executing(TSRMLS_C)) {
+ 		exec_fname = zend_get_executed_filename(TSRMLS_C);
+-		exec_fname_length = strlen(exec_fname);
++		exec_fname_length = exec_fname ? strlen(exec_fname) : 0;
+ 		path_length = strlen(path);
+ 
+ 		while ((--exec_fname_length >= 0) && !IS_SLASH(exec_fname[exec_fname_length]));
+-		if ((exec_fname && exec_fname[0] == '[')
++		if ((!exec_fname || exec_fname[0] == '[')
+ 				|| exec_fname_length<=0) {
+ 			/* [no active file] or no path */
+ 			pathbuf = estrdup(path);
+--- a/sapi/cgi/cgi_main.c
++++ b/sapi/cgi/cgi_main.c
+@@ -1821,14 +1821,18 @@
+ 		/* we've got query string that has no = - apache CGI will pass it to command line */
+ 		unsigned char *p;
+ 		decoded_query_string = strdup(query_string);
+-		php_url_decode(decoded_query_string, strlen(decoded_query_string));
+-		for (p = decoded_query_string; *p &&  *p <= ' '; p++) {
+-			/* skip all leading spaces */
+-		}
+-		if(*p == '-') {
+-			skip_getopt = 1;
+-		}
+-		free(decoded_query_string);
++		if (decoded_query_string) {
++			php_url_decode(decoded_query_string, strlen(decoded_query_string));
++			for (p = decoded_query_string; *p &&  *p <= ' '; p++) {
++				/* skip all leading spaces */
++			}
++			if(*p == '-') {
++				skip_getopt = 1;
++			}
++			free(decoded_query_string);
++		} else {
++			skip_getopt = 1;
++		}
+ 	}
+ 
+ 	while (!skip_getopt && (c = php_getopt(argc, argv, OPTIONS, &php_optarg, &php_optind, 0, 2)) != -1) {
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -1787,6 +1787,9 @@
+ 	const char *content_template = get_template_string(status);
+ 	char *errstr = get_last_error();
+ 	assert(status_string && content_template);
++	if (!status_string || !content_template) {
++		return FAILURE;
++	}
+ 
+ 	php_cli_server_content_sender_ctor(&client->content_sender);
+ 	client->content_sender_initialized = 1;

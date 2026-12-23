@@ -1,0 +1,136 @@
+name: Repository Consistency Checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - apt_repo.py
+      - security.csv
+      - upstream-tarballs.sha
+      - patched-source.sha
+      - scripts/verify-patched-source.sh
+      - patches/**
+      - packaging/**
+      - scripts/lint_vex.py
+      - .github/workflows/**
+  pull_request:
+    paths:
+      - README.md
+      - apt_repo.py
+      - security.csv
+      - upstream-tarballs.sha
+      - patched-source.sha
+      - scripts/verify-patched-source.sh
+      - patches/**
+      - packaging/**
+      - scripts/lint_vex.py
+      - .github/workflows/**
+
+permissions:
+  contents: read
+
+jobs:
+  repository-consistency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the proposed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install YAML parser
+        run: python3 -m pip install --disable-pip-version-check pyyaml
+
+      - name: Check workflow YAML and job dependencies
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import yaml
+
+          root = pathlib.Path(".github/workflows")
+          errors = []
+          for path in sorted(root.glob("*.yml")):
+              try:
+                  data = yaml.safe_load(path.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  errors.append(f"{path}: YAML parse error: {exc}")
+                  continue
+              jobs = data.get("jobs", {}) if isinstance(data, dict) else {}
+              names = set(jobs)
+              for name, job in jobs.items():
+                  needs = job.get("needs", []) if isinstance(job, dict) else []
+                  if isinstance(needs, str):
+                      needs = [needs]
+                  for dependency in needs:
+                      if dependency not in names:
+                          errors.append(f"{path}: job {name} needs unknown job {dependency}")
+          if errors:
+              raise SystemExit("\n".join(errors))
+          print(f"Workflow YAML and job dependencies passed: {len(list(root.glob('*.yml')))} files")
+          PY
+
+      - name: Check security records, patch series, and documentation counts
+        run: python3 scripts/lint_vex.py
+
+  verify-patched-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: repo
+
+      - name: Read pinned revisions
+        id: pins
+        run: |
+          tarballs_sha=$(cat repo/upstream-tarballs.sha)
+          patched_sha=$(cat repo/patched-source.sha)
+          case "$tarballs_sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+          case "$patched_sha" in *[!0-9a-f]*|'') exit 1 ;; esac
+          [ "${#tarballs_sha}" -eq 40 ] && [ "${#patched_sha}" -eq 40 ]
+          echo "tarballs_sha=$tarballs_sha" >> "$GITHUB_OUTPUT"
+          echo "patched_sha=$patched_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout upstream-tarballs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.tarballs_sha }}
+          path: tarballs
+
+      - name: Checkout patched-source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.pins.outputs.patched_sha }}
+          path: patched
+
+      - name: Verify zero-fuzz patch replay (PHP 5.4 + Wave-1 PECL)
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          tar -xzf tarballs/php5_5.4.45.orig.tar.gz -C "$scratch"
+          src="$scratch/php-5.4.45"
+          tar -xzf tarballs/php5_5.4.45-0+deb7u30.debian.tar.gz -C "$src"
+          bash repo/scripts/apply-patch-series.sh "$src/debian/patches" "$src"
+          bash repo/scripts/apply-patch-series.sh repo/patches/php5 "$src"
+          for spec in "zendopcache:zendopcache-7.0.5.tgz:zendopcache-7.0.5" \
+                      "apcu:apcu-4.0.11.tgz:apcu-4.0.11" \
+                      "igbinary:igbinary-2.0.8.tgz:igbinary-2.0.8"; do
+            IFS=: read -r comp tarball dir <<< "$spec"
+            if [ -f "tarballs/$tarball" ]; then
+              rm -rf "$scratch/pecl" && mkdir -p "$scratch/pecl"
+              tar -xzf "tarballs/$tarball" -C "$scratch/pecl"
+              bash repo/scripts/apply-patch-series.sh "repo/patches/$comp" "$scratch/pecl/$dir"
+            fi
+          done
+          echo "Zero-fuzz patch replay passed for PHP 5.4 and Wave-1 PECL."
+
+      - name: Compare replay with pinned patched-source.sha (informational)
+        continue-on-error: true
+        run: bash repo/scripts/verify-patched-source.sh tarballs patched

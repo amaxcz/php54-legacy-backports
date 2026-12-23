@@ -1,0 +1,193 @@
+Description: Zero-initialize zend_free_op locals and _get_zval_ptr() fallback.
+ Sets should_free->var = 0 before the fallback return NULL in _get_zval_ptr()
+ and initializes free_value / free_op_data1 / free_op_data2 to {0} in
+ Zend/zend_execute.c and Zend/zend_vm_execute.h.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr orig/Zend/zend_execute.c new/Zend/zend_execute.c
+--- a/Zend/zend_execute.c	2026-12-26 18:30:50
++++ b/Zend/zend_execute.c	2026-12-26 19:32:00
+@@ -368,6 +368,7 @@
+ 			break;
+ 		EMPTY_SWITCH_DEFAULT_CASE()
+ 	}
++	should_free->var = 0;
+ 	return NULL;
+ }
+ 
+@@ -656,7 +657,7 @@
+ static inline void zend_assign_to_object(zval **retval, zval **object_ptr, zval *property_name, int value_type, znode_op *value_op, const temp_variable *Ts, int opcode, const zend_literal *key TSRMLS_DC)
+ {
+ 	zval *object = *object_ptr;
+-	zend_free_op free_value;
++	zend_free_op free_value = {0};
+  	zval *value = get_zval_ptr(value_type, value_op, Ts, &free_value, BP_VAR_R);
+ 
+ 	if (Z_TYPE_P(object) != IS_OBJECT) {
+diff -uNr orig/Zend/zend_vm_execute.h new/Zend/zend_vm_execute.h
+--- a/Zend/zend_vm_execute.h	2026-12-26 18:30:52
++++ b/Zend/zend_vm_execute.h	2026-12-26 19:32:00
+@@ -13347,7 +13347,7 @@
+ 
+ 		}
+ 	} else {
+-		zend_free_op free_op_data1, free_op_data2;
++		zend_free_op free_op_data1 = {0}, free_op_data2 = {0};
+ 		zval *value;
+ 		zval *dim = opline->op2.zv;
+ 		zval **variable_ptr_ptr;
+@@ -19076,7 +19076,7 @@
+ 
+ 		}
+ 	} else {
+-		zend_free_op free_op_data1, free_op_data2;
++		zend_free_op free_op_data1 = {0}, free_op_data2 = {0};
+ 		zval *value;
+ 		zval *dim = NULL;
+ 		zval **variable_ptr_ptr;
+@@ -20740,7 +20740,7 @@
+ 
+ 		}
+ 	} else {
+-		zend_free_op free_op_data1, free_op_data2;
++		zend_free_op free_op_data1 = {0}, free_op_data2 = {0};
+ 		zval *value;
+ 		zval *dim = _get_zval_ptr_cv_BP_VAR_R(EX_CVs(), opline->op2.var TSRMLS_CC);
+ 		zval **variable_ptr_ptr;
+@@ -21591,7 +21591,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_obj_helper_SPEC_UNUSED_CONST(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data1;
++	zend_free_op free_op_data1 = {0};
+ 	zval **object_ptr = _get_obj_zval_ptr_ptr_unused(TSRMLS_C);
+ 	zval *object;
+ 	zval *property = opline->op2.zv;
+@@ -21702,7 +21702,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_UNUSED_CONST(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data2, free_op_data1;
++	zend_free_op free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -25161,7 +25161,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_obj_helper_SPEC_UNUSED_UNUSED(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data1;
++	zend_free_op free_op_data1 = {0};
+ 	zval **object_ptr = _get_obj_zval_ptr_ptr_unused(TSRMLS_C);
+ 	zval *object;
+ 	zval *property = NULL;
+@@ -25272,7 +25272,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_UNUSED_UNUSED(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data2, free_op_data1;
++	zend_free_op free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -25430,7 +25430,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_obj_helper_SPEC_UNUSED_CV(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data1;
++	zend_free_op free_op_data1 = {0};
+ 	zval **object_ptr = _get_obj_zval_ptr_ptr_unused(TSRMLS_C);
+ 	zval *object;
+ 	zval *property = _get_zval_ptr_cv_BP_VAR_R(EX_CVs(), opline->op2.var TSRMLS_CC);
+@@ -25541,7 +25541,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_UNUSED_CV(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data2, free_op_data1;
++	zend_free_op free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -28085,7 +28085,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_obj_helper_SPEC_CV_CONST(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data1;
++	zend_free_op free_op_data1 = {0};
+ 	zval **object_ptr = _get_zval_ptr_ptr_cv_BP_VAR_RW(EX_CVs(), opline->op1.var TSRMLS_CC);
+ 	zval *object;
+ 	zval *property = opline->op2.zv;
+@@ -28196,7 +28196,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_CV_CONST(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data2, free_op_data1;
++	zend_free_op free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -29172,7 +29172,7 @@
+ 
+ 		}
+ 	} else {
+-		zend_free_op free_op_data1, free_op_data2;
++		zend_free_op free_op_data1 = {0}, free_op_data2 = {0};
+ 		zval *value;
+ 		zval *dim = opline->op2.zv;
+ 		zval **variable_ptr_ptr;
+@@ -33886,7 +33886,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_obj_helper_SPEC_CV_UNUSED(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data1;
++	zend_free_op free_op_data1 = {0};
+ 	zval **object_ptr = _get_zval_ptr_ptr_cv_BP_VAR_RW(EX_CVs(), opline->op1.var TSRMLS_CC);
+ 	zval *object;
+ 	zval *property = NULL;
+@@ -33997,7 +33997,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_CV_UNUSED(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data2, free_op_data1;
++	zend_free_op free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -34417,7 +34417,7 @@
+ 
+ 		}
+ 	} else {
+-		zend_free_op free_op_data1, free_op_data2;
++		zend_free_op free_op_data1 = {0}, free_op_data2 = {0};
+ 		zval *value;
+ 		zval *dim = NULL;
+ 		zval **variable_ptr_ptr;
+@@ -35013,7 +35013,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_obj_helper_SPEC_CV_CV(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data1;
++	zend_free_op free_op_data1 = {0};
+ 	zval **object_ptr = _get_zval_ptr_ptr_cv_BP_VAR_RW(EX_CVs(), opline->op1.var TSRMLS_CC);
+ 	zval *object;
+ 	zval *property = _get_zval_ptr_cv_BP_VAR_R(EX_CVs(), opline->op2.var TSRMLS_CC);
+@@ -35124,7 +35124,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_CV_CV(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op_data2, free_op_data1;
++	zend_free_op free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -35936,7 +35936,7 @@
+ 
+ 		}
+ 	} else {
+-		zend_free_op free_op_data1, free_op_data2;
++		zend_free_op free_op_data1 = {0}, free_op_data2 = {0};
+ 		zval *value;
+ 		zval *dim = _get_zval_ptr_cv_BP_VAR_R(EX_CVs(), opline->op2.var TSRMLS_CC);
+ 		zval **variable_ptr_ptr;

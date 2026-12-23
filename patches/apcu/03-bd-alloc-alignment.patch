@@ -1,0 +1,86 @@
+Description: Align apc_bd_alloc_ex() and binary dump header to sizeof(apc_word_t)
+ Ensure every allocation from apc_bd_alloc_ex() is aligned to apc_word_t (8 bytes
+ on both i386 and amd64) so keys and strings do not misalign subsequent zval,
+ HashTable, or pointer allocations in apc_bin_dump()/apc_bin_load(). Store the
+ aligned size in apc_bd_alloc_list so apc_bd_free() stays aligned, reserve
+ aligned key-copy space in apc_bin_dump(), check bounds before advancing
+ apc_bd_alloc_ptr, and align the start offset after apc_bd_t (zeroing any
+ padding bytes on 32-bit platforms for deterministic checksums).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+--- a/apc_bin.c
++++ b/apc_bin.c
+@@ -131,15 +131,26 @@
+       APCG(apc_bd_alloc_ptr) = ptr_new;
+       APCG(apc_bd_alloc_ubptr) = (void*)((unsigned char *) ptr_new + size);
+     } else {  /* alloc block */
+-      APCG(apc_bd_alloc_ptr) = (void*)((size_t)APCG(apc_bd_alloc_ptr) + size);
+-#if APC_BINDUMP_DEBUG
+-      apc_notice("apc_bd_alloc: rval: 0x%x  ptr: 0x%x  ubptr: 0x%x  size: %d" TSRMLS_CC, rval, APCG(apc_bd_alloc_ptr), APCG(apc_bd_alloc_ubptr), size);
+-#endif
+-      if(APCG(apc_bd_alloc_ptr) > APCG(apc_bd_alloc_ubptr)) {
+-          apc_error("Exceeded bounds check in apc_bd_alloc_ex by %d bytes." TSRMLS_CC, (unsigned char *) APCG(apc_bd_alloc_ptr) - (unsigned char *) APCG(apc_bd_alloc_ubptr));
++      size_t align = sizeof(apc_word_t);
++      size_t aligned_size;
++      unsigned char *cur = (unsigned char *)rval;
++      unsigned char *ub = (unsigned char *)APCG(apc_bd_alloc_ubptr);
++      size_t avail = (cur <= ub) ? (size_t)(ub - cur) : 0;
++
++      if (size > ((size_t)-1) - (align - 1)) {
++          apc_error("Allocation size overflow in apc_bd_alloc_ex." TSRMLS_CC);
+           return NULL;
+       }
+-      zend_hash_index_update(&APCG(apc_bd_alloc_list), (ulong)rval, &size, sizeof(size_t), NULL);
++      aligned_size = (size + align - 1) & ~(align - 1);
++      if (cur > ub || aligned_size > avail) {
++          apc_error("Exceeded bounds check in apc_bd_alloc_ex by %lu bytes." TSRMLS_CC, (unsigned long)(aligned_size - avail));
++          return NULL;
++      }
++      APCG(apc_bd_alloc_ptr) = (void*)(cur + aligned_size);
++#if APC_BINDUMP_DEBUG
++      apc_notice("apc_bd_alloc: rval: 0x%x  ptr: 0x%x  ubptr: 0x%x  size: %d" TSRMLS_CC, rval, APCG(apc_bd_alloc_ptr), APCG(apc_bd_alloc_ubptr), aligned_size);
++#endif
++      zend_hash_index_update(&APCG(apc_bd_alloc_list), (ulong)rval, &aligned_size, sizeof(size_t), NULL);
+     }
+ 
+     return rval;
+@@ -424,6 +435,7 @@
+     apc_bd_t *bd;
+     zend_llist ll;
+     size_t size=0;
++    size_t header_size = (sizeof(apc_bd_t) + sizeof(apc_word_t) - 1) & ~(sizeof(apc_word_t) - 1);
+     apc_context_t ctxt;
+     void *pool_ptr;
+ 
+@@ -441,14 +453,18 @@
+         for(; sp != NULL; sp = sp->next) {
+             if(apc_bin_checkfilter(user_vars, sp->key.str, sp->key.len)) {
+                 size += sizeof(apc_bd_entry_t*) + sizeof(apc_bd_entry_t);
++                size += ((size_t)sp->key.len + sizeof(apc_word_t) - 1) & ~(sizeof(apc_word_t) - 1);
+                 size += sp->value->mem_size - (sizeof(apc_cache_entry_t));
+                 count++;
+             }
+         }
+     }
+ 
+-    size += sizeof(apc_bd_t) +1;  /* +1 for null termination */
++    size += header_size + 1;  /* +1 for null termination */
+     bd = emalloc(size);
++    if (header_size > sizeof(apc_bd_t)) {
++        memset((unsigned char *)bd + sizeof(apc_bd_t), 0, header_size - sizeof(apc_bd_t));
++    }
+     bd->size = (unsigned int)size;
+     pool_ptr = emalloc(sizeof(apc_pool));
+     apc_bd_alloc_ex(pool_ptr, sizeof(apc_pool) TSRMLS_CC);
+@@ -470,7 +486,7 @@
+     }
+ 
+     ctxt.copy = APC_COPY_OTHER; /* avoid stupid ALLOC_ZVAL calls here, hack */
+-    apc_bd_alloc_ex((void*)((size_t)bd + sizeof(apc_bd_t)), bd->size - sizeof(apc_bd_t) -1 TSRMLS_CC);
++    apc_bd_alloc_ex((void*)((unsigned char *)bd + header_size), bd->size - header_size - 1 TSRMLS_CC);
+     bd->num_entries = count;
+     bd->entries = apc_bd_alloc_ex(NULL, sizeof(apc_bd_entry_t) * count TSRMLS_CC);
+ 

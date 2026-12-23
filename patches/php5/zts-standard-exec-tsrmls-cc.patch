@@ -1,0 +1,24 @@
+Description: Add missing TSRMLS_CC to php_error_docref() calls in ext/standard/exec.c
+ so ZTS builds (clang-tsan-zts) compile cleanly.
+Origin: upstream-backport-local
+---
+--- a/ext/standard/exec.c
++++ b/ext/standard/exec.c
+@@ -540,7 +540,7 @@
+ 
+ 	if (command_len) {
+ 		if (command_len != strlen(command)) {
+-			php_error_docref(NULL, E_ERROR, "Input string contains NULL bytes");
++			php_error_docref(NULL TSRMLS_CC, E_ERROR, "Input string contains NULL bytes");
+ 			return;
+ 		}
+ 		cmd = php_escape_shell_cmd(command);
+@@ -565,7 +565,7 @@
+ 
+ 	if (argument) {
+ 		if (argument_len != strlen(argument)) {
+-			php_error_docref(NULL, E_ERROR, "Input string contains NULL bytes");
++			php_error_docref(NULL TSRMLS_CC, E_ERROR, "Input string contains NULL bytes");
+ 			return;
+ 		}
+ 		cmd = php_escape_shell_arg(argument);

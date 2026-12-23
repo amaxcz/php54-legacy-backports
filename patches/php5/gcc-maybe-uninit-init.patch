@@ -1,0 +1,299 @@
+Description: Explicitly initialize local variables flagged by GCC 4.7.2 -Wmaybe-uninitialized.
+ Eliminates fragile correlated-condition uninitialized stack slots across
+ Zend, date, fileinfo, interbase, intl, mssql, mysqli (fixes missing default
+ llval=0 for MYSQL_TYPE_BIT switch), pcre, pdo_firebird, pdo_pgsql, phar,
+ snmp, soap, xsl, cli_server, and fpm.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr orig/Zend/zend.c new/Zend/zend.c
+--- a/Zend/zend.c	2015-09-01 22:09:37
++++ b/Zend/zend.c	2026-12-26 19:28:33
+@@ -1024,7 +1024,7 @@
+ 	zval *retval;
+ 	zval *z_error_type, *z_error_message, *z_error_filename, *z_error_lineno, *z_context;
+ 	const char *error_filename;
+-	uint error_lineno;
++	uint error_lineno = 0;
+ 	zval *orig_user_error_handler;
+ 	zend_bool in_compilation;
+ 	zend_class_entry *saved_class_entry;
+diff -uNr orig/Zend/zend_execute_API.c new/Zend/zend_execute_API.c
+--- a/Zend/zend_execute_API.c	2026-12-26 18:30:52
++++ b/Zend/zend_execute_API.c	2026-12-26 19:28:33
+@@ -1036,12 +1036,13 @@
+ 	zval *retval_ptr = NULL;
+ 	int retval, lc_length;
+ 	char *lc_name;
+-	char *lc_free;
++	char *lc_free = NULL;
+ 	zend_fcall_info fcall_info;
+ 	zend_fcall_info_cache fcall_cache;
+ 	char dummy = 1;
+ 	ulong hash;
+ 	ALLOCA_FLAG(use_heap)
++	use_heap = 0;
+ 
+ 	if (key) {
+ 		lc_name = Z_STRVAL(key->constant);
+diff -uNr orig/Zend/zend_hash.c new/Zend/zend_hash.c
+--- a/Zend/zend_hash.c	2015-09-01 22:09:37
++++ b/Zend/zend_hash.c	2026-12-26 19:28:33
+@@ -1213,7 +1213,7 @@
+ ZEND_API int zend_hash_update_current_key_ex(HashTable *ht, int key_type, const char *str_index, uint str_length, ulong num_index, int mode, HashPosition *pos)
+ {
+ 	Bucket *p, *q;
+-	ulong h;
++	ulong h = 0;
+ #ifdef ZEND_SIGNALS
+ 	TSRMLS_FETCH();
+ #endif
+diff -uNr orig/Zend/zend_object_handlers.c new/Zend/zend_object_handlers.c
+--- a/Zend/zend_object_handlers.c	2015-09-01 22:09:37
++++ b/Zend/zend_object_handlers.c	2026-12-26 19:28:45
+@@ -1007,6 +1007,7 @@
+ 	ulong hash_value;
+ 	char *lc_method_name;
+ 	ALLOCA_FLAG(use_heap)
++	use_heap = 0;
+ 
+ 	if (EXPECTED(key != NULL)) {
+ 		lc_method_name = Z_STRVAL(key->constant);
+diff -uNr orig/Zend/zend_operators.c new/Zend/zend_operators.c
+--- a/Zend/zend_operators.c	2026-12-26 18:30:32
++++ b/Zend/zend_operators.c	2026-12-26 19:28:33
+@@ -2052,8 +2052,8 @@
+ {
+ 	int ret1, ret2;
+ 	int oflow1, oflow2;
+-	long lval1, lval2;
+-	double dval1, dval2;
++	long lval1 = 0, lval2 = 0;
++	double dval1 = 0.0, dval2 = 0.0;
+ 
+ 	if ((ret1=is_numeric_string_ex(Z_STRVAL_P(s1), Z_STRLEN_P(s1), &lval1, &dval1, 0, &oflow1)) &&
+ 		(ret2=is_numeric_string_ex(Z_STRVAL_P(s2), Z_STRLEN_P(s2), &lval2, &dval2, 0, &oflow2))) {
+diff -uNr orig/Zend/zend_operators.h new/Zend/zend_operators.h
+--- a/Zend/zend_operators.h	2026-12-26 18:30:53
++++ b/Zend/zend_operators.h	2026-12-26 19:28:33
+@@ -123,7 +123,7 @@
+ {
+ 	const char *ptr;
+ 	int base = 10, digits = 0, dp_or_e = 0;
+-	double local_dval;
++	double local_dval = 0.0;
+ 	zend_uchar type;
+ 
+ 	if (!length) {
+diff -uNr orig/ext/date/php_date.c new/ext/date/php_date.c
+--- a/ext/date/php_date.c	2026-12-26 18:30:52
++++ b/ext/date/php_date.c	2026-12-26 19:28:33
+@@ -2437,7 +2437,7 @@
+ 	timelib_error_container *err = NULL;
+ 	int type = TIMELIB_ZONETYPE_ID, new_dst = 0;
+ 	char *new_abbr = NULL;
+-	timelib_sll     new_offset;
++	timelib_sll     new_offset = 0;
+ 
+ 	if (dateobj->time) {
+ 		timelib_time_dtor(dateobj->time);
+diff -uNr orig/ext/fileinfo/libmagic/apprentice.c new/ext/fileinfo/libmagic/apprentice.c
+--- a/ext/fileinfo/libmagic/apprentice.c	2026-12-26 18:30:54
++++ b/ext/fileinfo/libmagic/apprentice.c	2026-12-26 19:28:33
+@@ -2590,7 +2590,7 @@
+ apprentice_map(struct magic_set *ms, const char *fn)
+ {
+ 	uint32_t *ptr;
+-	uint32_t version, entries, nentries;
++	uint32_t version, entries = 0, nentries;
+ 	int needsbyteswap;
+ 	char *dbname = NULL;
+ 	struct magic_map *map;
+diff -uNr orig/ext/interbase/ibase_service.c new/ext/interbase/ibase_service.c
+--- a/ext/interbase/ibase_service.c	2015-09-01 22:09:37
++++ b/ext/interbase/ibase_service.c	2026-12-26 19:28:33
+@@ -273,7 +273,7 @@
+ {
+ 	static char spb[] = { isc_info_svc_timeout, 10, 0, 0, 0 };
+ 
+-	char res_buf[400], *result, *heap_buf = NULL, *heap_p;
++	char res_buf[400], *result, *heap_buf = NULL, *heap_p = NULL;
+ 	long heap_buf_size = 200, line_len;
+ 
+ 	/* info about users requires an action first */
+@@ -358,7 +358,7 @@
+ 				return;
+ 
+ 			case isc_info_svc_get_users: {
+-				zval *user;
++				zval *user = NULL;
+ 				array_init(return_value);
+ 
+ 				while (*result != isc_info_end) {
+diff -uNr orig/ext/intl/collator/collator_is_numeric.c new/ext/intl/collator/collator_is_numeric.c
+--- a/ext/intl/collator/collator_is_numeric.c	2026-12-26 18:30:52
++++ b/ext/intl/collator/collator_is_numeric.c	2026-12-26 19:28:33
+@@ -37,6 +37,7 @@
+ 	UChar c;
+ 	int any = 0;
+ 	ALLOCA_FLAG(use_heap);
++	use_heap = 0;
+ 
+ 	if (!nptr) {
+ 		return 0.0;
+diff -uNr orig/ext/mssql/php_mssql.c new/ext/mssql/php_mssql.c
+--- a/ext/mssql/php_mssql.c	2026-12-26 18:30:52
++++ b/ext/mssql/php_mssql.c	2026-12-26 19:28:33
+@@ -574,7 +574,7 @@
+ 	int host_len = 0, user_len = 0, passwd_len = 0;
+ 	zend_bool new_link = 0;
+ 	char *hashed_details;
+-	int hashed_details_length;
++	int hashed_details_length = 0;
+ 	mssql_link mssql, *mssql_ptr;
+ 	char buffer[40];
+ 
+diff -uNr orig/ext/mysqli/mysqli.c new/ext/mysqli/mysqli.c
+--- a/ext/mysqli/mysqli.c	2015-09-01 22:09:37
++++ b/ext/mysqli/mysqli.c	2026-12-26 19:28:33
+@@ -1155,7 +1155,7 @@
+ 
+ #if MYSQL_VERSION_ID > 50002
+ 			if (mysql_fetch_field_direct(result, i)->type == MYSQL_TYPE_BIT) {
+-				my_ulonglong llval;
++				my_ulonglong llval = 0;
+ 				char tmp[22];
+ 				switch (field_len[i]) {
+ 					case 8:llval = (my_ulonglong)  bit_uint8korr(row[i]);break;
+diff -uNr orig/ext/mysqli/mysqli_api.c new/ext/mysqli/mysqli_api.c
+--- a/ext/mysqli/mysqli_api.c	2015-09-01 22:09:37
++++ b/ext/mysqli/mysqli_api.c	2026-12-26 19:28:33
+@@ -859,7 +859,7 @@
+ 	unsigned int	i;
+ 	ulong			ret;
+ 	unsigned int	uval;
+-	my_ulonglong	llval;
++	my_ulonglong	llval = 0;
+ 
+ 
+ 	if (zend_parse_method_parameters(ZEND_NUM_ARGS() TSRMLS_CC, getThis(), "O", &mysql_stmt, mysqli_stmt_class_entry) == FAILURE) {
+diff -uNr orig/ext/pcre/php_pcre.c new/ext/pcre/php_pcre.c
+--- a/ext/pcre/php_pcre.c	2015-09-01 22:09:37
++++ b/ext/pcre/php_pcre.c	2026-12-26 19:28:33
+@@ -1029,7 +1029,7 @@
+ 					*match,				/* The current match */
+ 					*piece,				/* The current piece of subject */
+ 					*replace_end=NULL,	/* End of replacement string */
+-					*eval_result,		/* Result of eval or custom function */
++					*eval_result = NULL,	/* Result of eval or custom function */
+ 					 walk_last;			/* Last walked character */
+ 	int				 rc;
+ 
+diff -uNr orig/ext/pdo_firebird/firebird_statement.c new/ext/pdo_firebird/firebird_statement.c
+--- a/ext/pdo_firebird/firebird_statement.c	2026-12-26 18:30:48
++++ b/ext/pdo_firebird/firebird_statement.c	2026-12-26 19:28:33
+@@ -346,7 +346,7 @@
+ 				LL_LIT(100000000000000000), 
+ 				LL_LIT(1000000000000000000)
+ 			};
+-			ISC_INT64 n, f = scales[-var->sqlscale];
++			ISC_INT64 n = 0, f = scales[-var->sqlscale];
+ 
+ 			switch (var->sqltype & ~1) {
+ 				case SQL_SHORT:
+diff -uNr orig/ext/pdo_pgsql/pgsql_driver.c new/ext/pdo_pgsql/pgsql_driver.c
+--- a/ext/pdo_pgsql/pgsql_driver.c	2026-12-26 18:30:51
++++ b/ext/pdo_pgsql/pgsql_driver.c	2026-12-26 19:28:33
+@@ -1048,7 +1048,7 @@
+ 	pdo_pgsql_db_handle *H;
+ 	int ret = 0;
+ 	char *conn_str, *p, *e;
+-	char *tmp_pass;
++	char *tmp_pass = NULL;
+ 	long connect_timeout = 30;
+ 
+ 	H = pecalloc(1, sizeof(pdo_pgsql_db_handle), dbh->is_persistent);
+diff -uNr orig/ext/phar/phar_path_check.c new/ext/phar/phar_path_check.c
+--- a/ext/phar/phar_path_check.c	2015-09-01 22:09:37
++++ b/ext/phar/phar_path_check.c	2026-12-26 19:28:33
+@@ -25,7 +25,7 @@
+ phar_path_check_result phar_path_check(char **s, int *len, const char **error)
+ {
+ 	const unsigned char *p = (const unsigned char*)*s;
+-	const unsigned char *m;
++	const unsigned char *m = NULL;
+ 
+ 	if (*len == 1 && *p == '.') {
+ 		*error = "current directory reference";
+diff -uNr orig/ext/phar/phar_path_check.re new/ext/phar/phar_path_check.re
+--- a/ext/phar/phar_path_check.re	2015-09-01 22:09:37
++++ b/ext/phar/phar_path_check.re	2026-12-26 19:28:33
+@@ -23,7 +23,7 @@
+ phar_path_check_result phar_path_check(char **s, int *len, const char **error)
+ {
+ 	const unsigned char *p = (const unsigned char*)*s;
+-	const unsigned char *m;
++	const unsigned char *m = NULL;
+ 
+ 	if (*len == 1 && *p == '.') {
+ 		*error = "current directory reference";
+diff -uNr orig/ext/snmp/snmp.c new/ext/snmp/snmp.c
+--- a/ext/snmp/snmp.c
++++ b/ext/snmp/snmp.c
+@@ -1438,6 +1438,7 @@
+ 	php_snmp_object *snmp_object;
+ 	php_snmp_object glob_snmp_object;
+ 
++	memset(&glob_snmp_object, 0, sizeof(glob_snmp_object));
+ 	objid_query.max_repetitions = -1;
+ 	objid_query.non_repeaters = 0;
+ 	objid_query.valueretrieval = SNMP_G(valueretrieval);
+diff -uNr orig/ext/soap/soap.c new/ext/soap/soap.c
+--- a/ext/soap/soap.c	2026-12-26 18:30:50
++++ b/ext/soap/soap.c	2026-12-26 19:28:33
+@@ -1488,7 +1488,7 @@
+    Handles a SOAP request */
+ PHP_METHOD(SoapServer, handle)
+ {
+-	int soap_version, old_soap_version;
++	int soap_version = SOAP_1_1, old_soap_version;
+ 	sdlPtr old_sdl = NULL;
+ 	soapServicePtr service;
+ 	xmlDocPtr doc_request=NULL, doc_return;
+diff -uNr orig/ext/xsl/xsltprocessor.c new/ext/xsl/xsltprocessor.c
+--- a/ext/xsl/xsltprocessor.c	2026-12-26 18:30:53
++++ b/ext/xsl/xsltprocessor.c	2026-12-26 19:28:33
+@@ -182,7 +182,7 @@
+ static void xsl_ext_function_php(xmlXPathParserContextPtr ctxt, int nargs, int type) /* {{{ */
+ {
+ 	xsltTransformContextPtr tctxt;
+-	zval **args;
++	zval **args = NULL;
+ 	zval *retval;
+ 	int result, i, ret;
+ 	int error = 0;
+diff -uNr orig/sapi/cli/php_cli_server.c new/sapi/cli/php_cli_server.c
+--- a/sapi/cli/php_cli_server.c	2026-12-26 18:30:51
++++ b/sapi/cli/php_cli_server.c	2026-12-26 19:28:33
+@@ -1507,7 +1507,7 @@
+ 	php_cli_server_client *client = parser->data;
+ 	{
+ 		char *vpath;
+-		size_t vpath_len;
++		size_t vpath_len = 0;
+ 		normalize_vpath(&vpath, &vpath_len, at, length, 1);
+ 		client->request.vpath = vpath;
+ 		client->request.vpath_len = vpath_len;
+diff -uNr orig/sapi/fpm/fpm/fpm_log.c new/sapi/fpm/fpm/fpm_log.c
+--- a/sapi/fpm/fpm/fpm_log.c	2026-12-26 18:30:51
++++ b/sapi/fpm/fpm/fpm_log.c	2026-12-26 19:28:33
+@@ -102,7 +102,7 @@
+ 	int token, test;
+ 	size_t len, len2;
+ 	struct fpm_scoreboard_proc_s proc, *proc_p;
+-	struct fpm_scoreboard_s *scoreboard;
++	struct fpm_scoreboard_s *scoreboard = NULL;
+ 	char tmp[129];
+ 	char format[129];
+ 	time_t now_epoch;

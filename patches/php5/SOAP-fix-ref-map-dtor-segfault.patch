@@ -1,0 +1,26 @@
+Description: Avoid gc_zval_possible_root SEGV in encode_finish() on ref_map teardown.
+ Keeps the separate zval_to_xml_map table from CVE-2026-6722 while restoring
+ the non-owning ref_map lifecycle used by PHP 5.4's SOAP decoder.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-23
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -385,7 +385,6 @@ static zend_bool soap_check_xml_ref(zval **data, xmlNodePtr node TSRMLS_DC)
+ 				return 1;
+ 			}
+ 		} else {
+-			Z_ADDREF_PP(data);
+ 			zend_hash_index_update(SOAP_GLOBAL(ref_map), (ulong)node, (void**)data, sizeof(zval*), NULL);
+ 		}
+ 	}
+@@ -3596,7 +3595,7 @@ void encode_reset_ns()
+ 	} else {
+ 		SOAP_GLOBAL(ref_map) = emalloc(sizeof(HashTable));
+ 	}
+-	zend_hash_init(SOAP_GLOBAL(ref_map), 0, NULL, ZVAL_PTR_DTOR, 0);
++	zend_hash_init(SOAP_GLOBAL(ref_map), 0, NULL, NULL, 0);
+ 
+ 	if (SOAP_GLOBAL(zval_to_xml_map)) {
+ 		zend_hash_destroy(SOAP_GLOBAL(zval_to_xml_map));

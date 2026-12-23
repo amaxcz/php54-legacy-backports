@@ -1,0 +1,38 @@
+Description: Fix FTPS opendir crypto target and OpenSSL wildcard CN matching
+ - ext/standard/ftp_fopen_wrapper.c: enable TLS on datastream instead of the
+   already-encrypted control stream in php_stream_ftp_opendir().
+ - ext/openssl/openssl.c: match wildcard CN suffix exactly with
+   strcasecmp(tmp, buf+1) == 0 and require a non-empty leftmost label.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/standard/ftp_fopen_wrapper.c
++++ b/ext/standard/ftp_fopen_wrapper.c
+@@ -744,9 +744,9 @@
+ 	
+ 	php_stream_context_set(datastream, context);
+ 
+-	if (use_ssl_on_data && (php_stream_xport_crypto_setup(stream,
++	if (use_ssl_on_data && (php_stream_xport_crypto_setup(datastream,
+ 			STREAM_CRYPTO_METHOD_SSLv23_CLIENT, NULL TSRMLS_CC) < 0 ||
+-			php_stream_xport_crypto_enable(stream, 1 TSRMLS_CC) < 0)) {
++			php_stream_xport_crypto_enable(datastream, 1 TSRMLS_CC) < 0)) {
+ 
+ 		php_stream_wrapper_log_error(wrapper, options TSRMLS_CC, "Unable to activate SSL mode");
+ 		php_stream_close(datastream);
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -4567,9 +4567,9 @@
+ 			/* Try wildcard */
+ 
+ 			if (strchr(buf+2, '.')) {
+-				char *tmp = strstr(cnmatch, buf+1);
+-
+-				match = tmp && strcasecmp(tmp, buf+2) && tmp == strchr(cnmatch, '.');
++				char *tmp = strchr(cnmatch, '.');
++
++				match = tmp && tmp != cnmatch && strcasecmp(tmp, buf+1) == 0;
+ 			}
+ 		}
+ 

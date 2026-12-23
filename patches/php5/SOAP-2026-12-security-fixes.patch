@@ -1,0 +1,243 @@
+Description: Backport December 2026 SOAP security and crash fixes to PHP 5.4.
+Origin: upstream security advisories and PHP source fixes
+
+diff --git a/ext/soap/php_encoding.c b/ext/soap/php_encoding.c
+index 34e569cd..09d0e1ac 100644
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -643,8 +643,12 @@ xmlNodePtr to_xml_user(encodeTypePtr type, zval *data, int style, xmlNodePtr par
+ 		}
+ 		if (Z_TYPE_P(return_value) == IS_STRING) {		
+ 			xmlDocPtr doc = soap_xmlParseMemory(Z_STRVAL_P(return_value), Z_STRLEN_P(return_value));
+-			if (doc && doc->children) {				
+-				ret = xmlDocCopyNode(doc->children, parent->doc, 1);
++			if (doc) {
++				/* Skip a DOCTYPE or processing instruction before the root. */
++				xmlNodePtr root = xmlDocGetRootElement(doc);
++				if (root) {
++					ret = xmlDocCopyNode(root, parent->doc, 1);
++				}
+ 			}
+ 			xmlFreeDoc(doc);
+ 		}
+@@ -2141,7 +2145,7 @@ static int calc_dimension_12(const char* str)
+ 		}
+ 		str++;
+ 	}
+-	return i;
++	return i != 0 ? i : 1;
+ }
+ 
+ static int* get_position_12(int dimension, const char* str)
+diff --git a/ext/soap/php_schema.c b/ext/soap/php_schema.c
+index 58037199..82181997 100644
+--- a/ext/soap/php_schema.c
++++ b/ext/soap/php_schema.c
+@@ -2085,7 +2085,12 @@ static void schema_attribute_fixup(sdlCtx *ctx, sdlAttributePtr attr)
+ 		if (ctx->attributes != NULL) {
+ 			tmp = (sdlAttributePtr*)schema_find_by_ref(ctx->attributes, attr->ref);
+ 			if (tmp) {
++				if (zend_hash_index_exists(&ctx->fixupInProgress, (ulong)(uintptr_t)*tmp)) {
++					soap_error1(E_ERROR, "Parsing Schema: recursive attribute 'ref' attribute '%s'", attr->ref);
++				}
++				zend_hash_index_update(&ctx->fixupInProgress, (ulong)(uintptr_t)*tmp, tmp, sizeof(sdlAttributePtr), NULL);
+ 				schema_attribute_fixup(ctx, *tmp);
++				zend_hash_index_del(&ctx->fixupInProgress, (ulong)(uintptr_t)*tmp);
+ 				if ((*tmp)->name != NULL && attr->name == NULL) {
+ 					attr->name = estrdup((*tmp)->name);
+ 				}
+@@ -2127,11 +2132,29 @@ static void schema_attribute_fixup(sdlCtx *ctx, sdlAttributePtr attr)
+ 	}
+ }
+ 
++static void schema_check_depth(unsigned int depth)
++{
++	if (depth > SOAP_MAX_XML_DEPTH) {
++		soap_error0(E_ERROR, "Parsing Schema: nesting level too deep");
++	}
++}
++
++static unsigned int schema_type_depth(sdlCtx *ctx, sdlTypePtr type)
++{
++	unsigned int *depth;
++
++	if (zend_hash_index_find(&ctx->typeDepths, (ulong)(uintptr_t)type, (void**)&depth) == SUCCESS) {
++		return *depth;
++	}
++	return 0;
++}
++
+ static void schema_attributegroup_fixup(sdlCtx *ctx, sdlAttributePtr attr, HashTable *ht)
+ {
+ 	sdlTypePtr *tmp;
+ 	sdlAttributePtr *tmp_attr;
+ 
++	schema_check_depth(++ctx->fixupDepth);
+ 	if (attr->ref != NULL) {
+ 		if (ctx->attributeGroups != NULL) {
+ 			tmp = (sdlTypePtr*)schema_find_by_ref(ctx->attributeGroups, attr->ref);
+@@ -2178,10 +2201,14 @@ static void schema_attributegroup_fixup(sdlCtx *ctx, sdlAttributePtr attr, HashT
+ 		efree(attr->ref);
+ 		attr->ref = NULL;
+ 	}
++	ctx->fixupDepth--;
+ }
+ 
+-static void schema_content_model_fixup(sdlCtx *ctx, sdlContentModelPtr model)
++static unsigned int schema_content_model_fixup(sdlCtx *ctx, sdlContentModelPtr model)
+ {
++	unsigned int depth = 0;
++
++	schema_check_depth(++ctx->fixupDepth);
+ 	switch (model->kind) {
+ 		case XSD_CONTENT_GROUP_REF: {
+ 			sdlTypePtr *tmp;
+@@ -2194,8 +2221,10 @@ static void schema_content_model_fixup(sdlCtx *ctx, sdlContentModelPtr model)
+ 			} else {
+ 				soap_error1(E_ERROR, "Parsing Schema: unresolved group 'ref' attribute '%s'", model->u.group_ref);
+ 			}
+-			break;
+ 		}
++		case XSD_CONTENT_GROUP:
++			depth = schema_type_depth(ctx, model->u.group);
++			break;
+ 		case XSD_CONTENT_CHOICE: {
+ 			if (model->max_occurs != 1) {
+ 				HashPosition pos;
+@@ -2219,7 +2248,10 @@ static void schema_content_model_fixup(sdlCtx *ctx, sdlContentModelPtr model)
+ 
+ 			zend_hash_internal_pointer_reset(model->u.content);
+ 			while (zend_hash_get_current_data(model->u.content, (void**)&tmp) == SUCCESS) {
+-				schema_content_model_fixup(ctx, *tmp);
++				unsigned int child_depth = schema_content_model_fixup(ctx, *tmp);
++				if (child_depth > depth) {
++					depth = child_depth;
++				}
+ 				zend_hash_move_forward(model->u.content);
+ 			}
+ 			break;
+@@ -2227,12 +2259,22 @@ static void schema_content_model_fixup(sdlCtx *ctx, sdlContentModelPtr model)
+ 		default:
+ 			break;
+ 	}
++	ctx->fixupDepth--;
++	schema_check_depth(++depth);
++	return depth;
+ }
+ 
+ static void schema_type_fixup(sdlCtx *ctx, sdlTypePtr type)
+ {
+ 	sdlTypePtr *tmp;
+ 	sdlAttributePtr *attr;
++	unsigned int model_depth;
++
++	schema_check_depth(++ctx->fixupDepth);
++	if (zend_hash_index_exists(&ctx->fixupInProgress, (ulong)(uintptr_t)type)) {
++		soap_error0(E_ERROR, "Parsing Schema: nesting level too deep");
++	}
++	zend_hash_index_update(&ctx->fixupInProgress, (ulong)(uintptr_t)type, &type, sizeof(sdlTypePtr), NULL);
+ 
+ 	if (type->ref != NULL) {
+ 		if (ctx->sdl->elements != NULL) {
+@@ -2267,7 +2309,8 @@ static void schema_type_fixup(sdlCtx *ctx, sdlTypePtr type)
+ 		}
+ 	}
+ 	if (type->model) {
+-		schema_content_model_fixup(ctx, type->model);
++		model_depth = schema_content_model_fixup(ctx, type->model);
++		zend_hash_index_update(&ctx->typeDepths, (ulong)(uintptr_t)type, &model_depth, sizeof(unsigned int), NULL);
+ 	}
+ 	if (type->attributes) {
+ 		zend_hash_internal_pointer_reset(type->attributes);
+@@ -2284,6 +2327,8 @@ static void schema_type_fixup(sdlCtx *ctx, sdlTypePtr type)
+ 			}
+ 		}
+ 	}
++	zend_hash_index_del(&ctx->fixupInProgress, (ulong)(uintptr_t)type);
++	ctx->fixupDepth--;
+ }
+ 
+ void schema_pass2(sdlCtx *ctx)
+@@ -2292,6 +2337,10 @@ void schema_pass2(sdlCtx *ctx)
+ 	sdlAttributePtr *attr;
+ 	sdlTypePtr *type;
+ 
++	ctx->fixupDepth = 0;
++	zend_hash_init(&ctx->fixupInProgress, 0, NULL, NULL, 0);
++	zend_hash_init(&ctx->typeDepths, 0, NULL, NULL, 0);
++
+ 	if (ctx->attributes) {
+ 		zend_hash_internal_pointer_reset(ctx->attributes);
+ 		while (zend_hash_get_current_data(ctx->attributes,(void**)&attr) == SUCCESS) {
+@@ -2335,6 +2384,8 @@ void schema_pass2(sdlCtx *ctx)
+ 		zend_hash_destroy(ctx->attributeGroups);
+ 		efree(ctx->attributeGroups);
+ 	}
++	zend_hash_destroy(&ctx->fixupInProgress);
++	zend_hash_destroy(&ctx->typeDepths);
+ }
+ 
+ void delete_model(void *handle)
+diff --git a/ext/soap/php_sdl.h b/ext/soap/php_sdl.h
+index fd2d78db..a8883669 100644
+--- a/ext/soap/php_sdl.h
++++ b/ext/soap/php_sdl.h
+@@ -76,6 +76,9 @@ typedef struct sdlCtx {
+ 
+ 	HashTable *attributes;       /* array of sdlAttributePtr */
+ 	HashTable *attributeGroups;  /* array of sdlTypesPtr */
++	HashTable fixupInProgress;
++	HashTable typeDepths;        /* resolved content-model depths by sdlTypePtr */
++	unsigned int fixupDepth;
+ 	php_stream_context *context;
+ 	zval               *old_header;
+ } sdlCtx;
+diff --git a/ext/soap/php_xml.c b/ext/soap/php_xml.c
+index 83c37130..4e5763b3 100644
+--- a/ext/soap/php_xml.c
++++ b/ext/soap/php_xml.c
+@@ -53,6 +53,8 @@ static void cleanup_xml_node(xmlNodePtr node)
+ 				xmlUnlinkNode(trav);
+ 				xmlFreeNode(trav);
+ 			}
++		} else if (trav->type == XML_DTD_NODE) {
++			/* The document may still need the DTD for entity references. */
+ 		} else if ((trav->type != XML_ELEMENT_NODE) &&
+ 		           (trav->type != XML_CDATA_SECTION_NODE)) {
+ 			xmlUnlinkNode(trav);
+@@ -271,6 +273,10 @@ int attr_is_equal_ex(xmlAttrPtr node, char *name, char *ns)
+ 
+ int node_is_equal_ex(xmlNodePtr node, char *name, char *ns)
+ {
++	/* DTD nodes are not elements, even when their names match. */
++	if (node->type != XML_ELEMENT_NODE) {
++		return FALSE;
++	}
+ 	if (name == NULL || ((node->name) && strcmp((char*)node->name, name) == 0)) {
+ 		if (ns) {
+ 			xmlNsPtr nsPtr = node_find_ns(node);
+@@ -334,6 +340,9 @@ xmlNodePtr get_node_with_attribute_ex(xmlNodePtr node, char *name, char *name_ns
+ 			if (node==NULL) {
+ 				return NULL;
+ 			}
++		} else if (node->type != XML_ELEMENT_NODE) {
++			node = node->next;
++			continue;
+ 		}
+ 
+ 		attr = get_attribute_ex(node->properties, attribute, attr_ns);
+diff --git a/ext/soap/soap.c b/ext/soap/soap.c
+index 83875963..04dbef2d 100644
+--- a/ext/soap/soap.c
++++ b/ext/soap/soap.c
+@@ -4572,6 +4572,10 @@ static sdlFunctionPtr get_doc_function(sdlPtr sdl, xmlNodePtr params)
+ 
+ 						zend_hash_internal_pointer_reset((*tmp)->requestParameters);
+ 						while (zend_hash_get_current_data((*tmp)->requestParameters, (void**)&param) == SUCCESS) {
++							if (node == NULL) {
++								ok = 0;
++								break;
++							}
+ 							if ((*param)->element) {
+ 								if (strcmp((*param)->element->name, (char*)node->name) != 0) {
+ 									ok = 0;

@@ -1,0 +1,179 @@
+Description: Fix remaining Wave-3 core/SAPI/http/var/proc_open defects
+ - sapi/apache2handler/php_apache.h: include ctx->bailout in
+   php_apache_request_interrupted().
+ - main/SAPI.c: free content_type when no default_post_reader is set; cast
+   header_line chars to unsigned char before isspace().
+ - ext/standard/http_fopen_wrapper.c: honor HTTP_WRAPPER_KEEP_METHOD for
+   307/308 redirects; allocate Authorization: Basic header with spprintf()
+   so long credentials are never truncated; handle 1-char relative Location.
+ - ext/standard/proc_open.c: close parentend and zero proc->pipes[i] when
+   php_stream_fopen_from_fd() fails; close opened descriptors in exit_fail.
+ - ext/standard/{php_var.h,var_unserializer.c,var.c}: skip __wakeup() on
+   failed unserialize() via var_destroy_ex() while keeping var_destroy() ABI.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/sapi/apache2handler/php_apache.h
++++ b/sapi/apache2handler/php_apache.h
+@@ -61,7 +61,7 @@
+ 
+ static inline zend_bool php_apache_request_interrupted(php_struct *ctx)
+ {
+-	return ctx->request_error || ctx->deferred_request || ctx->response_finished;
++	return ctx->request_error || ctx->deferred_request || ctx->response_finished || ctx->bailout;
+ }
+ 
+ static inline void php_apache_resume_bailout(php_struct *ctx)
+--- a/main/SAPI.c
++++ b/main/SAPI.c
+@@ -238,6 +238,7 @@
+ 			/* no default reader ? */
+ 			SG(request_info).content_type_dup = NULL;
+ 			sapi_module.sapi_error(E_WARNING, "Unsupported content type:  '%s'", content_type);
++			efree(content_type);
+ 			return;
+ 		}
+ 	}
+@@ -724,10 +725,10 @@
+ 	header_line = estrndup(header_line, header_line_len);
+ 
+ 	/* cut off trailing spaces, linefeeds and carriage-returns */
+-	if (header_line_len && isspace(header_line[header_line_len-1])) {
++	if (header_line_len && isspace((unsigned char)header_line[header_line_len-1])) {
+ 		do {
+ 			header_line_len--;
+-		} while(header_line_len && isspace(header_line[header_line_len-1]));
++		} while(header_line_len && isspace((unsigned char)header_line[header_line_len-1]));
+ 		header_line[header_line_len]='\0';
+ 	}
+ 
+--- a/ext/standard/http_fopen_wrapper.c
++++ b/ext/standard/http_fopen_wrapper.c
+@@ -408,7 +408,7 @@
+ 		if (Z_TYPE_PP(tmpzval) == IS_STRING && Z_STRLEN_PP(tmpzval) > 0) {
+ 			/* As per the RFC, automatically redirected requests MUST NOT use other methods than
+ 			 * GET and HEAD unless it can be confirmed by the user */
+-			if (!redirected
++			if (!redirected || (flags & HTTP_WRAPPER_KEEP_METHOD)
+ 				|| (Z_STRLEN_PP(tmpzval) == 3 && memcmp("GET", Z_STRVAL_PP(tmpzval), 3) == 0)
+ 				|| (Z_STRLEN_PP(tmpzval) == 4 && memcmp("HEAD",Z_STRVAL_PP(tmpzval), 4) == 0)
+ 			) {
+@@ -596,9 +596,14 @@
+ 
+ 		tmp = (char*)php_base64_encode((unsigned char*)scratch, strlen(scratch), NULL);
+ 
+-		if (snprintf(scratch, scratch_len, "Authorization: Basic %s\r\n", tmp) > 0) {
+-			php_stream_write(stream, scratch, strlen(scratch));
+-			php_stream_notify_info(context, PHP_STREAM_NOTIFY_AUTH_REQUIRED, NULL, 0);
++		{
++			char *auth_hdr = NULL;
++			int auth_len = spprintf(&auth_hdr, 0, "Authorization: Basic %s\r\n", tmp);
++			if (auth_hdr && auth_len > 0) {
++				php_stream_write(stream, auth_hdr, auth_len);
++				php_stream_notify_info(context, PHP_STREAM_NOTIFY_AUTH_REQUIRED, NULL, 0);
++				efree(auth_hdr);
++			}
+ 		}
+ 
+ 		efree(tmp);
+@@ -874,7 +879,7 @@
+ 							strncasecmp(location, "ftps://", sizeof("ftps://")-1)))
+ 			{
+ 				if (*location != '/') {
+-					if (location[1] != '\0' && resource->path) {
++					if (location[0] != '\0' && resource->path) {
+ 						char *s = strrchr(resource->path, '/');
+ 						if (!s) {
+ 							s = resource->path;
+--- a/ext/standard/proc_open.c
++++ b/ext/standard/proc_open.c
+@@ -997,6 +997,14 @@
+ 					add_index_zval(pipes, descriptors[i].index, retfp);
+ 
+ 					proc->pipes[i] = Z_LVAL_P(retfp);
++				} else {
++					proc->pipes[i] = 0;
++#ifndef PHP_WIN32
++					if (descriptors[i].parentend >= 0) {
++						close(descriptors[i].parentend);
++						descriptors[i].parentend = -1;
++					}
++#endif
+ 				}
+ 				break;
+ 			default:
+@@ -1008,6 +1016,16 @@
+ 	return;
+ 
+ exit_fail:
++#ifndef PHP_WIN32
++	for (i = 0; i < ndesc; i++) {
++		if (descriptors[i].childend >= 0) {
++			close(descriptors[i].childend);
++		}
++		if (descriptors[i].parentend >= 0) {
++			close(descriptors[i].parentend);
++		}
++	}
++#endif
+ 	_php_free_envp(env, is_persistent);
+ 	pefree(command, is_persistent);
+ #if PHP_CAN_DO_PTS
+--- a/ext/standard/php_var.h
++++ b/ext/standard/php_var.h
+@@ -117,6 +117,7 @@
+ PHPAPI void var_push_dtor(php_unserialize_data_t *var_hash, zval **val);
+ PHPAPI void var_push_dtor_no_addref(php_unserialize_data_t *var_hashx, zval **rval);
+ PHPAPI void var_destroy(php_unserialize_data_t *var_hash);
++PHPAPI void var_destroy_ex(php_unserialize_data_t *var_hash, zend_bool call_wakeup);
+ 
+ #define PHP_VAR_UNSERIALIZE_ZVAL_CHANGED(var_hash, ozval, nzval) \
+ 	var_replace((var_hash), (ozval), &(nzval))
+--- a/ext/standard/var_unserializer.c
++++ b/ext/standard/var_unserializer.c
+@@ -171,12 +171,12 @@
+ 	return SUCCESS;
+ }
+ 
+-PHPAPI void var_destroy(php_unserialize_data_t *var_hashx)
++PHPAPI void var_destroy_ex(php_unserialize_data_t *var_hashx, zend_bool call_wakeup)
+ {
+ 	void *next;
+ 	long i;
+ 	var_entries *var_hash = (*var_hashx)->first;
+-	zend_bool wakeup_failed = 0;
++	zend_bool wakeup_failed = !call_wakeup;
+ 	TSRMLS_FETCH();
+ 
+ #if VAR_ENTRIES_DBG
+@@ -227,6 +227,11 @@
+ 		efree(var_hash);
+ 		var_hash = next;
+ 	}
++}
++
++PHPAPI void var_destroy(php_unserialize_data_t *var_hashx)
++{
++	var_destroy_ex(var_hashx, 1);
+ }
+ 
+ /* }}} */
+--- a/ext/standard/var.c
++++ b/ext/standard/var.c
+@@ -974,7 +974,14 @@
+ 	PHP_VAR_UNSERIALIZE_INIT(var_hash);
+ 	if (!php_var_unserialize(&return_value, &p, p + buf_len, &var_hash TSRMLS_CC)) {
+ 		var_push_dtor(&var_hash, &return_value);
+-		PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++		if (BG(serialize_lock) || !BG(unserialize).level) {
++			var_destroy_ex(&var_hash, 0);
++			efree(var_hash);
++		} else if (!--BG(unserialize).level) {
++			var_destroy_ex(&var_hash, 0);
++			efree(var_hash);
++			BG(unserialize).var_hash = NULL;
++		}
+ 		zval_dtor(return_value);
+ 		if (!EG(exception)) {
+ 			php_error_docref(NULL TSRMLS_CC, E_NOTICE, "Error at offset %ld of %d bytes", (long)((char*)p - buf), buf_len);

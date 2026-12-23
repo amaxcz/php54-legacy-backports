@@ -1,0 +1,17 @@
+Description: Reset BZ2 input pointers after decompression errors.
+Origin: upstream 6ed1187 adapted to PHP 5.4
+
+diff --git a/ext/bz2/bz2_filter.c b/ext/bz2/bz2_filter.c
+index a8a16408..31917f33 100644
+--- a/ext/bz2/bz2_filter.c
++++ b/ext/bz2/bz2_filter.c
+@@ -128,6 +128,9 @@ static php_stream_filter_status_t php_bz2_decompress_filter(
+ 			} else if (status != BZ_OK) {
+ 				/* Something bad happened */
+ 				php_stream_bucket_delref(bucket TSRMLS_CC);
++				/* Keep later writes within the filter's input buffer. */
++				data->strm.next_in = data->inbuf;
++				data->strm.avail_in = 0;
+ 				return PSFS_ERR_FATAL;
+ 			}
+ 			desired -= data->strm.avail_in; /* desired becomes what we consumed this round through */

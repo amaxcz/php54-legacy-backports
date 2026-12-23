@@ -1,0 +1,228 @@
+Description: Fix remaining real -Wall warnings from clang-asan-ubsan run 51956030177 (-Wsometimes-uninitialized in php_schema.c and wddx.c, quiet overflow check in gd.c fixing imageloadfont_invalid.phpt and implicit overflow2, gd_gif_in.c indentation, crypt_freesec.c/image.c/dom/node.c pointer types, hash header digest bounds, dead _namespace_handler, unused skip label).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/ext/dom/node.c b/ext/dom/node.c
+index 52fff09..3fbdcd0 100644
+--- a/ext/dom/node.c
++++ b/ext/dom/node.c
+@@ -806,9 +806,9 @@ int dom_node_prefix_write(dom_object *obj, zval *newval TSRMLS_DC)
+ 			if (nsnode && nodep->ns != NULL && !xmlStrEqual(nodep->ns->prefix, (xmlChar *)prefix)) {
+ 				strURI = (char *) nodep->ns->href;
+ 				if (strURI == NULL || 
+-					(!strcmp ((const char *) prefix, "xml") && strcmp((const char *) strURI, XML_XML_NAMESPACE)) ||
++					(!strcmp ((const char *) prefix, "xml") && strcmp((const char *) strURI, (const char *) XML_XML_NAMESPACE)) ||
+ 					(nodep->type == XML_ATTRIBUTE_NODE && !strcmp (prefix, "xmlns") &&
+-					 strcmp ((const char *) strURI, DOM_XMLNS_NAMESPACE)) ||
++					 strcmp ((const char *) strURI, (const char *) DOM_XMLNS_NAMESPACE)) ||
+ 					(nodep->type == XML_ATTRIBUTE_NODE && !strcmp ((const char *) nodep->name, "xmlns"))) {
+ 					ns = NULL;
+ 				} else {
+diff --git a/ext/gd/gd.c b/ext/gd/gd.c
+index bc36f80..05b5f4f 100644
+--- a/ext/gd/gd.c
++++ b/ext/gd/gd.c
+@@ -1537,11 +1537,13 @@ PHP_FUNCTION(imageloadfont)
+ 	body_size_check = php_stream_tell(stream) - hdr_size;
+ 	php_stream_seek(stream, i, SEEK_SET);
+ 
+-	if (overflow2(font->nchars, font->h) || overflow2(font->nchars * font->h, font->w)) {
++	if (font->w <= 0 || font->h <= 0 || font->nchars <= 0 ||
++	    font->nchars > INT_MAX / font->h || font->w > INT_MAX / (font->nchars * font->h)) {
+ 		font->w = FLIPWORD(font->w);
+ 		font->h = FLIPWORD(font->h);
+ 		font->nchars = FLIPWORD(font->nchars);
+-		if (overflow2(font->nchars, font->h) || overflow2(font->nchars * font->h, font->w)) {
++		if (font->w <= 0 || font->h <= 0 || font->nchars <= 0 ||
++		    font->nchars > INT_MAX / font->h || font->w > INT_MAX / (font->nchars * font->h)) {
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Error reading font, invalid font header");
+ 			efree(font);
+ 			php_stream_close(stream);
+@@ -1553,7 +1555,8 @@ PHP_FUNCTION(imageloadfont)
+ 		font->w = FLIPWORD(font->w);
+ 		font->h = FLIPWORD(font->h);
+ 		font->nchars = FLIPWORD(font->nchars);
+-		if (overflow2(font->nchars, font->h) || overflow2(font->nchars * font->h, font->w)) {
++		if (font->w <= 0 || font->h <= 0 || font->nchars <= 0 ||
++		    font->nchars > INT_MAX / font->h || font->w > INT_MAX / (font->nchars * font->h)) {
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Error reading font, invalid font header");
+ 			efree(font);
+ 			php_stream_close(stream);
+diff --git a/ext/gd/libgd/gd_gif_in.c b/ext/gd/libgd/gd_gif_in.c
+index 93ac0e5..92d6f20 100644
+--- a/ext/gd/libgd/gd_gif_in.c
++++ b/ext/gd/libgd/gd_gif_in.c
+@@ -468,7 +468,7 @@ LWZReadByte_(gdIOCtx *fd, LZW_STATIC_DATA *sd, char flag, int input_code_size, i
+ 	if (sd->sp > sd->stack)
+ 		return *--sd->sp;
+ 
+-		while ((code = GetCode(fd, &sd->scd, sd->code_size, FALSE, ZeroDataBlockP)) >= 0) {
++	while ((code = GetCode(fd, &sd->scd, sd->code_size, FALSE, ZeroDataBlockP)) >= 0) {
+ 		if (code == sd->clear_code) {
+ 			for (i = 0; i < sd->clear_code; ++i) {
+ 				sd->table[0][i] = 0;
+diff --git a/ext/hash/php_hash_fnv.h b/ext/hash/php_hash_fnv.h
+index 10023fc..42c9be6 100644
+--- a/ext/hash/php_hash_fnv.h
++++ b/ext/hash/php_hash_fnv.h
+@@ -57,12 +57,12 @@ typedef struct {
+ PHP_HASH_API void PHP_FNV132Init(PHP_FNV132_CTX *context);
+ PHP_HASH_API void PHP_FNV132Update(PHP_FNV132_CTX *context, const unsigned char *input, unsigned int inputLen);
+ PHP_HASH_API void PHP_FNV1a32Update(PHP_FNV132_CTX *context, const unsigned char *input, unsigned int inputLen);
+-PHP_HASH_API void PHP_FNV132Final(unsigned char digest[16], PHP_FNV132_CTX * context);
++PHP_HASH_API void PHP_FNV132Final(unsigned char digest[4], PHP_FNV132_CTX * context);
+ 
+ PHP_HASH_API void PHP_FNV164Init(PHP_FNV164_CTX *context);
+ PHP_HASH_API void PHP_FNV164Update(PHP_FNV164_CTX *context, const unsigned char *input, unsigned int inputLen);
+ PHP_HASH_API void PHP_FNV1a64Update(PHP_FNV164_CTX *context, const unsigned char *input, unsigned int inputLen);
+-PHP_HASH_API void PHP_FNV164Final(unsigned char digest[16], PHP_FNV164_CTX * context);
++PHP_HASH_API void PHP_FNV164Final(unsigned char digest[8], PHP_FNV164_CTX * context);
+ 
+ static php_hash_uint32 fnv_32_buf(void *buf, size_t len, php_hash_uint32 hval, int alternate);
+ static php_hash_uint64 fnv_64_buf(void *buf, size_t len, php_hash_uint64 hval, int alternate);
+diff --git a/ext/hash/php_hash_gost.h b/ext/hash/php_hash_gost.h
+index 072be98..157cd49 100644
+--- a/ext/hash/php_hash_gost.h
++++ b/ext/hash/php_hash_gost.h
+@@ -33,7 +33,7 @@ typedef struct {
+ 
+ PHP_HASH_API void PHP_GOSTInit(PHP_GOST_CTX *);
+ PHP_HASH_API void PHP_GOSTUpdate(PHP_GOST_CTX *, const unsigned char *, size_t);
+-PHP_HASH_API void PHP_GOSTFinal(unsigned char[64], PHP_GOST_CTX *);
++PHP_HASH_API void PHP_GOSTFinal(unsigned char[32], PHP_GOST_CTX *);
+ 
+ #endif
+ 
+diff --git a/ext/hash/php_hash_joaat.h b/ext/hash/php_hash_joaat.h
+index 494e7eb..9f21e37 100644
+--- a/ext/hash/php_hash_joaat.h
++++ b/ext/hash/php_hash_joaat.h
+@@ -27,7 +27,7 @@ typedef struct {
+ 
+ PHP_HASH_API void PHP_JOAATInit(PHP_JOAAT_CTX *context);
+ PHP_HASH_API void PHP_JOAATUpdate(PHP_JOAAT_CTX *context, const unsigned char *input, unsigned int inputLen);
+-PHP_HASH_API void PHP_JOAATFinal(unsigned char digest[16], PHP_JOAAT_CTX * context);
++PHP_HASH_API void PHP_JOAATFinal(unsigned char digest[4], PHP_JOAAT_CTX * context);
+ 
+ static php_hash_uint32 joaat_buf(void *buf, size_t len, php_hash_uint32 hval);
+ 
+diff --git a/ext/session/session.c b/ext/session/session.c
+index f0f1266..a8ea08d 100644
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -973,7 +973,6 @@ PS_SERIALIZER_DECODE_FUNC(php) /* {{{ */
+ 		if (!skip) {
+ 			PS_ADD_VARL(name, namelen);
+ 		}
+-skip:
+ 		efree(name);
+ 
+ 		p = q;
+diff --git a/ext/soap/php_schema.c b/ext/soap/php_schema.c
+index 32340fd..96d1727 100644
+--- a/ext/soap/php_schema.c
++++ b/ext/soap/php_schema.c
+@@ -1058,7 +1058,7 @@ static int schema_group(sdlPtr sdl, xmlAttrPtr tns, xmlNodePtr groupType, sdlTyp
+ {
+ 	xmlNodePtr trav;
+ 	xmlAttrPtr ns, name, ref = NULL;
+-	sdlContentModelPtr newModel;
++	sdlContentModelPtr newModel = NULL;
+ 
+ 	ns = get_attribute(groupType->properties, "targetNamespace");
+ 	if (ns == NULL) {
+diff --git a/ext/standard/browscap.c b/ext/standard/browscap.c
+--- a/ext/standard/browscap.c
++++ b/ext/standard/browscap.c
+@@ -286,8 +286,9 @@ static int browscap_read_file(char *filename, browser_data *browdata, int persis
+ /* }}} */
+ 
+ #ifdef ZTS
+-static void browscap_globals_ctor(zend_browscap_globals *browscap_globals TSRMLS_DC) /* {{{ */
++static void browscap_globals_ctor(void *global TSRMLS_DC) /* {{{ */
+ {
++	zend_browscap_globals *browscap_globals = (zend_browscap_globals *) global;
+ 	browscap_globals->activation_bdata.htab = NULL;
+ 	browscap_globals->activation_bdata.current_section = NULL;
+ 	browscap_globals->activation_bdata.current_section_name = NULL;
+diff --git a/ext/standard/crypt_freesec.c b/ext/standard/crypt_freesec.c
+index 6cfa798..9e61dd9 100644
+--- a/ext/standard/crypt_freesec.c
++++ b/ext/standard/crypt_freesec.c
+@@ -633,7 +633,7 @@ _crypt_extended_r(const char *key, const char *setting,
+ 		if (*key)
+ 			key++;
+ 	}
+-	if (des_setkey(keybuf, data))
++	if (des_setkey((const char *) keybuf, data))
+ 		return(NULL);
+ 
+ 	if (*setting == _PASSWORD_EFMT1) {
+@@ -662,7 +662,7 @@ _crypt_extended_r(const char *key, const char *setting,
+ 			/*
+ 			 * Encrypt the key with itself.
+ 			 */
+-			if (des_cipher(keybuf, keybuf,
++			if (des_cipher((const char *) keybuf, (char *) keybuf,
+ 			    0, 1, data))
+ 				return(NULL);
+ 			/*
+@@ -672,7 +672,7 @@ _crypt_extended_r(const char *key, const char *setting,
+ 			while (q - (u_char *) keybuf < sizeof(keybuf) && *key)
+ 				*q++ ^= *key++ << 1;
+ 
+-			if (des_setkey(keybuf, data))
++			if (des_setkey((const char *) keybuf, data))
+ 				return(NULL);
+ 		}
+ 		memcpy(data->output, setting, 9);
+diff --git a/ext/standard/image.c b/ext/standard/image.c
+index 225fc6c..073d1a0 100644
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -461,7 +461,7 @@ static int php_read_APP(php_stream * stream, unsigned int marker, zval *info TSR
+ 
+ 	if (zend_hash_find(Z_ARRVAL_P(info), markername, strlen(markername)+1, (void **) &tmp) == FAILURE) {
+ 		/* XXX we onyl catch the 1st tag of it's kind! */
+-		add_assoc_stringl(info, markername, (const char *) buffer, length, 1);
++		add_assoc_stringl(info, markername, (char *) buffer, length, 1);
+ 	}
+ 
+ 	efree(buffer);
+diff --git a/ext/wddx/wddx.c b/ext/wddx/wddx.c
+index fadaf80..d23de40 100644
+--- a/ext/wddx/wddx.c
++++ b/ext/wddx/wddx.c
+@@ -1369,8 +1369,8 @@ PHP_FUNCTION(wddx_add_vars)
+ PHP_FUNCTION(wddx_deserialize)
+ {
+ 	zval *packet;
+-	char *payload;
+-	int payload_len;
++	char *payload = NULL;
++	int payload_len = 0;
+ 	php_stream *stream = NULL;
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "z", &packet) == FAILURE) {
+diff --git a/ext/xml/compat.c b/ext/xml/compat.c
+index 49fde37..3fb039b 100644
+--- a/ext/xml/compat.c
++++ b/ext/xml/compat.c
+@@ -198,15 +198,6 @@ _start_element_handler_ns(void *user, const xmlChar *name, const xmlChar *prefix
+ 	xmlFree(qualified_name);
+ }
+ 
+-static void
+-_namespace_handler(XML_Parser parser, xmlNsPtr nsptr)
+-{
+-	if (nsptr != NULL) {
+-		_namespace_handler(parser, nsptr->next);
+-		parser->h_end_ns(parser->user, nsptr->prefix);
+-	}
+-}
+-
+ static void
+ _end_element_handler(void *user, const xmlChar *name)
+ {

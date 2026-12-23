@@ -1,0 +1,75 @@
+Description: Fix socket_recvfrom/sendto uninitialized sockaddr_un, signed overflow, hardcoded sun_path len, and exec.c estimate overflow
+ - ext/sockets/sockets.c: zero-initialize s_un in both socket_recvfrom() and
+   socket_sendto(), NUL-terminate s_un.sun_path, fix signed overflow check
+   (arg3 + 2) < 3, and replace hardcoded 108 with sizeof(...sun_path).
+ - ext/standard/exec.c: cast l to size_t in php_escape_shell_arg() estimate.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/sockets/sockets.c
++++ b/ext/sockets/sockets.c
+@@ -1684,7 +1684,7 @@
+ 				struct sockaddr_un *sa = (struct sockaddr_un *) sock_type;
+ 				memset(sa, 0, sizeof(sa_storage));
+ 				sa->sun_family = AF_UNIX;
+-				snprintf(sa->sun_path, 108, "%s", addr);
++				snprintf(sa->sun_path, sizeof(sa->sun_path), "%s", addr);
+ 				retval = bind(php_sock->bsd_socket, (struct sockaddr *) sa, SUN_LEN(sa));
+ 				break;
+ 			}
+@@ -1819,7 +1819,7 @@
+ {
+ 	zval				*arg1, *arg2, *arg5, *arg6 = NULL;
+ 	php_socket			*php_sock;
+-	struct sockaddr_un	s_un;
++	struct sockaddr_un	s_un = {0};
+ 	struct sockaddr_in	sin;
+ #if HAVE_IPV6
+ 	struct sockaddr_in6	sin6;
+@@ -1837,7 +1837,7 @@
+ 	ZEND_FETCH_RESOURCE(php_sock, php_socket *, &arg1, -1, le_socket_name, le_socket);
+ 
+ 	/* overflow check */
+-	if ((arg3 + 2) < 3) {
++	if (arg3 < 1 || arg3 > LONG_MAX - 2) {
+ 		RETURN_FALSE;
+ 	}
+ 
+@@ -1860,6 +1860,7 @@
+ 			zval_dtor(arg5);
+ 
+ 			ZVAL_STRINGL(arg2, recv_buf, retval, 0);
++			s_un.sun_path[sizeof(s_un.sun_path) - 1] = '\0';
+ 			ZVAL_STRING(arg5, s_un.sun_path, 1);
+ 			break;
+ 
+@@ -1937,7 +1938,7 @@
+ {
+ 	zval				*arg1;
+ 	php_socket			*php_sock;
+-	struct sockaddr_un	s_un;
++	struct sockaddr_un	s_un = {0};
+ 	struct sockaddr_in	sin;
+ #if HAVE_IPV6
+ 	struct sockaddr_in6	sin6;
+@@ -1957,7 +1958,7 @@
+ 		case AF_UNIX:
+ 			memset(&s_un, 0, sizeof(s_un));
+ 			s_un.sun_family = AF_UNIX;
+-			snprintf(s_un.sun_path, 108, "%s", addr);
++			snprintf(s_un.sun_path, sizeof(s_un.sun_path), "%s", addr);
+ 
+ 			retval = sendto(php_sock->bsd_socket, buf, (len > buf_len) ? buf_len : len,	flags, (struct sockaddr *) &s_un, SUN_LEN(&s_un));
+ 			break;
+--- a/ext/standard/exec.c
++++ b/ext/standard/exec.c
+@@ -428,7 +428,7 @@
+ {
+ 	int x, y = 0, l = strlen(str);
+ 	char *cmd;
+-	size_t estimate = (4 * l) + 3;
++	size_t estimate = (4 * (size_t) l) + 3;
+ #ifndef PHP_WIN32
+ 	size_t mb_end = 0, mb_out = 0;
+ #endif

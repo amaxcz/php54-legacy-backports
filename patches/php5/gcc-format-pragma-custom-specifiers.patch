@@ -1,0 +1,87 @@
+Description: Extend local %.*H/%.*k format pragmas to GCC 4.6+.
+ ext/json/json.c, ext/pdo/pdo_stmt.c, and ext/standard/var.c already guard
+ PHP's custom spprintf() specifiers (%.*H, %.*k) with local Clang diagnostic
+ push/pop pragmas. Add the matching #elif branch for GCC 4.6+ so Wheezy
+ GCC 4.7.2 and modern GCC also stay quiet on those 4 calls without disabling
+ -Wformat globally.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr orig/ext/json/json.c new/ext/json/json.c
+--- a/ext/json/json.c	2026-12-26 19:26:19
++++ b/ext/json/json.c	2026-12-26 19:26:20
+@@ -411,10 +411,16 @@
+ # pragma clang diagnostic push
+ # pragma clang diagnostic ignored "-Wformat-invalid-specifier"
+ # pragma clang diagnostic ignored "-Wformat-extra-args"
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic push
++# pragma GCC diagnostic ignored "-Wformat"
++# pragma GCC diagnostic ignored "-Wformat-extra-args"
+ #endif
+ 					int l = spprintf(&tmp, 0, "%.*k", (int) EG(precision), d);
+ #if defined(__clang__)
+ # pragma clang diagnostic pop
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic pop
+ #endif
+ 					smart_str_appendl(buf, tmp, l);
+ 					efree(tmp);
+@@ -630,10 +636,16 @@
+ # pragma clang diagnostic push
+ # pragma clang diagnostic ignored "-Wformat-invalid-specifier"
+ # pragma clang diagnostic ignored "-Wformat-extra-args"
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic push
++# pragma GCC diagnostic ignored "-Wformat"
++# pragma GCC diagnostic ignored "-Wformat-extra-args"
+ #endif
+ 					len = spprintf(&d, 0, "%.*k", (int) EG(precision), dbl);
+ #if defined(__clang__)
+ # pragma clang diagnostic pop
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic pop
+ #endif
+ 					smart_str_appendl(buf, d, len);
+ 					efree(d);
+diff -uNr orig/ext/pdo/pdo_stmt.c new/ext/pdo/pdo_stmt.c
+--- a/ext/pdo/pdo_stmt.c	2026-12-26 19:26:19
++++ b/ext/pdo/pdo_stmt.c	2026-12-26 19:26:20
+@@ -324,10 +324,16 @@
+ # pragma clang diagnostic push
+ # pragma clang diagnostic ignored "-Wformat-invalid-specifier"
+ # pragma clang diagnostic ignored "-Wformat-extra-args"
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic push
++# pragma GCC diagnostic ignored "-Wformat"
++# pragma GCC diagnostic ignored "-Wformat-extra-args"
+ #endif
+ 			int len = spprintf(&p, 0, "%.*H", (int) EG(precision), Z_DVAL_P(param->parameter));
+ #if defined(__clang__)
+ # pragma clang diagnostic pop
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic pop
+ #endif
+ 			ZVAL_STRINGL(param->parameter, p, len, 0);
+ 		} else {
+diff -uNr orig/ext/standard/var.c new/ext/standard/var.c
+--- a/ext/standard/var.c	2026-12-26 19:26:20
++++ b/ext/standard/var.c	2026-12-26 19:26:20
+@@ -440,10 +440,16 @@
+ # pragma clang diagnostic push
+ # pragma clang diagnostic ignored "-Wformat-invalid-specifier"
+ # pragma clang diagnostic ignored "-Wformat-extra-args"
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic push
++# pragma GCC diagnostic ignored "-Wformat"
++# pragma GCC diagnostic ignored "-Wformat-extra-args"
+ #endif
+ 		tmp_len = spprintf(&tmp_str, 0, "%.*H", PG(serialize_precision), Z_DVAL_PP(struc));
+ #if defined(__clang__)
+ # pragma clang diagnostic pop
++#elif defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 6))
++# pragma GCC diagnostic pop
+ #endif
+ 		smart_str_appendl(buf, tmp_str, tmp_len);
+ 		efree(tmp_str);

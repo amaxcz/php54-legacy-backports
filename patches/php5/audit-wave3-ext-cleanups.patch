@@ -1,0 +1,122 @@
+Description: Fix remaining Wave-3 extension bugs in openssl_open, dateformat, snmp, pcre, and phar/zip
+ - ext/openssl/openssl.c: free pkey in openssl_open() when cipher is unknown.
+ - ext/intl/dateformat/dateformat_parse.c: validate parse_pos against
+   [0, text_utf16_len] before calling udat_parse/udat_parseCalendar.
+ - ext/snmp/snmp.c: free SNMP response PDU before continue in multi-packet
+   SNMP_CMD_SET.
+ - ext/pcre/php_pcre.c: free offsets on both early RETURN_FALSE paths in
+   php_pcre_split_impl().
+ - ext/phar/zip.c: use pefree() for mydata->signature in PHAR_ZIP_FAIL
+   macros; initialize mydata->alias/alias_len before inserting into
+   phar_alias_map instead of passing NULL/0 (actual_alias).
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -4436,6 +4436,9 @@
+ 	if (method) {
+ 		cipher = EVP_get_cipherbyname(method);
+ 		if (!cipher) {
++			if (keyresource == -1) {
++				EVP_PKEY_free(pkey);
++			}
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Unknown signature algorithm.");
+ 			RETURN_FALSE;
+ 		}
+--- a/ext/intl/dateformat/dateformat_parse.c
++++ b/ext/intl/dateformat/dateformat_parse.c
+@@ -45,6 +45,16 @@
+ 	intl_convert_utf8_to_utf16(&text_utf16, &text_utf16_len, text_to_parse, text_len, &INTL_DATA_ERROR_CODE(dfo));
+ 	INTL_METHOD_CHECK_STATUS(dfo, "Error converting timezone to UTF-16" );
+ 
++	if (parse_pos && (*parse_pos < 0 || *parse_pos > text_utf16_len)) {
++		if (text_utf16) {
++			efree(text_utf16);
++		}
++		INTL_DATA_ERROR_CODE(dfo) = U_ILLEGAL_ARGUMENT_ERROR;
++		intl_error_set_code(NULL, U_ILLEGAL_ARGUMENT_ERROR TSRMLS_CC);
++		intl_error_set_custom_msg(NULL, "Invalid parse position", 0 TSRMLS_CC);
++		RETVAL_FALSE;
++		return;
++	}
+ 	timestamp = udat_parse( DATE_FORMAT_OBJECT(dfo), text_utf16, text_utf16_len, parse_pos, &INTL_DATA_ERROR_CODE(dfo));
+ 	if( text_utf16 ){
+ 		efree(text_utf16);
+@@ -93,6 +103,16 @@
+ 	INTL_METHOD_CHECK_STATUS(dfo, "Error converting timezone to UTF-16" );
+ 
+ 	parsed_calendar = udat_getCalendar(DATE_FORMAT_OBJECT(dfo));
++	if (parse_pos && (*parse_pos < 0 || *parse_pos > text_utf16_len)) {
++		if (text_utf16) {
++			efree(text_utf16);
++		}
++		INTL_DATA_ERROR_CODE(dfo) = U_ILLEGAL_ARGUMENT_ERROR;
++		intl_error_set_code(NULL, U_ILLEGAL_ARGUMENT_ERROR TSRMLS_CC);
++		intl_error_set_custom_msg(NULL, "Invalid parse position", 0 TSRMLS_CC);
++		RETVAL_FALSE;
++		return;
++	}
+ 	udat_parseCalendar( DATE_FORMAT_OBJECT(dfo), parsed_calendar, text_utf16, text_utf16_len, parse_pos, &INTL_DATA_ERROR_CODE(dfo));
+ 	
+ 	if (text_utf16) {
+--- a/ext/snmp/snmp.c
++++ b/ext/snmp/snmp.c
+@@ -795,6 +795,7 @@
+ 			if (response->errstat == SNMP_ERR_NOERROR) {
+ 				if (st & SNMP_CMD_SET) {
+ 					if (objid_query->offset < objid_query->count) { /* we have unprocessed OIDs */
++						snmp_free_pdu(response);
+ 						keepwalking = 1;
+ 						continue;
+ 					}
+--- a/ext/pcre/php_pcre.c
++++ b/ext/pcre/php_pcre.c
+@@ -1594,6 +1594,7 @@
+ 						int dummy;
+ 
+ 						if ((re_bump = pcre_get_compiled_regex("/./us", &extra_bump, &dummy TSRMLS_CC)) == NULL) {
++							efree(offsets);
+ 							RETURN_FALSE;
+ 						}
+ 					}
+@@ -1602,6 +1603,7 @@
+ 							  exoptions, offsets, size_offsets);
+ 					if (count < 1) {
+ 						php_error_docref(NULL TSRMLS_CC, E_WARNING, "Unknown error");
++						efree(offsets);
+ 						RETURN_FALSE;
+ 					}
+ 				} else {
+--- a/ext/phar/zip.c
++++ b/ext/phar/zip.c
+@@ -316,7 +316,7 @@
+ 				zval_dtor(mydata->metadata); \
+ 			} \
+ 			if (mydata->signature) { \
+-				efree(mydata->signature); \
++				pefree(mydata->signature, mydata->is_persistent); \
+ 			} \
+ 			if (error) { \
+ 				spprintf(error, 4096, "phar error: %s in zip-based phar \"%s\"", errmsg, mydata->fname); \
+@@ -340,7 +340,7 @@
+ 				zval_dtor(mydata->metadata); \
+ 			} \
+ 			if (mydata->signature) { \
+-				efree(mydata->signature); \
++				pefree(mydata->signature, mydata->is_persistent); \
+ 			} \
+ 			if (error) { \
+ 				spprintf(error, 4096, "phar error: %s in zip-based phar \"%s\"", errmsg, mydata->fname); \
+@@ -712,9 +712,9 @@
+ 				}
+ 			}
+ 
+-			zend_hash_add(&(PHAR_GLOBALS->phar_alias_map), actual_alias, mydata->alias_len, (void*)&mydata, sizeof(phar_archive_data*), NULL);
+ 			mydata->alias = pestrndup(alias, alias_len, mydata->is_persistent);
+ 			mydata->alias_len = alias_len;
++			zend_hash_add(&(PHAR_GLOBALS->phar_alias_map), mydata->alias, mydata->alias_len, (void*)&mydata, sizeof(phar_archive_data*), NULL);
+ 		} else {
+ 			mydata->alias = pestrndup(mydata->fname, fname_len, mydata->is_persistent);
+ 			mydata->alias_len = fname_len;

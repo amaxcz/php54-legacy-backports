@@ -1,0 +1,281 @@
+Description: Fix Wave-2 bugs across posix, session, zlib/bz2 filters, curl, sockets, mysqlnd, xp_ssl, and ftp_fopen_wrapper
+ - ext/posix/posix.c: record return code of ttyname_r/getgrnam_r/getpwnam_r
+   instead of stale errno.
+ - ext/session/session.c: free name and current on unserialize failure in
+   PS_SERIALIZER_DECODE_FUNC(php_binary).
+ - ext/zlib/zlib_filter.c, ext/bz2/bz2_filter.c: reset strm.next_in and
+   avail_in on compress/deflate error paths.
+ - ext/curl/interface.c: use zval_ptr_dtor() instead of Z_DELREF_P() when
+   replacing CURLOPT_FILE/CURLOPT_WRITEHEADER/CURLOPT_INFILE streams.
+ - ext/sockets/sockets.c: allocate tmpbuf after ZEND_FETCH_RESOURCE() in
+   socket_read().
+ - ext/mysqlnd/mysqlnd_auth.c: check get_auth_packet() for NULL.
+ - ext/openssl/xp_ssl.c: free sslsock->sni and close stream when SSLv2 is
+   disabled.
+ - ext/standard/ftp_fopen_wrapper.c: initialize buffer[0] and cast to
+   unsigned char in get_ftp_result(); check paths with PHP_FTP_CNTRL_CHK
+   before DELE/NLST/RNFR/RNTO.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/posix/posix.c
++++ b/ext/posix/posix.c
+@@ -762,10 +762,13 @@
+ 	}
+ 	p = emalloc(buflen);
+ 
+-	if (ttyname_r(fd, p, buflen)) {
+-		POSIX_G(last_error) = errno;
+-		efree(p);
+-		RETURN_FALSE;
++	{
++		int err = ttyname_r(fd, p, buflen);
++		if (err) {
++			POSIX_G(last_error) = err;
++			efree(p);
++			RETURN_FALSE;
++		}
+ 	}
+ 	RETURN_STRING(p, 0);
+ #else
+@@ -1025,10 +1028,13 @@
+ 	buf = emalloc(buflen);
+ 	g = &gbuf;
+ 
+-	if (getgrnam_r(name, g, buf, buflen, &g) || g == NULL) {
+-		POSIX_G(last_error) = errno;
+-		efree(buf);
+-		RETURN_FALSE;
++	{
++		int err = getgrnam_r(name, g, buf, buflen, &g);
++		if (err || g == NULL) {
++			POSIX_G(last_error) = err ? err : errno;
++			efree(buf);
++			RETURN_FALSE;
++		}
+ 	}
+ #else
+ 	if (NULL == (g = getgrnam(name))) {
+@@ -1144,10 +1150,13 @@
+ 	buf = emalloc(buflen);
+ 	pw = &pwbuf;
+ 
+-	if (getpwnam_r(name, pw, buf, buflen, &pw) || pw == NULL) {
+-		efree(buf);
+-		POSIX_G(last_error) = errno;
+-		RETURN_FALSE;
++	{
++		int err = getpwnam_r(name, pw, buf, buflen, &pw);
++		if (err || pw == NULL) {
++			efree(buf);
++			POSIX_G(last_error) = err ? err : errno;
++			RETURN_FALSE;
++		}
+ 	}
+ #else
+ 	if (NULL == (pw = getpwnam(name))) {
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -862,6 +862,8 @@
+ 					php_set_session_var(name, namelen, current, &var_hash  TSRMLS_CC);
+ 				}
+ 			} else {
++				efree(name);
++				zval_ptr_dtor(&current);
+ 				PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
+ 				return FAILURE;
+ 			}
+--- a/ext/zlib/zlib_filter.c
++++ b/ext/zlib/zlib_filter.c
+@@ -225,6 +225,8 @@
+ 			if (status != Z_OK) {
+ 				/* Something bad happened */
+ 				php_stream_bucket_delref(bucket TSRMLS_CC);
++				data->strm.next_in = data->inbuf;
++				data->strm.avail_in = 0;
+ 				return PSFS_ERR_FATAL;
+ 			}
+ 			desired -= data->strm.avail_in; /* desired becomes what we consumed this round through */
+--- a/ext/bz2/bz2_filter.c
++++ b/ext/bz2/bz2_filter.c
+@@ -246,6 +246,8 @@
+ 			if (status != BZ_RUN_OK && status != BZ_FLUSH_OK && status != BZ_FINISH_OK && status != BZ_STREAM_END) {
+ 				/* Something bad happened */
+ 				php_stream_bucket_delref(bucket TSRMLS_CC);
++				data->strm.next_in = data->inbuf;
++				data->strm.avail_in = 0;
+ 				return PSFS_ERR_FATAL;
+ 			}
+ 			desired -= data->strm.avail_in; /* desired becomes what we consumed this round through */
+--- a/ext/curl/interface.c
++++ b/ext/curl/interface.c
+@@ -1929,7 +1929,7 @@
+ 				case CURLOPT_FILE:
+ 					if (((php_stream *) what)->mode[0] != 'r' || ((php_stream *) what)->mode[1] == '+') {
+ 						if (ch->handlers->write->stream) {
+-							Z_DELREF_P(ch->handlers->write->stream);
++							zval_ptr_dtor(&ch->handlers->write->stream);
+ 						}
+ 						Z_ADDREF_PP(zvalue);
+ 						ch->handlers->write->fp = fp;
+@@ -1944,7 +1944,7 @@
+ 				case CURLOPT_WRITEHEADER:
+ 					if (((php_stream *) what)->mode[0] != 'r' || ((php_stream *) what)->mode[1] == '+') {
+ 						if (ch->handlers->write_header->stream) {
+-							Z_DELREF_P(ch->handlers->write_header->stream);
++							zval_ptr_dtor(&ch->handlers->write_header->stream);
+ 						}
+ 						Z_ADDREF_PP(zvalue);
+ 						ch->handlers->write_header->fp = fp;
+@@ -1958,7 +1958,7 @@
+ 					break;
+ 				case CURLOPT_INFILE:
+ 					if (ch->handlers->read->stream) {
+-						Z_DELREF_P(ch->handlers->read->stream);
++						zval_ptr_dtor(&ch->handlers->read->stream);
+ 					}
+ 					Z_ADDREF_PP(zvalue);
+ 					ch->handlers->read->fp = fp;
+--- a/ext/sockets/sockets.c
++++ b/ext/sockets/sockets.c
+@@ -1320,9 +1320,9 @@
+ 		RETURN_FALSE;
+ 	}
+ 
++	ZEND_FETCH_RESOURCE(php_sock, php_socket *, &arg1, -1, le_socket_name, le_socket);
++
+ 	tmpbuf = emalloc(length + 1);
+-
+-	ZEND_FETCH_RESOURCE(php_sock, php_socket *, &arg1, -1, le_socket_name, le_socket);
+ 
+ 	if (type == PHP_NORMAL_READ) {
+ 		retval = php_read(php_sock, tmpbuf, length, 0);
+--- a/ext/mysqlnd/mysqlnd_auth.c
++++ b/ext/mysqlnd/mysqlnd_auth.c
+@@ -82,6 +82,10 @@
+ 		}
+ 	} else {
+ 		auth_packet = conn->protocol->m.get_auth_packet(conn->protocol, FALSE TSRMLS_CC);
++		if (!auth_packet) {
++			SET_OOM_ERROR(*conn->error_info);
++			goto end;
++		}
+ 
+ 		auth_packet->client_flags = mysql_flags;
+ 		auth_packet->max_packet_size = options->max_allowed_packet;
+--- a/ext/openssl/xp_ssl.c
++++ b/ext/openssl/xp_ssl.c
+@@ -955,6 +955,11 @@
+ 	} else if (strncmp(proto, "sslv2", protolen) == 0) {
+ #ifdef OPENSSL_NO_SSL2
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "SSLv2 support is not compiled into the OpenSSL library PHP is linked against");
++		if (sslsock->sni) {
++			pefree(sslsock->sni, !!persistent_id);
++			sslsock->sni = NULL;
++		}
++		php_stream_close(stream);
+ 		return NULL;
+ #else
+ 		sslsock->enable_on_connect = 1;
+--- a/ext/standard/ftp_fopen_wrapper.c
++++ b/ext/standard/ftp_fopen_wrapper.c
+@@ -71,6 +71,16 @@
+ 
+ #define FTPS_ENCRYPT_DATA 1
+ #define GET_FTP_RESULT(stream)	get_ftp_result((stream), tmp_line, sizeof(tmp_line) TSRMLS_CC)
++#define PHP_FTP_CNTRL_CHK_EX(val, val_len, err_msg, err_label) { \
++	unsigned char *s = (unsigned char *) (val), *e = s + (val_len); \
++	while (s < e) { \
++		if (iscntrl(*s)) { \
++			php_stream_wrapper_log_error(wrapper, options TSRMLS_CC, err_msg, (val)); \
++			goto err_label; \
++		} \
++		s++; \
++	} \
++}
+ 
+ typedef struct _php_ftp_dirstream_data {
+ 	php_stream *datastream;
+@@ -82,9 +92,13 @@
+  */
+ static inline int get_ftp_result(php_stream *stream, char *buffer, size_t buffer_size TSRMLS_DC)
+ {
++	if (buffer_size == 0) {
++		return 0;
++	}
++	buffer[0] = '\0';
+ 	while (php_stream_gets(stream, buffer, buffer_size-1) &&
+-		   !(isdigit((int) buffer[0]) && isdigit((int) buffer[1]) &&
+-			 isdigit((int) buffer[2]) && buffer[3] == ' '));
++		   !(isdigit((unsigned char) buffer[0]) && isdigit((unsigned char) buffer[1]) &&
++			 isdigit((unsigned char) buffer[2]) && buffer[3] == ' '));
+ 	return strtol(buffer, NULL, 10);
+ }
+ /* }}} */
+@@ -231,16 +245,7 @@
+ #endif
+ 	}
+ 
+-#define PHP_FTP_CNTRL_CHK(val, val_len, err_msg) {	\
+-	unsigned char *s = (unsigned char *) val, *e = s + val_len;	\
+-	while (s < e) {	\
+-		if (iscntrl(*s)) {	\
+-			php_stream_wrapper_log_error(wrapper, options TSRMLS_CC, err_msg, val);	\
+-			goto connect_errexit;	\
+-		}	\
+-		s++;	\
+-	}	\
+-} 
++#define PHP_FTP_CNTRL_CHK(val, val_len, err_msg) PHP_FTP_CNTRL_CHK_EX(val, val_len, err_msg, connect_errexit)
+ 
+ 	/* send the user name */
+ 	if (resource->user != NULL) {
+@@ -502,6 +507,7 @@
+ 			if (allow_overwrite) {
+ 				/* Context permits overwriting file, 
+ 				   so we just delete whatever's there in preparation */
++				PHP_FTP_CNTRL_CHK_EX(resource->path, strlen(resource->path), "Invalid path %s", errexit)
+ 				php_stream_printf(stream TSRMLS_CC, "DELE %s\r\n", resource->path);
+ 				result = GET_FTP_RESULT(stream);
+ 				if (result >= 300 || result <= 199) {
+@@ -721,6 +727,9 @@
+ 		goto opendir_errexit;
+ 	}
+ 
++	if (resource->path != NULL) {
++		PHP_FTP_CNTRL_CHK_EX(resource->path, strlen(resource->path), "Invalid path %s", opendir_errexit)
++	}
+ 	php_stream_printf(stream TSRMLS_CC, "NLST %s\r\n", (resource->path != NULL ? resource->path : "/"));
+ 	
+ 	/* open the data channel */
+@@ -926,6 +935,9 @@
+ 	}
+ 
+ 	/* Attempt to delete the file */
++	if (resource->path != NULL) {
++		PHP_FTP_CNTRL_CHK_EX(resource->path, strlen(resource->path), "Invalid path %s", unlink_errexit)
++	}
+ 	php_stream_printf(stream TSRMLS_CC, "DELE %s\r\n", (resource->path != NULL ? resource->path : "/"));
+ 
+ 	result = GET_FTP_RESULT(stream);
+@@ -990,6 +1002,9 @@
+ 	}
+ 
+ 	/* Rename FROM */
++	if (resource_from->path != NULL) {
++		PHP_FTP_CNTRL_CHK_EX(resource_from->path, strlen(resource_from->path), "Invalid path %s", rename_errexit)
++	}
+ 	php_stream_printf(stream TSRMLS_CC, "RNFR %s\r\n", (resource_from->path != NULL ? resource_from->path : "/"));
+ 
+ 	result = GET_FTP_RESULT(stream);
+@@ -1001,6 +1016,9 @@
+ 	}
+ 
+ 	/* Rename TO */
++	if (resource_to->path != NULL) {
++		PHP_FTP_CNTRL_CHK_EX(resource_to->path, strlen(resource_to->path), "Invalid path %s", rename_errexit)
++	}
+ 	php_stream_printf(stream TSRMLS_CC, "RNTO %s\r\n", (resource_to->path != NULL ? resource_to->path : "/"));
+ 
+ 	result = GET_FTP_RESULT(stream);

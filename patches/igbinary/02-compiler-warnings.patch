@@ -1,0 +1,20 @@
+Description: Fix const-discard compiler warning in igbinary_unserialize_array
+ Cast string literal "" to (char *) when assigning to key to avoid discarding
+ the const qualifier under -Wall.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+diff -ruN ig-orig/igbinary-2.0.8/src/php5/igbinary.c ig/igbinary-2.0.8/src/php5/igbinary.c
+--- a/src/php5/igbinary.c	2026-12-26 00:03:29
++++ b/src/php5/igbinary.c	2026-12-26 00:04:19
+@@ -1891,7 +1891,7 @@
+ 				}
+ 				break;
+ 			case igbinary_type_string_empty:
+-				key = "";
++				key = (char *)"";
+ 				key_len = 0;
+ 				break;
+ 			case igbinary_type_null:

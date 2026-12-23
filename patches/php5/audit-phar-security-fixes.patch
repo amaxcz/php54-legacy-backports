@@ -1,0 +1,179 @@
+Description: Fix Phar tar/zip/openssl signature, persistence, and heap allocator bugs
+ - ext/phar/tar.c: assemble all 4 unsigned bytes in little-endian
+   PHAR_GET_32(); reject truncated signatures (size < 8) before size - 8;
+   use pefree(..., myphar->is_persistent) for TAR_LONGNAME filenames.
+ - ext/phar/util.c: free OpenSSL EVP_PKEY on both error and success paths.
+ - ext/phar/zip.c: prevent uint16_t underflow in phar_zip_process_extra();
+   check mydata->is_persistent instead of uninitialized entry.is_persistent
+   when allocating ZIP comment metadata.
+ - ext/phar/phar_object.c: use free() instead of efree() on malloc()-ed
+   new_state.cwd in phar_extract_file().
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/phar/tar.c
++++ b/ext/phar/tar.c
+@@ -366,8 +366,18 @@
+ 		| ((((unsigned char*)(buffer))[1]) <<  8) \
+ 		| (((unsigned char*)(buffer))[0]))
+ #else
+-# define PHAR_GET_32(buffer) (php_uint32) *(buffer)
++# define PHAR_GET_32(buffer) \
++	((php_uint32)((unsigned char*)(buffer))[0] \
++		| ((php_uint32)((unsigned char*)(buffer))[1] << 8) \
++		| ((php_uint32)((unsigned char*)(buffer))[2] << 16) \
++		| ((php_uint32)((unsigned char*)(buffer))[3] << 24))
+ #endif
++			if (size < 8) {
++				if (error) {
++					spprintf(error, 4096, "phar error: tar-based phar \"%s\" signature is truncated", fname);
++				}
++				goto bail;
++			}
+ 			myphar->sig_flags = PHAR_GET_32(buf);
+ 			if (FAILURE == phar_verify_signature(fp, php_stream_tell(fp) - size - 512, myphar->sig_flags, buf + 8, size - 8, fname, &myphar->signature, &myphar->sig_len, error TSRMLS_CC)) {
+ 				if (error) {
+@@ -435,7 +445,7 @@
+ 
+ 			read = php_stream_read(fp, entry.filename, entry.filename_len);
+ 			if (read != entry.filename_len) {
+-				efree(entry.filename);
++				pefree(entry.filename, myphar->is_persistent);
+ 				if (error) {
+ 					spprintf(error, 4096, "phar error: \"%s\" is a corrupted tar file (truncated)", fname);
+ 				}
+@@ -451,7 +461,7 @@
+ 			/* this is not good enough - seek succeeds even on truncated tars */
+ 			php_stream_seek(fp, size, SEEK_CUR);
+ 			if ((uint)php_stream_tell(fp) > totalsize) {
+-				efree(entry.filename);
++				pefree(entry.filename, myphar->is_persistent);
+ 				if (error) {
+ 					spprintf(error, 4096, "phar error: \"%s\" is a corrupted tar file (truncated)", fname);
+ 				}
+@@ -463,7 +473,7 @@
+ 			read = php_stream_read(fp, buf, sizeof(buf));
+ 
+ 			if (read != sizeof(buf)) {
+-				efree(entry.filename);
++				pefree(entry.filename, myphar->is_persistent);
+ 				if (error) {
+ 					spprintf(error, 4096, "phar error: \"%s\" is a corrupted tar file (truncated)", fname);
+ 				}
+--- a/ext/phar/util.c
++++ b/ext/phar/util.c
+@@ -1955,9 +1955,10 @@
+ 				}
+ 			}
+ 
+-			if (EVP_VerifyFinal(&md_ctx, (unsigned char *)sig, sig_len, key) != 1) {
++			if (sig_len < 0 || EVP_VerifyFinal(&md_ctx, (unsigned char *)sig, sig_len, key) != 1) {
+ 				/* 1: signature verified, 0: signature does not match, -1: failed signature operation */
+ 				EVP_MD_CTX_cleanup(&md_ctx);
++				EVP_PKEY_free(key);
+ 
+ 				if (error) {
+ 					spprintf(error, 0, "broken openssl signature");
+@@ -1967,6 +1968,7 @@
+ 			}
+ 
+ 			EVP_MD_CTX_cleanup(&md_ctx);
++			EVP_PKEY_free(key);
+ #endif
+ 
+ 			*signature_len = phar_hex_str((const char*)sig, sig_len, signature TSRMLS_CC);
+@@ -1977,7 +1979,7 @@
+ 			unsigned char digest[64];
+ 			PHP_SHA512_CTX context;
+ 
+-			if (sig_len < sizeof(digest)) {
++			if (sig_len < 0 || (size_t)sig_len < sizeof(digest)) {
+ 				if (error) {
+ 					spprintf(error, 0, "broken signature");
+ 				}
+@@ -2017,7 +2019,7 @@
+ 			unsigned char digest[32];
+ 			PHP_SHA256_CTX context;
+ 
+-			if (sig_len < sizeof(digest)) {
++			if (sig_len < 0 || (size_t)sig_len < sizeof(digest)) {
+ 				if (error) {
+ 					spprintf(error, 0, "broken signature");
+ 				}
+@@ -2065,7 +2067,7 @@
+ 			unsigned char digest[20];
+ 			PHP_SHA1_CTX  context;
+ 
+-			if (sig_len < sizeof(digest)) {
++			if (sig_len < 0 || (size_t)sig_len < sizeof(digest)) {
+ 				if (error) {
+ 					spprintf(error, 0, "broken signature");
+ 				}
+@@ -2105,7 +2107,7 @@
+ 			unsigned char digest[16];
+ 			PHP_MD5_CTX   context;
+ 
+-			if (sig_len < sizeof(digest)) {
++			if (sig_len < 0 || (size_t)sig_len < sizeof(digest)) {
+ 				if (error) {
+ 					spprintf(error, 0, "broken signature");
+ 				}
+--- a/ext/phar/zip.c
++++ b/ext/phar/zip.c
+@@ -52,15 +52,25 @@
+ 			return FAILURE;
+ 		}
+ 
++		if (len < sizeof(h.header)) {
++			return FAILURE;
++		}
+ 		if (h.header.tag[0] != 'n' || h.header.tag[1] != 'u') {
+ 			/* skip to next header */
+-			php_stream_seek(fp, PHAR_GET_16(h.header.size), SEEK_CUR);
+-			len -= PHAR_GET_16(h.header.size) + 4;
++			php_uint16 skip = PHAR_GET_16(h.header.size);
++			if ((size_t)len < (size_t)skip + 4) {
++				return FAILURE;
++			}
++			php_stream_seek(fp, skip, SEEK_CUR);
++			len -= skip + 4;
+ 			continue;
+ 		}
+ 
+ 		/* unix3 header found */
+ 		read = php_stream_read(fp, (char *) &(h.unix3.crc32), sizeof(h.unix3) - sizeof(h.header));
++		if (read < 0 || (size_t)len < (size_t)read + 4) {
++			return FAILURE;
++		}
+ 		len -= read + 4;
+ 
+ 		if (sizeof(h.unix3) - sizeof(h.header) != read) {
+@@ -246,7 +256,7 @@
+ 					mydata->metadata_len = 0;
+ 					/* if not valid serialized data, it is a regular string */
+ 
+-					if (entry.is_persistent) {
++					if (mydata->is_persistent) {
+ 						ALLOC_PERMANENT_ZVAL(mydata->metadata);
+ 					} else {
+ 						ALLOC_ZVAL(mydata->metadata);
+--- a/ext/phar/phar_object.c
++++ b/ext/phar/phar_object.c
+@@ -4325,14 +4325,14 @@
+ 			if (!php_stream_mkdir(fullpath, entry->flags & PHAR_ENT_PERM_MASK,  PHP_STREAM_MKDIR_RECURSIVE, NULL)) {
+ 				spprintf(error, 4096, "Cannot extract \"%s\", could not create directory \"%s\"", entry->filename, fullpath);
+ 				efree(fullpath);
+-				efree(new_state.cwd);
++				free(new_state.cwd);
+ 				return FAILURE;
+ 			}
+ 		} else {
+ 			if (!php_stream_mkdir(fullpath, 0777,  PHP_STREAM_MKDIR_RECURSIVE, NULL)) {
+ 				spprintf(error, 4096, "Cannot extract \"%s\", could not create directory \"%s\"", entry->filename, fullpath);
+ 				efree(fullpath);
+-				efree(new_state.cwd);
++				free(new_state.cwd);
+ 				return FAILURE;
+ 			}
+ 		}

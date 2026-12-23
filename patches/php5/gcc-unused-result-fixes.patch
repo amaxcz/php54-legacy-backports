@@ -1,0 +1,77 @@
+Description: Handle return values of php_mblen() and VCWD_GETCWD() (-Wunused-result).
+ - ext/standard/exec.c: explicitly consume the return value of all 6
+   php_mblen(NULL, 0) state-reset calls.
+ - Zend/zend_language_scanner.l: check VCWD_GETCWD(dirname, MAXPATHLEN)
+   and fall back to "." if getcwd() fails.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+diff -uNr orig/Zend/zend_language_scanner.l new/Zend/zend_language_scanner.l
+--- a/Zend/zend_language_scanner.l	2026-12-26 19:26:57
++++ b/Zend/zend_language_scanner.l	2026-12-26 19:26:57
+@@ -1695,7 +1695,10 @@
+ 	if (strcmp(dirname, ".") == 0) {
+ 		dirname = erealloc(dirname, MAXPATHLEN);
+ #if HAVE_GETCWD
+-		VCWD_GETCWD(dirname, MAXPATHLEN);
++		if (!VCWD_GETCWD(dirname, MAXPATHLEN)) {
++			dirname[0] = '.';
++			dirname[1] = '\0';
++		}
+ #elif HAVE_GETWD
+ 		VCWD_GETWD(dirname);
+ #endif
+diff -uNr orig/ext/standard/exec.c new/ext/standard/exec.c
+--- a/ext/standard/exec.c	2026-12-26 19:26:56
++++ b/ext/standard/exec.c	2026-12-26 19:26:57
+@@ -306,7 +306,7 @@
+ 
+ 	cmd = safe_emalloc(4, l, 1);
+ #ifndef PHP_WIN32
+-	php_mblen(NULL, 0);
++	if (php_mblen(NULL, 0) < 0) { /* state reset */ }
+ #endif
+ 
+ 	for (x = 0, y = 0; x < l; x++) {
+@@ -318,13 +318,13 @@
+ 
+ 		/* skip non-valid multibyte characters */
+ 		if (mb_len < 0) {
+-			php_mblen(NULL, 0);
++			if (php_mblen(NULL, 0) < 0) { /* state reset */ }
+ 			continue;
+ 		}
+ #ifndef PHP_WIN32
+ 		if (mb_len > 1) {
+ 			if (php_escape_shell_mb_is_bogus(str + x, mb_len)) {
+-				php_mblen(NULL, 0);
++				if (php_mblen(NULL, 0) < 0) { /* state reset */ }
+ 				continue;
+ 			}
+ 			mb_end = x + mb_len;
+@@ -440,7 +440,7 @@
+ #ifdef PHP_WIN32
+ 	cmd[y++] = '"';
+ #else
+-	php_mblen(NULL, 0);
++	if (php_mblen(NULL, 0) < 0) { /* state reset */ }
+ 	cmd[y++] = '\'';
+ #endif
+ 
+@@ -453,13 +453,13 @@
+ 
+ 		/* skip non-valid multibyte characters */
+ 		if (mb_len < 0) {
+-			php_mblen(NULL, 0);
++			if (php_mblen(NULL, 0) < 0) { /* state reset */ }
+ 			continue;
+ 		}
+ #ifndef PHP_WIN32
+ 		if (mb_len > 1) {
+ 			if (php_escape_shell_mb_is_bogus(str + x, mb_len)) {
+-				php_mblen(NULL, 0);
++				if (php_mblen(NULL, 0) < 0) { /* state reset */ }
+ 				continue;
+ 			}
+ 			mb_end = x + mb_len;

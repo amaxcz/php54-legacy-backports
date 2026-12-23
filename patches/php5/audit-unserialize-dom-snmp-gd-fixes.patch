@@ -1,0 +1,131 @@
+Description: Fix OOB reads/writes in unserialize, DOM XPath, SNMP, and GD
+ - ext/standard/var_unserializer.c: check bounds before reading hex digits in
+   unserialize_str() and before parse_iv2() / pointer advance in object_custom().
+ - ext/dom/xpath.c: return early when nargs < 1 so fci.param_count cannot
+   underflow to UINT_MAX.
+ - ext/snmp/snmp.c: bound suffix OID formatting to sizeof(buf2) and guard
+   trailing '.' removal against empty suffix underflow.
+ - ext/gd/libgd/gd.c: check x/y bounds before _gdImageFillTiled() and reject
+   negative y in gdImageFillToBorder().
+ - ext/gd/gd.c: fix off-by-one (> -> >=) and copy-paste _fg/_bg bug in
+   imagepstext().
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/standard/var_unserializer.c
++++ b/ext/standard/var_unserializer.c
+@@ -254,6 +254,10 @@
+ 
+ 			for (j = 0; j < 2; j++) {
+ 				(*p)++;
++				if (*p >= end) {
++					efree(str);
++					return NULL;
++				}
+ 				if (**p >= '0' && **p <= '9') {
+ 					ch = (ch << 4) + (**p -'0');
+ 				} else if (**p >= 'a' && **p <= 'f') {
+@@ -419,8 +423,17 @@
+ {
+ 	long datalen;
+ 
++	if ((max - (*p)) < 3) {
++		zend_error(E_WARNING, "Insufficient data for unserializing");
++		return 0;
++	}
++
+ 	datalen = parse_iv2((*p) + 2, p);
+ 
++	if ((max - (*p)) < 2) {
++		zend_error(E_WARNING, "Insufficient data for unserializing");
++		return 0;
++	}
+ 	(*p) += 2;
+ 
+ 	if (datalen < 0 || (max - (*p)) <= datalen) {
+--- a/ext/dom/xpath.c
++++ b/ext/dom/xpath.c
+@@ -113,6 +113,9 @@
+ 		return;
+ 	}
+ 		
++	if (nargs < 1) {
++		return;
++	}
+ 	fci.param_count = nargs - 1;
+ 	if (fci.param_count > 0) {
+ 		fci.params = safe_emalloc(fci.param_count, sizeof(zval**), 0);
+--- a/ext/snmp/snmp.c
++++ b/ext/snmp/snmp.c
+@@ -858,14 +858,24 @@
+ 						} else if (st & SNMP_USE_SUFFIX_AS_KEYS && st & SNMP_CMD_WALK) {
+ 							snprint_objid(buf2, sizeof(buf2), vars->name, vars->name_length);
+ 							if (rootlen <= vars->name_length && snmp_oid_compare(root, rootlen, vars->name, rootlen) == 0) {
++								size_t buf2_len = 0;
+ 								buf2[0] = '\0';
+ 								count = rootlen;
+-								while(count < vars->name_length){
+-									sprintf(buf, "%lu.", vars->name[count]);
+-									strcat(buf2, buf);
++								while (count < vars->name_length && buf2_len < sizeof(buf2) - 1) {
++									int n = snprintf(buf2 + buf2_len, sizeof(buf2) - buf2_len, "%lu.", vars->name[count]);
++									if (n < 0) {
++										break;
++									}
++									if ((size_t)n >= sizeof(buf2) - buf2_len) {
++										buf2_len = sizeof(buf2) - 1;
++										break;
++									}
++									buf2_len += (size_t)n;
+ 									count++;
+ 								}
+-								buf2[strlen(buf2) - 1] = '\0'; /* remove trailing '.' */
++								if (buf2_len > 0 && buf2[buf2_len - 1] == '.') {
++									buf2[buf2_len - 1] = '\0'; /* remove trailing '.' */
++								}
+ 							}
+ 							add_assoc_zval(return_value, buf2, snmpval);
+ 						} else {
+--- a/ext/gd/libgd/gd.c
++++ b/ext/gd/libgd/gd.c
+@@ -1771,8 +1771,9 @@
+ 	if (x >= im->sx) {
+ 		x = im->sx - 1;
+ 	}
+-	if (y >= im->sy) {
+-		y = im->sy - 1;
++	if (y < 0 || y >= im->sy || im->sx <= 0 || im->sy <= 0) {
++		im->alphaBlendingFlag = restoreAlphaBlending;
++		return;
+ 	}
+ 
+ 	for (i = x; i >= 0; i--) {
+@@ -1876,7 +1877,9 @@
+ 	im->alphaBlendingFlag = 0;
+ 
+ 	if (nc==gdTiled){
+-		_gdImageFillTiled(im,x,y,nc);
++		if (x >= 0 && x < im->sx && y >= 0 && y < im->sy) {
++			_gdImageFillTiled(im,x,y,nc);
++		}
+ 		im->alphaBlendingFlag = alphablending_bak;
+ 		return;
+ 	}
+--- a/ext/gd/gd.c
++++ b/ext/gd/gd.c
+@@ -4295,12 +4295,12 @@
+ 	ZEND_FETCH_RESOURCE(f_ind, int *, &fnt, -1, "Type 1 font", le_ps_font);
+ 
+ 	/* Ensure that the provided colors are valid */
+-	if (_fg < 0 || (!gdImageTrueColor(bg_img) && _fg > gdImageColorsTotal(bg_img))) {
++	if (_fg < 0 || (!gdImageTrueColor(bg_img) && _fg >= gdImageColorsTotal(bg_img))) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Foreground color index %ld out of range", _fg);
+ 		RETURN_FALSE;
+ 	}
+ 
+-	if (_bg < 0 || (!gdImageTrueColor(bg_img) && _fg > gdImageColorsTotal(bg_img))) {
++	if (_bg < 0 || (!gdImageTrueColor(bg_img) && _bg >= gdImageColorsTotal(bg_img))) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Background color index %ld out of range", _bg);
+ 		RETURN_FALSE;
+ 	}

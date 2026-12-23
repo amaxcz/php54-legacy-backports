@@ -1,0 +1,26 @@
+Description: Add missing TSRMLS_CC to php_error_docref() calls in
+ ext/dom/domimplementation.c and main/rfc1867.c for ZTS builds.
+Origin: upstream-backport-local
+---
+--- a/ext/dom/domimplementation.c
++++ b/ext/dom/domimplementation.c
+@@ -112,7 +112,7 @@
+ 		pch2 = systemid;
+ 
+ 	if (strstr(name, "%00")) {
+-		php_error_docref(NULL, E_WARNING, "URI must not contain percent-encoded NUL bytes");
++		php_error_docref(NULL TSRMLS_CC, E_WARNING, "URI must not contain percent-encoded NUL bytes");
+ 		RETURN_FALSE;
+ 	}
+ 
+--- a/main/rfc1867.c
++++ b/main/rfc1867.c
+@@ -830,7 +830,7 @@
+ 			int end = 0;
+ 
+ 			if (--body_parts_cnt < 0) {
+-				php_error_docref(NULL, E_WARNING, "Multipart body parts limit exceeded %d. To increase the limit change max_multipart_body_parts in php.ini.", body_parts_limit);
++				php_error_docref(NULL TSRMLS_CC, E_WARNING, "Multipart body parts limit exceeded %d. To increase the limit change max_multipart_body_parts in php.ini.", body_parts_limit);
+ 				goto fileupload_done;
+ 			}
+ 

@@ -1,0 +1,150 @@
+Description: Fix Wave-2 bugs across xp_ssl, zip, intl/msgformat, pdo_pgsql, mbstring, ftp, mail, and phar
+ - ext/openssl/xp_ssl.c: require non-NULL peer_cert before registering
+   capture_peer_cert resource.
+ - ext/zip/php_zip.c: free new_state.cwd on early returns in
+   php_zip_extract_file().
+ - ext/intl/msgformat/msgformat_format.c: free spattern when
+   msgformat_fix_quotes() fails.
+ - ext/pdo_pgsql/pgsql_statement.c: clear S->result before retry and limit
+   42P05 DEALLOCATE retry to once.
+ - ext/mbstring/mbstring.c: free token and fld_name when mail header parsing
+   ends in state 4.
+ - ext/ftp/ftp.c: cast chars to unsigned char before isdigit() (2 sites).
+ - ext/standard/mail.c: reject bare CR not followed by LF in mail headers.
+ - ext/phar/phar.c: validate openssl signature_len before emalloc and
+   negative seek offset computation.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/openssl/xp_ssl.c
++++ b/ext/openssl/xp_ssl.c
+@@ -554,7 +554,7 @@
+ 				if (stream->context) {
+ 					zval **val, *zcert;
+ 
+-					if (SUCCESS == php_stream_context_get_option(
++					if (peer_cert && SUCCESS == php_stream_context_get_option(
+ 								stream->context, "ssl",
+ 								"capture_peer_cert", &val) &&
+ 							zval_is_true(*val)) {
+--- a/ext/zip/php_zip.c
++++ b/ext/zip/php_zip.c
+@@ -164,11 +164,13 @@
+ 	virtual_file_ex(&new_state, file, NULL, CWD_EXPAND TSRMLS_CC);
+ 	path_cleaned =  php_zip_make_relative_path(new_state.cwd, new_state.cwd_length);
+ 	if(!path_cleaned) {
++		free(new_state.cwd);
+ 		return 0;
+ 	}
+ 	path_cleaned_len = strlen(path_cleaned);
+ 
+ 	if (path_cleaned_len >= MAXPATHLEN || zip_stat(za, file, 0, &sb) != 0) {
++		free(new_state.cwd);
+ 		return 0;
+ 	}
+ 
+--- a/ext/intl/msgformat/msgformat_format.c
++++ b/ext/intl/msgformat/msgformat_format.c
+@@ -158,6 +158,9 @@
+ 
+ #ifdef MSG_FORMAT_QUOTE_APOS
+ 	if(msgformat_fix_quotes(&spattern, &spattern_len, &INTL_DATA_ERROR_CODE(mfo)) != SUCCESS) {
++		if (spattern) {
++			efree(spattern);
++		}
+ 		intl_error_set( NULL, U_INVALID_FORMAT_ERROR,
+ 			"msgfmt_format_message: error converting pattern to quote-friendly format", 0 TSRMLS_CC );
+ 		RETURN_FALSE;
+--- a/ext/pdo_pgsql/pgsql_statement.c
++++ b/ext/pdo_pgsql/pgsql_statement.c
+@@ -162,9 +162,14 @@
+ 		/* using a prepared statement */
+ 
+ 		if (!S->is_prepared) {
++			int retried = 0;
+ stmt_retry:
+ 			/* we deferred the prepare until now, because we didn't
+ 			 * know anything about the parameter types; now we do */
++			if (S->result) {
++				PQclear(S->result);
++				S->result = NULL;
++			}
+ 			S->result = PQprepare(H->server, S->stmt_name, S->query, 
+ 						stmt->bound_params ? zend_hash_num_elements(stmt->bound_params) : 0,
+ 						S->param_types);
+@@ -184,9 +189,10 @@
+ 					 * chance to DEALLOCATE the prepared statements it has created. so, if we hit a 42P05 we 
+ 					 * deallocate it and retry ONCE (thies 2005.12.15)
+ 					 */
+-					if (sqlstate && !strcmp(sqlstate, "42P05")) {
++					if (!retried && sqlstate && !strcmp(sqlstate, "42P05")) {
+ 						char buf[100]; /* stmt_name == "pdo_crsr_%08x" */
+ 						PGresult *res;
++						retried = 1;
+ 						snprintf(buf, sizeof(buf), "DEALLOCATE %s", S->stmt_name);
+ 						res = PQexec(H->server, buf);
+ 						if (res) {
+--- a/ext/mbstring/mbstring.c
++++ b/ext/mbstring/mbstring.c
+@@ -4028,6 +4028,9 @@
+ 
+ 			my_smart_str_dtor(&fld_name);
+ 		}
++	} else if (state == 4) {
++		my_smart_str_dtor(&token);
++		my_smart_str_dtor(&fld_name);
+ 	}
+ 	return state;
+ }
+--- a/ext/ftp/ftp.c
++++ b/ext/ftp/ftp.c
+@@ -480,7 +480,7 @@
+ 	array_init(return_value);
+ 	while (ftp_readline(ftp)) {
+ 		add_next_index_string(return_value, ftp->inbuf, 1);
+-		if (isdigit(ftp->inbuf[0]) && isdigit(ftp->inbuf[1]) && isdigit(ftp->inbuf[2]) && ftp->inbuf[3] == ' ') {
++		if (isdigit((unsigned char)ftp->inbuf[0]) && isdigit((unsigned char)ftp->inbuf[1]) && isdigit((unsigned char)ftp->inbuf[2]) && ftp->inbuf[3] == ' ') {
+ 			return;
+ 		}
+ 	}
+@@ -1206,7 +1206,7 @@
+ 		}
+ 
+ 		/* Break out when the end-tag is found */
+-		if (isdigit(ftp->inbuf[0]) && isdigit(ftp->inbuf[1]) && isdigit(ftp->inbuf[2]) && ftp->inbuf[3] == ' ') {
++		if (isdigit((unsigned char)ftp->inbuf[0]) && isdigit((unsigned char)ftp->inbuf[1]) && isdigit((unsigned char)ftp->inbuf[2]) && ftp->inbuf[3] == ' ') {
+ 			break;
+ 		}
+ 	}
+--- a/ext/standard/mail.c
++++ b/ext/standard/mail.c
+@@ -237,7 +237,7 @@
+ 
+ 	while(*hdr) {
+ 		if (*hdr == '\r') {
+-			if (*(hdr+1) == '\0' || *(hdr+1) == '\r' || (*(hdr+1) == '\n' && (*(hdr+2) == '\0' || *(hdr+2) == '\n' || *(hdr+2) == '\r'))) {
++			if (*(hdr+1) != '\n' || *(hdr+2) == '\0' || *(hdr+2) == '\n' || *(hdr+2) == '\r') {
+ 				/* Malformed or multiple newlines. */
+ 				return 1;
+ 			} else {
+--- a/ext/phar/phar.c
++++ b/ext/phar/phar.c
+@@ -806,8 +806,16 @@
+ 
+ 				sig_ptr = sig_buf;
+ 				PHAR_GET_32(sig_ptr, signature_len);
++				if (signature_len == 0 || signature_len > INT_MAX - 4 || (off_t)signature_len + 4 > php_stream_tell(fp)) {
++					efree(savebuf);
++					php_stream_close(fp);
++					if (error) {
++						spprintf(error, 0, "phar \"%s\" openssl signature length is invalid", fname);
++					}
++					return FAILURE;
++				}
+ 				sig = (char *) emalloc(signature_len);
+-				whence = signature_len + 4;
++				whence = (off_t)signature_len + 4;
+ 				whence = -whence;
+ 
+ 				if (-1 == php_stream_seek(fp, whence, SEEK_CUR)

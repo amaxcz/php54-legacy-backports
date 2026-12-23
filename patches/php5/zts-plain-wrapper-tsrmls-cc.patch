@@ -1,0 +1,19 @@
+Description: Add missing TSRMLS_CC to php_error_docref2() calls in
+ main/streams/plain_wrapper.c so ZTS builds (clang-tsan-zts) compile cleanly.
+Origin: upstream-backport-local
+---
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -1139,10 +1139,10 @@
+ 						VCWD_UNLINK(url_from);
+ 					}
+ 				} else {
+-					php_error_docref2(NULL, url_from, url_to, E_WARNING, "%s", strerror(errno));
++					php_error_docref2(NULL TSRMLS_CC, url_from, url_to, E_WARNING, "%s", strerror(errno));
+ 				}
+ 			} else {
+-				php_error_docref2(NULL, url_from, url_to, E_WARNING, "%s", strerror(errno));
++				php_error_docref2(NULL TSRMLS_CC, url_from, url_to, E_WARNING, "%s", strerror(errno));
+ 			}
+ #  if !defined(ZTS) && !defined(TSRM_WIN32) && !defined(NETWARE)
+ 			umask(oldmask);

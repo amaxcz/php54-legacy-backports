@@ -1,0 +1,63 @@
+Description: Add NULL guard for trait_precedences and bounds guard for jmp_hitlist in OPcache
+ - zend_persist.c: guard trait_precedences[i]->trait_method before storing
+   its fields in shared memory.
+ - Optimizer/pass3.c: guard jmp_hitlist_count >= op_array->last in
+   CHECK_JMP/CHECK_JMP2 and direct jmp_hitlist append to prevent off-by-one
+   buffer writes.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/zend_persist.c
++++ b/zend_persist.c
+@@ -600,13 +600,15 @@
+ 			int i = 0;
+ 
+ 			while (ce->trait_precedences[i]) {
+-				zend_accel_store(ce->trait_precedences[i]->trait_method->method_name,
+-					ce->trait_precedences[i]->trait_method->mname_len + 1);
+-				zend_accel_store(ce->trait_precedences[i]->trait_method->class_name,
+-					ce->trait_precedences[i]->trait_method->cname_len + 1);
+-				ce->trait_precedences[i]->trait_method->ce = NULL;
+-				zend_accel_store(ce->trait_precedences[i]->trait_method,
+-					sizeof(zend_trait_method_reference));
++				if (ce->trait_precedences[i]->trait_method) {
++					zend_accel_store(ce->trait_precedences[i]->trait_method->method_name,
++						ce->trait_precedences[i]->trait_method->mname_len + 1);
++					zend_accel_store(ce->trait_precedences[i]->trait_method->class_name,
++						ce->trait_precedences[i]->trait_method->cname_len + 1);
++					ce->trait_precedences[i]->trait_method->ce = NULL;
++					zend_accel_store(ce->trait_precedences[i]->trait_method,
++						sizeof(zend_trait_method_reference));
++				}
+ 
+ 				if (ce->trait_precedences[i]->exclude_from_classes) {
+ 					int j = 0;
+--- a/Optimizer/pass3.c
++++ b/Optimizer/pass3.c
+@@ -14,6 +14,7 @@
+ 			goto label;						\
+ 		}									\
+ 	}										\
++	if (jmp_hitlist_count >= op_array->last) { goto label; }	\
+ 	jmp_hitlist[jmp_hitlist_count++] = ZEND_OP1(&op_array->opcodes[target]).opline_num;
+ 
+ #define CHECK_JMP2(target, label) 			\
+@@ -22,6 +23,7 @@
+ 			goto label;						\
+ 		}									\
+ 	}										\
++	if (jmp_hitlist_count >= op_array->last) { goto label; }	\
+ 	jmp_hitlist[jmp_hitlist_count++] = ZEND_OP2(&op_array->opcodes[target]).opline_num;
+ 
+ if (ZEND_OPTIMIZER_PASS_3 & OPTIMIZATION_LEVEL) {
+@@ -300,6 +302,9 @@
+ 										goto continue_jmp_ex_optimization;
+ 									}
+ 								}
++								if (jmp_hitlist_count >= op_array->last) {
++									goto continue_jmp_ex_optimization;
++								}
+ 								jmp_hitlist[jmp_hitlist_count++] = new_target;
+ 								ZEND_OP2(opline).opline_num = new_target;
+ 								break;

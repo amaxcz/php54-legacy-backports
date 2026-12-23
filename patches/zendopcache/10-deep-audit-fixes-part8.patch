@@ -1,0 +1,265 @@
+Description: Deep audit fixes (part 8) for Zend OPcache 7.0.5.
+ Addresses verified findings from the 2026-12-25 18:54 audit reports:
+ - P0-4 ZendAccelerator.c: add TSRMLS_DC to kill_all_lockers() and pass
+   TSRMLS_CC from accel_is_inactive() (fixes ZTS compile error from patch 09).
+ - P0-2 ZendAccelerator.c: hold zend_shared_alloc_lock() and recheck
+   ZCSG(restart_in_progress), F_GETLK, and zts_restart_in_progress before
+   clearing ZCSG(restart_in_progress) = 0 in accel_restart_is_active().
+ - P0-1 Optimizer/zend_optimizer.c, Optimizer/block_pass.c: add
+   zend_optimizer_op1_needs_string_const() and guard QM_ASSIGN(C) -> op2
+   folding in block_pass.c with zend_optimizer_op2_needs_string_const().
+ - P0-2 Optimizer/block_pass.c: guard del_source() when 'from' still has
+   another outgoing edge to 'to' (duplicate edges deduplicated by ADD_SOURCE).
+ - P1-1 shared_alloc_posix.c: use O_RDWR|O_CREAT|O_EXCL with randomized short
+   suffix loop on EEXIST instead of predictable /ZendAccelerator.<pid> O_TRUNC.
+ - P1-1 Optimizer/pass1_5.c: skip compile-time ZEND_BW_NOT folding for operands
+   other than IS_LONG/IS_DOUBLE/IS_STRING.
+ - P1-4 ZendAccelerator.c: zero-initialize statbuf before setting st_mtime = 1
+   in zend_get_stream_timestamp().
+ - P1-5 ZendAccelerator.c: honor revalidate_path for absolute paths and check
+   full_path_len < sizeof(ZCG(key)) in persistent_zend_resolve_path().
+ - P2-3 ZendAccelerator.c: free stale file_handle->opened_path before
+   reopening ZEND_HANDLE_FILENAME in compile_and_cache_file().
+ - P2-4 ZendAccelerator.c: call zend_shared_alloc_safe_unlock() and unwind
+   shm_unprotected in accel_globals_dtor().
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+--- a/Optimizer/block_pass.c	2026-12-25 18:56:04
++++ b/Optimizer/block_pass.c	2026-12-25 18:57:44
+@@ -361,6 +361,11 @@
+ 	/* delete source 'from' from 'to'-s sources list */
+ 	zend_block_source **cs = &to->sources;
+ 
++	if (from && (from->op1_to == to || from->op2_to == to ||
++	             from->ext_to == to || from->follow_to == to)) {
++		return;
++	}
++
+ 	if (to->sources == NULL) {
+ 		if (to->start_opline != op_array->opcodes && !to->protected) {
+ 			to->access = 0;
+@@ -684,7 +689,9 @@
+ 		if (ZEND_OP2_TYPE(opline) == IS_TMP_VAR &&
+ 			VAR_SOURCE(opline->op2) &&
+ 			VAR_SOURCE(opline->op2)->opcode == ZEND_QM_ASSIGN &&
+-			ZEND_OP1_TYPE(VAR_SOURCE(opline->op2)) == IS_CONST) {
++			ZEND_OP1_TYPE(VAR_SOURCE(opline->op2)) == IS_CONST &&
++			(Z_TYPE(ZEND_OP1_LITERAL(VAR_SOURCE(opline->op2))) == IS_STRING ||
++			 !zend_optimizer_op2_needs_string_const(opline))) {
+ 			zend_op *src = VAR_SOURCE(opline->op2);
+ 			zval c = ZEND_OP1_LITERAL(src);
+ 			VAR_UNSET(opline->op2);
+--- a/Optimizer/pass1_5.c	2026-12-25 18:56:04
++++ b/Optimizer/pass1_5.c	2026-12-25 18:57:44
+@@ -117,6 +117,12 @@
+ 		case ZEND_BW_NOT:
+ 		case ZEND_BOOL_NOT:
+ 			if (ZEND_OP1_TYPE(opline) == IS_CONST) {
++				if (opline->opcode == ZEND_BW_NOT &&
++				    Z_TYPE(ZEND_OP1_LITERAL(opline)) != IS_LONG &&
++				    Z_TYPE(ZEND_OP1_LITERAL(opline)) != IS_DOUBLE &&
++				    Z_TYPE(ZEND_OP1_LITERAL(opline)) != IS_STRING) {
++					break;
++				}
+ 				/* unary operation on constant operand */
+ 				unary_op_type unary_op = get_unary_op(opline->opcode);
+ 				zval result;
+--- a/Optimizer/zend_optimizer.c	2026-12-25 18:56:04
++++ b/Optimizer/zend_optimizer.c	2026-12-25 18:57:44
+@@ -160,6 +160,27 @@
+ 	}
+ }
+ 
++static int zend_optimizer_op1_needs_string_const(const zend_op *opline)
++{
++	switch (opline->opcode) {
++		case ZEND_FETCH_R:
++		case ZEND_FETCH_W:
++		case ZEND_FETCH_RW:
++		case ZEND_FETCH_IS:
++		case ZEND_FETCH_UNSET:
++		case ZEND_FETCH_FUNC_ARG:
++		case ZEND_UNSET_VAR:
++		case ZEND_ISSET_ISEMPTY_VAR:
++		case ZEND_INIT_STATIC_METHOD_CALL:
++		case ZEND_CATCH:
++		case ZEND_FETCH_CONSTANT:
++		case ZEND_DO_FCALL:
++			return 1;
++		default:
++			return 0;
++	}
++}
++
+ static int zend_optimizer_op2_needs_string_const(const zend_op *opline)
+ {
+ 	switch (opline->opcode) {
+@@ -415,7 +436,10 @@
+ 				break;
+ 			} else if (opline->opcode == ZEND_FETCH_DIM_TMP_VAR) {
+ 				return 0;
+-			} else {				
++			} else {
++				if (Z_TYPE_P(val) != IS_STRING && zend_optimizer_op1_needs_string_const(opline)) {
++					return 0;
++				}
+ 				update_op1_const(op_array, opline, val TSRMLS_CC);
+ 				break;
+ 			}
+--- a/ZendAccelerator.c	2026-12-25 18:56:04
++++ b/ZendAccelerator.c	2026-12-25 18:57:44
+@@ -556,24 +556,29 @@
+ 			return FAILURE;
+ 		}
+ 		if (restart_check.l_type == F_UNLCK) {
++			int still_active = 0;
++
++			zend_shared_alloc_lock(TSRMLS_C);
++			if (ZCSG(restart_in_progress)) {
++				FLOCK_STRUCTURE(recheck, F_WRLCK, SEEK_SET, 2, 1);
++				if (fcntl(lock_file, F_GETLK, &recheck) == -1 || recheck.l_type != F_UNLCK) {
++					still_active = 1;
++				}
+ #ifdef ZTS
+-			/* On POSIX, fcntl(F_GETLK) reports F_UNLCK for locks held by this
+-			 * same process (another thread). Re-check zts_restart_in_progress
+-			 * before clearing ZCSG(restart_in_progress). */
+-			if (zts_mem_usage_lock) {
+-				int active;
+-				tsrm_mutex_lock(zts_mem_usage_lock);
+-				active = zts_restart_in_progress;
+-				tsrm_mutex_unlock(zts_mem_usage_lock);
+-				if (active) {
+-					return 1;
++				if (!still_active && zts_mem_usage_lock) {
++					tsrm_mutex_lock(zts_mem_usage_lock);
++					still_active = zts_restart_in_progress;
++					tsrm_mutex_unlock(zts_mem_usage_lock);
+ 				}
+-			}
+ #endif
+-			SHM_UNPROTECT();
+-			ZCSG(restart_in_progress) = 0;
+-			SHM_PROTECT();
+-			return 0;
++				if (!still_active) {
++					SHM_UNPROTECT();
++					ZCSG(restart_in_progress) = 0;
++					SHM_PROTECT();
++				}
++			}
++			zend_shared_alloc_unlock(TSRMLS_C);
++			return still_active;
+ 		} else {
+ 			return 1;
+ 		}
+@@ -665,7 +670,7 @@
+ }
+ 
+ #ifndef ZEND_WIN32
+-static inline void kill_all_lockers(struct flock *mem_usage_check)
++static inline void kill_all_lockers(struct flock *mem_usage_check TSRMLS_DC)
+ {
+ 	int tries = 10;
+ 
+@@ -756,7 +761,7 @@
+ 		&& ZCSG(force_restart_time)
+ 		&& time(NULL) >= ZCSG(force_restart_time)) {
+ 		zend_accel_error(ACCEL_LOG_WARNING, "Forced restart at %ld (after %ld seconds), locked by %ld", (long)time(NULL), ZCG(accel_directives).force_restart_timeout, (long)mem_usage_check.l_pid);
+-		kill_all_lockers(&mem_usage_check);
++		kill_all_lockers(&mem_usage_check TSRMLS_CC);
+ 
+ 		return FAILURE; /* next request should be able to restart it */
+ 	}
+@@ -780,6 +785,7 @@
+ 		return FAILURE;
+ 	}
+ 	if (!wrapper->wops || !wrapper->wops->url_stat) {
++		memset(statbuf, 0, sizeof(*statbuf));
+ 		statbuf->st_mtime = 1;
+ 		return SUCCESS; /* anything other than 0 is considered to be a valid timestamp */
+ 	}
+@@ -1440,6 +1446,10 @@
+ 
+     /* Try to open file */
+     if (file_handle->type == ZEND_HANDLE_FILENAME) {
++        if (file_handle->opened_path) {
++            efree(file_handle->opened_path);
++            file_handle->opened_path = NULL;
++        }
+         if (accelerator_orig_zend_stream_open_function(file_handle->filename, file_handle TSRMLS_CC) == SUCCESS) {
+         	/* key may be changed by zend_stream_open_function() */
+         	if (key == ZCG(key)) {
+@@ -2190,11 +2200,12 @@
+ 			}
+ 
+ 		    /* Check if requested file already cached (by full name) */
+-		    if ((IS_ABSOLUTE_PATH(filename, filename_len) ||
++		    if (((IS_ABSOLUTE_PATH(filename, filename_len) && !ZCG(accel_directives).revalidate_path) ||
+ 		         is_stream_path(filename)) &&
+ 			    (bucket = zend_accel_hash_find_entry(&ZCSG(hash), (char*)filename, filename_len + 1)) != NULL) {
+ 				persistent_script = (zend_persistent_script *)bucket->data;
+-				if (persistent_script && !persistent_script->corrupted) {
++				if (persistent_script && !persistent_script->corrupted &&
++				    persistent_script->full_path_len < sizeof(ZCG(key))) {
+ 					memcpy(ZCG(key), persistent_script->full_path, persistent_script->full_path_len + 1);
+ 					ZCG(key_len) = persistent_script->full_path_len;
+ 					ZCG(cache_opline) = EG(opline_ptr) ? *EG(opline_ptr) : NULL;
+@@ -2716,6 +2727,15 @@
+ 
+ static void accel_globals_dtor(zend_accel_globals *accel_globals TSRMLS_DC)
+ {
++	if (accel_startup_ok) {
++		zend_shared_alloc_safe_unlock(TSRMLS_C);
++		if (accel_globals->accel_directives.protect_memory) {
++			while (accel_globals->shm_unprotected > 0) {
++				zend_accel_shared_protect(1 TSRMLS_CC);
++			}
++		}
++		accel_globals->shm_unprotected = 0;
++	}
+ 	if ((accel_globals->counted || accel_globals->read_lock_count > 0) && accel_startup_ok) {
+ #ifdef ZEND_WIN32
+ 		accel_globals->counted = 1;
+--- a/shared_alloc_posix.c	2026-12-25 18:56:03
++++ b/shared_alloc_posix.c	2026-12-25 18:57:44
+@@ -29,6 +29,8 @@
+ #include <fcntl.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
++#include <errno.h>
++#include <time.h>
+ #include <stdlib.h>
+ 
+ typedef struct  {
+@@ -39,7 +41,8 @@
+ static int create_segments(size_t requested_size, zend_shared_segment_posix ***shared_segments_p, int *shared_segments_count, char **error_in)
+ {
+ 	zend_shared_segment_posix *shared_segment;
+-	char shared_segment_name[sizeof("/ZendAccelerator.") + 20];
++	char shared_segment_name[sizeof("/ZendAccelerator.") + 24];
++	unsigned int attempt;
+ 
+ 	*shared_segments_count = 1;
+ 	*shared_segments_p = (zend_shared_segment_posix **) calloc(1, sizeof(zend_shared_segment_posix) + sizeof(void *));
+@@ -50,8 +53,16 @@
+ 	shared_segment = (zend_shared_segment_posix *)((char *)(*shared_segments_p) + sizeof(void *));
+ 	(*shared_segments_p)[0] = shared_segment;
+ 
+-	sprintf(shared_segment_name, "/ZendAccelerator.%d", getpid());
+-	shared_segment->shm_fd = shm_open(shared_segment_name, O_RDWR|O_CREAT|O_TRUNC, 0600);
++	shared_segment->shm_fd = -1;
++	for (attempt = 0; attempt < 16; attempt++) {
++		snprintf(shared_segment_name, sizeof(shared_segment_name),
++			"/ZendAccelerator.%d.%04x", getpid(),
++			(unsigned int)(((unsigned int)time(NULL) ^ (attempt * 2654435761u)) & 0xffff));
++		shared_segment->shm_fd = shm_open(shared_segment_name, O_RDWR|O_CREAT|O_EXCL, 0600);
++		if (shared_segment->shm_fd != -1 || errno != EEXIST) {
++			break;
++		}
++	}
+ 	if (shared_segment->shm_fd == -1) {
+ 		*error_in = "shm_open";
+ 		return ALLOC_FAILURE;

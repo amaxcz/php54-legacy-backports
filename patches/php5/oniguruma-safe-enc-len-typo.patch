@@ -1,0 +1,19 @@
+Description: Fix enclen typo in oniguruma SAFE_ENC_LEN macro
+ Replace undeclared enclen(enc, p) with enc_len(enc, p) in
+ ext/mbstring/oniguruma/regparse.h (oniguruma.h defines enc_len, not enclen).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+
+--- a/ext/mbstring/oniguruma/regparse.h
++++ b/ext/mbstring/oniguruma/regparse.h
+@@ -332,7 +332,7 @@
+ #endif
+ 
+ #define SAFE_ENC_LEN(enc, p, end, res) do {  \
+-    int __res = enclen(enc, p);              \
++    int __res = enc_len(enc, p);             \
+     if (UNEXPECTED(p + __res > end)) __res = end - p;    \
+ 	res = __res;                             \
+ } while(0);

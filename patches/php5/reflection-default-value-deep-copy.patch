@@ -1,0 +1,84 @@
+Description: Deep-copy IS_CONSTANT_ARRAY in ReflectionParameter::getDefaultValue()
+ Prevent ReflectionParameter::getDefaultValue() from calling zval_copy_ctor()
+ (and zval_add_ref()) directly on nested array elements stored in read-only
+ OPcache shared memory when opcache.protect_memory=1 (PHP Bug #70631).
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+
+diff -ruN php-orig/php-5.4.45/ext/reflection/php_reflection.c php/php-5.4.45/ext/reflection/php_reflection.c
+--- a/ext/reflection/php_reflection.c	2015-09-01 22:09:37
++++ b/ext/reflection/php_reflection.c	2026-12-26 01:43:47
+@@ -2570,6 +2570,59 @@
+ }
+ /* }}} */
+ 
++/* Deep-copy a constant array into request memory without touching element
++ * refcount__gc fields (safe when OPcache stores literals in PROT_READ SHM
++ * with opcache.protect_memory=1, PHP Bug #70631). */
++static void reflection_deep_copy_const_array(zval *zv TSRMLS_DC)
++{
++	HashTable *src = Z_ARRVAL_P(zv);
++	HashTable *dst;
++	HashPosition pos;
++	zval **entry;
++
++	if (!src) {
++		array_init(zv);
++		return;
++	}
++
++	ALLOC_HASHTABLE(dst);
++	if (zend_hash_init(dst, zend_hash_num_elements(src), NULL, ZVAL_PTR_DTOR, 0) != SUCCESS) {
++		FREE_HASHTABLE(dst);
++		array_init(zv);
++		return;
++	}
++	for (zend_hash_internal_pointer_reset_ex(src, &pos);
++	     zend_hash_get_current_data_ex(src, (void **)&entry, &pos) == SUCCESS;
++	     zend_hash_move_forward_ex(src, &pos)) {
++		zval *copy;
++		char *key;
++		uint key_len;
++		ulong index;
++		int rc;
++
++		if (!entry || !*entry) {
++			continue;
++		}
++		ALLOC_ZVAL(copy);
++		*copy = **entry;
++		INIT_PZVAL(copy);
++		if ((Z_TYPE_P(copy) & IS_CONSTANT_TYPE_MASK) == IS_CONSTANT_ARRAY || Z_TYPE_P(copy) == IS_ARRAY) {
++			reflection_deep_copy_const_array(copy TSRMLS_CC);
++		} else {
++			zval_copy_ctor(copy);
++		}
++		if (zend_hash_get_current_key_ex(src, &key, &key_len, &index, 0, &pos) == HASH_KEY_IS_STRING) {
++			rc = zend_hash_update(dst, key, key_len, &copy, sizeof(zval *), NULL);
++		} else {
++			rc = zend_hash_index_update(dst, index, &copy, sizeof(zval *), NULL);
++		}
++		if (rc != SUCCESS) {
++			zval_ptr_dtor(&copy);
++		}
++	}
++	Z_ARRVAL_P(zv) = dst;
++}
++
+ /* {{{ proto public bool ReflectionParameter::getDefaultValue()
+    Returns the default value of this parameter or throws an exception */
+ ZEND_METHOD(reflection_parameter, getDefaultValue)
+@@ -2593,8 +2646,9 @@
+ 
+ 	*return_value = *precv->op2.zv;
+ 	INIT_PZVAL(return_value);
+-	if ((Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) != IS_CONSTANT
+-			&& (Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) != IS_CONSTANT_ARRAY) {
++	if ((Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) == IS_CONSTANT_ARRAY) {
++		reflection_deep_copy_const_array(return_value TSRMLS_CC);
++	} else if ((Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) != IS_CONSTANT) {
+ 		zval_copy_ctor(return_value);
+ 	}
+ 	zval_update_constant_ex(&return_value, (void*)0, param->fptr->common.scope TSRMLS_CC);

@@ -1,0 +1,141 @@
+Description: Fix overflows, UAF, persistent-free, and switch bug in pdo_firebird/pdo_dblib
+ - ext/pdo_firebird/firebird_driver.c: use pefree() for format strings on
+   persistent handles; bound named parameter copy to pname[64]; pass
+   sizeof(long) instead of sizeof(long)+1 to zend_hash_update().
+ - ext/pdo_firebird/firebird_statement.c: copy zval locally in
+   firebird_bind_blob() instead of SEPARATE_ZVAL+zval_dtor UAF/leak; move
+   case PDO_PARAM_EVT_NORMALIZE out of the inner param_type switch and cast
+   to unsigned char for toupper().
+ - ext/pdo_dblib/dblib_driver.c: pass explicit destination buffer length (31)
+   instead of -1 to dbconvert() into the 32-byte buffer.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/pdo_firebird/firebird_driver.c
++++ b/ext/pdo_firebird/firebird_driver.c
+@@ -116,13 +116,13 @@
+ 	}
+ 
+ 	if (H->date_format) {
+-		efree(H->date_format);
++		pefree(H->date_format, dbh->is_persistent);
+ 	}
+ 	if (H->time_format) {
+-		efree(H->time_format);
++		pefree(H->time_format, dbh->is_persistent);
+ 	}
+ 	if (H->timestamp_format) {
+-		efree(H->timestamp_format);
++		pefree(H->timestamp_format, dbh->is_persistent);
+ 	}
+ 	
+ 	pefree(H, dbh->is_persistent);
+@@ -463,13 +463,15 @@
+                                         || (sql[l] >= '0' && sql[l] <= '9') || sql[l] == '_' || sql[l] == '-'))) { 
+ 
+ 					
+-					*ppname++ = sql[l];
++					if ((size_t)(ppname - pname) < sizeof(pname) - 1) {
++						*ppname++ = sql[l];
++					}
+ 					continue;
+ 				} else {
+ 					*ppname++ = 0;
+ 					if (named_params) {
+ 						zend_hash_update(named_params, pname, (unsigned int)(ppname-pname),
+-							(void*)&pindex, sizeof(long)+1,NULL);
++							(void*)&pindex, sizeof(long), NULL);
+ 					}
+ 				}
+ 			}
+--- a/ext/pdo_firebird/firebird_statement.c
++++ b/ext/pdo_firebird/firebird_statement.c
+@@ -444,23 +444,21 @@
+ 		return 0;
+ 	}
+ 
+-	SEPARATE_ZVAL(&param);
+-
+-	convert_to_string_ex(&param);
+-	
+-	for (rem_cnt = Z_STRLEN_P(param); rem_cnt > 0; rem_cnt -= chunk_size)  {
+-
+-		chunk_size = rem_cnt > USHRT_MAX ? USHRT_MAX : (unsigned short)rem_cnt;
+-
+-		if (isc_put_segment(H->isc_status, &h, chunk_size, &Z_STRVAL_P(param)[put_cnt])) {
+-			RECORD_ERROR(stmt);
+-			result = 0;
+-			break;
+-		}
+-		put_cnt += chunk_size;
+-	}
+-	
+-	zval_dtor(param);
++	{
++		zval tmp_param = *param;
++		zval_copy_ctor(&tmp_param);
++		convert_to_string(&tmp_param);
++		for (rem_cnt = Z_STRLEN(tmp_param); rem_cnt > 0; rem_cnt -= chunk_size) {
++			chunk_size = rem_cnt > USHRT_MAX ? USHRT_MAX : (unsigned short)rem_cnt;
++			if (isc_put_segment(H->isc_status, &h, chunk_size, &Z_STRVAL(tmp_param)[put_cnt])) {
++				RECORD_ERROR(stmt);
++				result = 0;
++				break;
++			}
++			put_cnt += chunk_size;
++		}
++		zval_dtor(&tmp_param);
++	}
+ 
+ 	if (isc_close_blob(H->isc_status, &h)) {
+ 		RECORD_ERROR(stmt);
+@@ -627,15 +625,6 @@
+ 							ZVAL_LONG(param->parameter, *(long*)value);
+ 							break;
+ 						}
+-                                        case PDO_PARAM_EVT_NORMALIZE:
+-                                                 if (!param->is_param) {
+-                                                      char *s = param->name;
+-                                                      while (*s != '\0') {
+-                                                           *s = toupper(*s);
+-                                                            s++;
+-                                                      }
+-                                                 }
+-                                                        break;
+ 					default:
+ 						ZVAL_NULL(param->parameter);
+ 				}
+@@ -645,6 +634,15 @@
+ 				return 1;
+ 			}
+ 			return 0;
++		case PDO_PARAM_EVT_NORMALIZE:
++			if (!param->is_param && param->name) {
++				char *s = param->name;
++				while (*s != '\0') {
++					*s = toupper((unsigned char)*s);
++					s++;
++				}
++			}
++			return 1;
+ 		default:
+ 			;
+ 	}		
+--- a/ext/pdo_dblib/dblib_driver.c
++++ b/ext/pdo_dblib/dblib_driver.c
+@@ -241,7 +241,13 @@
+ 	}
+ 
+ 	id = emalloc(32);
+-	*len = dbconvert(NULL, (dbcoltype(H->link, 1)) , (dbdata(H->link, 1)) , (dbdatlen(H->link, 1)), SQLCHAR, id, (DBINT)-1);
++	*len = dbconvert(NULL, (dbcoltype(H->link, 1)) , (dbdata(H->link, 1)) , (dbdatlen(H->link, 1)), SQLCHAR, id, 31);
++	if (*len >= 0 && *len < 32) {
++		id[*len] = '\0';
++	} else {
++		id[0] = '\0';
++		*len = 0;
++	}
+ 		
+ 	dbcancel(H->link);
+ 	return id;

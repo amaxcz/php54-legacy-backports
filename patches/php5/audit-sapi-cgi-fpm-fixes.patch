@@ -1,0 +1,62 @@
+Description: Fix negative content_length read bypass in CGI/FPM and syslog priority in FPM zlog
+ - sapi/cgi/cgi_main.c (sapi_cgi_read_post, sapi_fcgi_read_post),
+   sapi/fpm/fpm/fpm_main.c: guard against negative content_length or
+   read_post_bytes >= content_length so unsigned wrap cannot allow unbounded
+   STDIN reads.
+ - sapi/fpm/fpm/zlog.c: pass the message severity (flags & ZLOG_LEVEL_MASK)
+   to php_syslog() instead of the global zlog_level threshold.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/sapi/cgi/cgi_main.c
++++ b/sapi/cgi/cgi_main.c
+@@ -508,7 +508,10 @@
+ 	uint read_bytes = 0;
+ 	int tmp_read_bytes;
+ 
+-	count_bytes = MIN(count_bytes, (uint) SG(request_info).content_length - SG(read_post_bytes));
++	if (SG(request_info).content_length <= 0 || SG(read_post_bytes) >= SG(request_info).content_length) {
++		return 0;
++	}
++	count_bytes = MIN(count_bytes, (uint) (SG(request_info).content_length - SG(read_post_bytes)));
+ 	while (read_bytes < count_bytes) {
+ 		tmp_read_bytes = read(STDIN_FILENO, buffer + read_bytes, count_bytes - read_bytes);
+ 		if (tmp_read_bytes <= 0) {
+@@ -525,7 +528,10 @@
+ 	int tmp_read_bytes;
+ 	fcgi_request *request = (fcgi_request*) SG(server_context);
+ 
+-	count_bytes = MIN(count_bytes, (uint) SG(request_info).content_length - SG(read_post_bytes));
++	if (SG(request_info).content_length <= 0 || SG(read_post_bytes) >= SG(request_info).content_length) {
++		return 0;
++	}
++	count_bytes = MIN(count_bytes, (uint) (SG(request_info).content_length - SG(read_post_bytes)));
+ 	while (read_bytes < count_bytes) {
+ 		tmp_read_bytes = fcgi_read(request, buffer + read_bytes, count_bytes - read_bytes);
+ 		if (tmp_read_bytes <= 0) {
+--- a/sapi/fpm/fpm/fpm_main.c
++++ b/sapi/fpm/fpm/fpm_main.c
+@@ -501,7 +501,10 @@
+ 	uint read_bytes = 0;
+ 	int tmp_read_bytes;
+ 
+-	count_bytes = MIN(count_bytes, (uint) SG(request_info).content_length - SG(read_post_bytes));
++	if (SG(request_info).content_length <= 0 || SG(read_post_bytes) >= SG(request_info).content_length) {
++		return 0;
++	}
++	count_bytes = MIN(count_bytes, (uint) (SG(request_info).content_length - SG(read_post_bytes)));
+ 	while (read_bytes < count_bytes) {
+ 		fcgi_request *request = (fcgi_request*) SG(server_context);
+ 		if (request_body_fd == -1) {
+--- a/sapi/fpm/fpm/zlog.c
++++ b/sapi/fpm/fpm/zlog.c
+@@ -182,7 +182,7 @@
+ #ifdef HAVE_SYSLOG_H
+ 	if (zlog_fd == ZLOG_SYSLOG) {
+ 		buf[len] = '\0';
+-		php_syslog(syslog_priorities[zlog_level], "%s", buf);
++		php_syslog(syslog_priorities[flags & ZLOG_LEVEL_MASK], "%s", buf);
+ 		buf[len++] = '\n';
+ 	} else 
+ #endif

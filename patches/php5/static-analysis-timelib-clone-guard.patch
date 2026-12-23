@@ -1,0 +1,15 @@
+Description: Guard NULL return from timelib_tzinfo_ctor() in timelib_tzinfo_clone().
+Origin: upstream-backport-local
+---
+--- a/ext/date/lib/timelib.c
++++ b/ext/date/lib/timelib.c
+@@ -119,6 +119,9 @@
+ timelib_tzinfo *timelib_tzinfo_clone(timelib_tzinfo *tz)
+ {
+ 	timelib_tzinfo *tmp = timelib_tzinfo_ctor(tz->name);
++	if (!tmp) {
++		return NULL;
++	}
+ 	tmp->ttisgmtcnt = tz->ttisgmtcnt;
+ 	tmp->ttisstdcnt = tz->ttisstdcnt;
+ 	tmp->leapcnt = tz->leapcnt;

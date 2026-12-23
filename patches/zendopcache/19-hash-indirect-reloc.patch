@@ -1,0 +1,29 @@
+Description: Repoint indirect hash entries when a direct entry is replaced by an indirect one
+ - zend_accelerator_hash.c: if a direct entry is unlinked and replaced by an
+   indirect entry, update any existing indirect entries pointing to the old
+   direct entry to target indirect_bucket directly so readers cannot follow
+   a stale alias.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/zend_accelerator_hash.c
++++ b/zend_accelerator_hash.c
+@@ -118,6 +118,17 @@
+ 				}
+ 				if (!entry->indirect) {
+ 					accel_hash->num_direct_entries--;
++				}
++			}
++			{
++				zend_accel_hash_entry *old_entry = entry;
++				zend_uint k;
++				if (!old_entry->indirect && indirect_bucket) {
++					for (k = 0; k < accel_hash->num_entries; k++) {
++						if (accel_hash->hash_entries[k].indirect && accel_hash->hash_entries[k].data == old_entry) {
++							accel_hash->hash_entries[k].data = indirect_bucket;
++						}
++					}
+ 				}
+ 			}
+ 			break;

@@ -1,0 +1,90 @@
+# Publishes the signed multi-suite APT repository (wheezy + precise) and site to gh-pages.
+name: Publish APT Repository (gh-pages)
+
+on:
+  schedule:
+    # Refresh the signed Release metadata well before its 90-day Valid-Until.
+    - cron: "23 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      wheezy_run_id:
+        description: "build-wheezy.yml run ID containing wheezy-php54-packages"
+        required: true
+        type: string
+      precise_run_id:
+        description: "Optional build-precise.yml run ID containing precise-php54-packages"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-pages:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download verified Wheezy and Precise builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHEEZY_RUN: ${{ inputs.wheezy_run_id }}
+          PRECISE_RUN: ${{ inputs.precise_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p debs/wheezy
+          gh run download "$WHEEZY_RUN" -R "$GITHUB_REPOSITORY" -n wheezy-php54-packages -D debs/wheezy
+          (cd debs/wheezy && sha256sum -c SHA256SUMS)
+          if [ -n "$PRECISE_RUN" ]; then
+            mkdir -p debs/precise
+            gh run download "$PRECISE_RUN" -R "$GITHUB_REPOSITORY" -n precise-php54-packages -D debs/precise
+            (cd debs/precise && sha256sum -c SHA256SUMS)
+          fi
+
+      - name: Generate and GPG-sign multi-suite APT repository
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          : "${GPG_PRIVATE_KEY:?GPG_PRIVATE_KEY secret is required}"
+          GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")
+          chmod 700 "$GNUPGHOME"
+          export GNUPGHOME
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          fingerprint=$(gpg --batch --with-colons --list-secret-keys --fingerprint |
+            awk -F: '$1 == "fpr" { print toupper($10); exit }')
+          expected_fingerprint=8DDAA69FDE6C2B8A76D1EEBC6C9703C987E8BE47
+          if [ "$fingerprint" != "$expected_fingerprint" ]; then
+            echo "Unexpected APT signing key fingerprint: ${fingerprint:-missing}" >&2
+            exit 1
+          fi
+          SUITE_ARGS=(--suite-dir wheezy=debs/wheezy)
+          if [ -d debs/precise ]; then
+            SUITE_ARGS+=(--suite-dir precise=debs/precise)
+          fi
+          python3 apt_repo.py \
+            --config config.toml \
+            "${SUITE_ARGS[@]}" \
+            --output-dir gh_pages_out \
+            --gpg-key-id "$fingerprint" \
+            --gpg-passphrase-env GPG_PASSPHRASE
+          cp CNAME gh_pages_out/CNAME
+
+      - name: Push gh-pages branch
+        run: |
+          cd gh_pages_out
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Publish multi-suite APT repository (wheezy + precise)"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin gh-pages

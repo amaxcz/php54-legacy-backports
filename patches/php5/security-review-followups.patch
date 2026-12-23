@@ -1,0 +1,292 @@
+Description: Close remaining crash, parser-boundary, and open-handle gaps from the audit.
+Origin: targeted PHP 5.4 backports
+
+diff --git a/ext/dom/dom_iterators.c b/ext/dom/dom_iterators.c
+index aaa70911..e8335fdf 100644
+--- a/ext/dom/dom_iterators.c
++++ b/ext/dom/dom_iterators.c
+@@ -212,6 +212,13 @@ static void php_dom_iterator_move_forward(zend_object_iterator *iter TSRMLS_DC)
+ 	objmap = (dom_nnodemap_object *)nnmap->ptr;
+ 
+ 	curobj = iterator->curobj;
++	if (curobj == NULL || Z_TYPE_P(curobj) != IS_OBJECT) {
++		if (curobj) {
++			zval_ptr_dtor(&curobj);
++		}
++		iterator->curobj = NULL;
++		return;
++	}
+ 	intern = (dom_object *)zend_object_store_get_object(curobj TSRMLS_CC);
+ 	if (intern != NULL && intern->ptr != NULL) {
+ 		if (objmap->nodetype != XML_ENTITY_NODE && 
+diff --git a/ext/mysqlnd/mysqlnd_wireprotocol.c b/ext/mysqlnd/mysqlnd_wireprotocol.c
+index 9dece20a..2382d02d 100644
+--- a/ext/mysqlnd/mysqlnd_wireprotocol.c
++++ b/ext/mysqlnd/mysqlnd_wireprotocol.c
+@@ -336,7 +336,7 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
+ 
+ 	DBG_ENTER("php_mysqlnd_greet_read");
+ 
+-	PACKET_READ_HEADER_AND_BODY(packet, conn, buf, sizeof(buf), "greeting", PROT_GREET_PACKET);
++	PACKET_READ_HEADER_AND_BODY(packet, conn, buf, sizeof(buf) - 1, "greeting", PROT_GREET_PACKET);
+ 	BAIL_IF_NO_MORE_DATA;
+ 
+ 	packet->auth_plugin_data = packet->intern_auth_plugin_data;
+@@ -405,12 +405,13 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
+ 
+ 	if ((size_t) (p - buf) < packet->header.size) {
+ 		/* auth_plugin_data is split into two parts */
+-		if (packet->header.size - (size_t) (p - buf) < SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323) {
++		if (packet->header.size - (size_t) (p - buf) < SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323 + 1) {
+ 			goto premature_end;
+ 		}
+ 		memcpy(packet->auth_plugin_data + SCRAMBLE_LENGTH_323, p, SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323);
+ 		p+= SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323;
+ 		p++; /* 0x0 at the end of the scramble and thus last byte in the packet in 5.1 and previous */
++		BAIL_IF_NO_MORE_DATA;
+ 	} else {
+ 		packet->pre41 = TRUE;
+ 	}
+@@ -425,6 +426,17 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
+ 		/* And a length of the server scramble in one byte */
+ 		packet->auth_plugin_data_len = uint1korr(pad_start + 2);
+ 		if (packet->auth_plugin_data_len > SCRAMBLE_LENGTH) {
++			size_t remaining_size;
++			size_t additional_size = packet->auth_plugin_data_len - SCRAMBLE_LENGTH;
++
++			if ((size_t) (p - buf) > packet->header.size) {
++				goto premature_end;
++			}
++			remaining_size = packet->header.size - (size_t) (p - buf);
++			if (remaining_size < additional_size) {
++				goto premature_end;
++			}
++
+ 			/* more data*/
+ 			zend_uchar * new_auth_plugin_data = emalloc(packet->auth_plugin_data_len);
+ 			if (!new_auth_plugin_data) {
+@@ -433,8 +445,8 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
+ 			/* copy what we already have */
+ 			memcpy(new_auth_plugin_data, packet->auth_plugin_data, SCRAMBLE_LENGTH);
+ 			/* add additional scramble data 5.5+ sent us */
+-			memcpy(new_auth_plugin_data + SCRAMBLE_LENGTH, p, packet->auth_plugin_data_len - SCRAMBLE_LENGTH);
+-			p+= (packet->auth_plugin_data_len - SCRAMBLE_LENGTH);
++			memcpy(new_auth_plugin_data + SCRAMBLE_LENGTH, p, additional_size);
++			p+= additional_size;
+ 			packet->auth_plugin_data = new_auth_plugin_data;
+ 		}
+ 	}
+diff --git a/ext/phar/phar.c b/ext/phar/phar.c
+index e9d28e70..ff04f9f4 100644
+--- a/ext/phar/phar.c
++++ b/ext/phar/phar.c
+@@ -2788,10 +2788,6 @@ int phar_flush(phar_archive_data *phar, char *user_stub, long len, int convert,
+ 			php_stream_close(entry->cfp);
+ 			entry->cfp = 0;
+ 		}
+-		if (entry->is_deleted || entry->is_mounted) {
+-			/* remove this from the new phar */
+-			continue;
+-		}
+ 		if (!entry->is_modified && entry->fp_refcount) {
+ 			/* open file pointers refer to this fp, do not free the stream */
+ 			switch (entry->fp_type) {
+@@ -2804,6 +2800,10 @@ int phar_flush(phar_archive_data *phar, char *user_stub, long len, int convert,
+ 					break;
+ 			}
+ 		}
++		if (entry->is_deleted || entry->is_mounted) {
++			/* remove this from the new phar */
++			continue;
++		}
+ 		/* after excluding deleted files, calculate manifest size in bytes and number of entries */
+ 		++new_manifest_count;
+ 		phar_add_virtual_dirs(phar, entry->filename, entry->filename_len TSRMLS_CC);
+diff --git a/ext/standard/var_unserializer.c b/ext/standard/var_unserializer.c
+index d3c9a6f7..313b2cd2 100644
+--- a/ext/standard/var_unserializer.c
++++ b/ext/standard/var_unserializer.c
+@@ -474,6 +474,8 @@ static inline long object_common1(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ #endif
+ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
+ {
++	HashTable *properties;
++
+ 	if (Z_TYPE_PP(rval) != IS_OBJECT) {
+ 		return 0;
+ 	}
+@@ -481,8 +483,12 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
+ 	if (!process_nested_data(UNSERIALIZE_PASSTHRU, Z_OBJPROP_PP(rval), elements, 1)) {
+ 		/* We've got partially constructed object on our hands here. Wipe it. */
+ 		if (Z_TYPE_PP(rval) == IS_OBJECT) {
+-			zend_hash_clean(Z_OBJPROP_PP(rval));
++			properties = Z_OBJPROP_PP(rval);
++			if (properties) {
++				zend_hash_clean(properties);
++			}
+ 			zend_object_store_ctor_failed(*rval TSRMLS_CC);
++			zval_dtor(*rval);
+ 		}
+ 	    ZVAL_NULL(*rval);
+ 		return 0;
+@@ -494,8 +500,12 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
+ 
+ 	if (!finish_nested_data(UNSERIALIZE_PASSTHRU)) {
+ 		/* Do not invoke __wakeup() or a destructor for an incomplete object. */
+-		zend_hash_clean(Z_OBJPROP_PP(rval));
++		properties = Z_OBJPROP_PP(rval);
++		if (properties) {
++			zend_hash_clean(properties);
++		}
+ 		zend_object_store_ctor_failed(*rval TSRMLS_CC);
++		zval_dtor(*rval);
+ 		ZVAL_NULL(*rval);
+ 		return 0;
+ 	}
+diff --git a/ext/standard/var_unserializer.re b/ext/standard/var_unserializer.re
+index f4367a32..42d0f117 100644
+--- a/ext/standard/var_unserializer.re
++++ b/ext/standard/var_unserializer.re
+@@ -478,6 +478,8 @@ static inline long object_common1(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ #endif
+ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
+ {
++	HashTable *properties;
++
+ 	if (Z_TYPE_PP(rval) != IS_OBJECT) {
+ 		return 0;
+ 	}
+@@ -485,8 +487,12 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
+ 	if (!process_nested_data(UNSERIALIZE_PASSTHRU, Z_OBJPROP_PP(rval), elements, 1)) {
+ 		/* We've got partially constructed object on our hands here. Wipe it. */
+ 		if (Z_TYPE_PP(rval) == IS_OBJECT) {
+-			zend_hash_clean(Z_OBJPROP_PP(rval));
++			properties = Z_OBJPROP_PP(rval);
++			if (properties) {
++				zend_hash_clean(properties);
++			}
+ 			zend_object_store_ctor_failed(*rval TSRMLS_CC);
++			zval_dtor(*rval);
+ 		}
+ 	    ZVAL_NULL(*rval);
+ 		return 0;
+@@ -498,8 +504,12 @@ static inline int object_common2(UNSERIALIZE_PARAMETER, long elements)
+ 
+ 	if (!finish_nested_data(UNSERIALIZE_PASSTHRU)) {
+ 		/* Do not invoke __wakeup() or a destructor for an incomplete object. */
+-		zend_hash_clean(Z_OBJPROP_PP(rval));
++		properties = Z_OBJPROP_PP(rval);
++		if (properties) {
++			zend_hash_clean(properties);
++		}
+ 		zend_object_store_ctor_failed(*rval TSRMLS_CC);
++		zval_dtor(*rval);
+ 		ZVAL_NULL(*rval);
+ 		return 0;
+ 	}
+diff --git a/main/SAPI.c b/main/SAPI.c
+index b60b40da..aadd36dc 100644
+--- a/main/SAPI.c
++++ b/main/SAPI.c
+@@ -503,7 +503,8 @@ SAPI_API void sapi_deactivate(TSRMLS_D)
+ 	zend_llist_destroy(&SG(sapi_headers).headers);
+ 	if (SG(request_info).post_data) {
+ 		efree(SG(request_info).post_data);
+-	}  else 	if (SG(server_context)) {
++	}
++	if (SG(server_context)) {
+ 		if(sapi_module.read_post) {
+ 			/* make sure we've consumed all request input data */
+ 			char dummy[SAPI_POST_BLOCK_SIZE];
+diff --git a/sapi/cgi/fastcgi.c b/sapi/cgi/fastcgi.c
+index 53e3202d..e68eb32c 100644
+--- a/sapi/cgi/fastcgi.c
++++ b/sapi/cgi/fastcgi.c
+@@ -885,9 +885,14 @@ static int fcgi_read_request(fcgi_request *req)
+ 	int len, padding;
+ 	unsigned char buf[FCGI_MAX_LENGTH+8];
+ 
++	if (req->in_len != 0 || req->in_pad != 0) {
++		return 0;
++	}
++
+ 	req->keep = 0;
+ 	req->closed = 0;
+ 	req->in_len = 0;
++	req->in_pad = 0;
+ 	req->out_hdr = NULL;
+ 	req->out_pos = req->out_buf;
+ 	req->has_env = 1;
+@@ -901,6 +906,9 @@ static int fcgi_read_request(fcgi_request *req)
+ 	padding = hdr.paddingLength;
+ 
+ 	while (hdr.type == FCGI_STDIN && len == 0) {
++		if (padding && safe_read(req, buf, padding) != padding) {
++			return 0;
++		}
+ 		if (safe_read(req, &hdr, sizeof(fcgi_header)) != sizeof(fcgi_header) ||
+ 		    hdr.version < FCGI_VERSION_1) {
+ 			return 0;
+@@ -1058,6 +1066,11 @@ int fcgi_read(fcgi_request *req, char *str, int len)
+ 			req->in_len = (hdr.contentLengthB1 << 8) | hdr.contentLengthB0;
+ 			req->in_pad = hdr.paddingLength;
+ 			if (req->in_len == 0) {
++				if (req->in_pad && safe_read(req, buf, req->in_pad) != req->in_pad) {
++					req->keep = 0;
++					return 0;
++				}
++				req->in_pad = 0;
+ 				return n;
+ 			}
+ 		}
+@@ -1082,6 +1095,7 @@ int fcgi_read(fcgi_request *req, char *str, int len)
+ 						return ret;
+ 					}
+ 				}
++				req->in_pad = 0;
+ 			} else {
+ 				return n;
+ 			}
+diff --git a/sapi/fpm/fpm/fastcgi.c b/sapi/fpm/fpm/fastcgi.c
+index 3f34e7ec..ae8ce648 100644
+--- a/sapi/fpm/fpm/fastcgi.c
++++ b/sapi/fpm/fpm/fastcgi.c
+@@ -504,7 +504,7 @@ static int fcgi_read_request(fcgi_request *req)
+ 	unsigned char buf[FCGI_MAX_LENGTH+8];
+ 
+ 	/* Do not parse a new request while still inside the previous STDIN record. */
+-	if (UNEXPECTED(req->in_len != 0)) {
++	if (UNEXPECTED(req->in_len != 0 || req->in_pad != 0)) {
+ 		return 0;
+ 	}
+ 
+@@ -525,6 +525,9 @@ static int fcgi_read_request(fcgi_request *req)
+ 	padding = hdr.paddingLength;
+ 
+ 	while (hdr.type == FCGI_STDIN && len == 0) {
++		if (padding && safe_read(req, buf, padding) != padding) {
++			return 0;
++		}
+ 		if (safe_read(req, &hdr, sizeof(fcgi_header)) != sizeof(fcgi_header) ||
+ 		    hdr.version < FCGI_VERSION_1) {
+ 			return 0;
+@@ -684,6 +687,11 @@ int fcgi_read(fcgi_request *req, char *str, int len)
+ 			req->in_len = (hdr.contentLengthB1 << 8) | hdr.contentLengthB0;
+ 			req->in_pad = hdr.paddingLength;
+ 			if (req->in_len == 0) {
++				if (req->in_pad && safe_read(req, buf, req->in_pad) != req->in_pad) {
++					req->keep = 0;
++					return 0;
++				}
++				req->in_pad = 0;
+ 				return n;
+ 			}
+ 		}
+@@ -708,6 +716,7 @@ int fcgi_read(fcgi_request *req, char *str, int len)
+ 						return ret;
+ 					}
+ 				}
++				req->in_pad = 0;
+ 			} else {
+ 				return n;
+ 			}

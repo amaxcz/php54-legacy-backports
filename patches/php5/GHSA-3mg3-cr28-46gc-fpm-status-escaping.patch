@@ -1,0 +1,162 @@
+Description: Escape dynamic FPM status fields for HTML, XML, and JSON.
+Origin: adapted from upstream 1ecb92f2cd to PHP 5.4 status serializer
+
+diff --git a/sapi/fpm/fpm/fpm_status.c b/sapi/fpm/fpm/fpm_status.c
+index 11bfe74a..c3d55854 100644
+--- a/sapi/fpm/fpm/fpm_status.c
++++ b/sapi/fpm/fpm/fpm_status.c
+@@ -17,6 +17,47 @@
+ #include "fpm_php.h"
+ #include <ext/standard/html.h>
+ 
++/* Escape scoreboard strings for the status document currently being emitted. */
++static char *fpm_status_escape(const char *str, int encode_html, int encode_json TSRMLS_DC)
++{
++	static const char hex[] = "0123456789abcdef";
++	size_t i, len, out = 0, escaped_len;
++	char *escaped;
++
++	if (!str[0]) {
++		return NULL;
++	}
++	len = strlen(str);
++	if (encode_html) {
++		return php_escape_html_entities_ex((unsigned char *) str, len, &escaped_len, 1,
++			ENT_DISALLOWED | ENT_HTML_DOC_XML1 | ENT_COMPAT, NULL, 1 TSRMLS_CC);
++	}
++	if (!encode_json) {
++		return (char *) str;
++	}
++
++	/* Each input byte can expand to six bytes (a JSON \u00XX escape). */
++	escaped = emalloc(len * 6 + 1);
++	for (i = 0; i < len; i++) {
++		unsigned char c = (unsigned char) str[i];
++		if (c == '"' || c == '\\') {
++			escaped[out++] = '\\';
++			escaped[out++] = c;
++		} else if (c < 0x20) {
++			escaped[out++] = '\\';
++			escaped[out++] = 'u';
++			escaped[out++] = '0';
++			escaped[out++] = '0';
++			escaped[out++] = hex[c >> 4];
++			escaped[out++] = hex[c & 0x0f];
++		} else {
++			escaped[out++] = c;
++		}
++	}
++	escaped[out] = '\0';
++	return escaped;
++}
++
+ static char *fpm_status_uri = NULL;
+ static char *fpm_status_ping_uri = NULL;
+ static char *fpm_status_ping_response = NULL;
+@@ -52,7 +93,7 @@ int fpm_status_handle_request(TSRMLS_D) /* {{{ */
+ 	struct fpm_scoreboard_proc_s proc;
+ 	char *buffer, *time_format, time_buffer[64];
+ 	time_t now_epoch;
+-	int full, encode;
++		int full, encode, encode_json;
+ 	char *short_syntax, *short_post;
+ 	char *full_pre, *full_syntax, *full_post, *full_separator;
+ 
+@@ -130,6 +171,7 @@ int fpm_status_handle_request(TSRMLS_D) /* {{{ */
+ 		short_syntax = short_post = NULL;
+ 		full_separator = full_pre = full_syntax = full_post = NULL;
+ 		encode = 0;
++		encode_json = 0;
+ 
+ 		/* HTML */
+ 		if (fpm_php_get_string_from_table("_GET", "html" TSRMLS_CC)) {
+@@ -262,6 +304,7 @@ int fpm_status_handle_request(TSRMLS_D) /* {{{ */
+ 		} else if (fpm_php_get_string_from_table("_GET", "json" TSRMLS_CC)) {
+ 			sapi_add_header_ex(ZEND_STRL("Content-Type: application/json"), 1, 1 TSRMLS_CC);
+ 			time_format = "%s";
++			encode_json = 1;
+ 
+ 			short_syntax =
+ 				"{"
+@@ -384,8 +427,8 @@ int fpm_status_handle_request(TSRMLS_D) /* {{{ */
+ 		/* no need to test the var 'full' */
+ 		if (full_syntax) {
+ 			int i, first;
+-			size_t len, request_uri_len;
+ 			char *query_string, *request_uri_string;
++			char *request_method_string, *auth_user_string, *script_filename_string;
+ 			struct timeval duration, now;
+ #ifdef HAVE_FPM_LQ
+ 			float cpu;
+@@ -412,25 +455,11 @@ int fpm_status_handle_request(TSRMLS_D) /* {{{ */
+ 					}
+ 				}
+ 
+-				request_uri_string = NULL;
+-				request_uri_len = 0;
+-				if (proc.request_uri[0] != '\0') {
+-					if (!encode) {
+-						request_uri_string = proc.request_uri;
+-					} else {
+-						request_uri_string = php_escape_html_entities_ex((unsigned char *)proc.request_uri, strlen(proc.request_uri), &request_uri_len, 1, ENT_DISALLOWED | ENT_HTML_DOC_XML1 | ENT_COMPAT, NULL, 1 TSRMLS_CC);
+-					}
+-				}
+-
+-				query_string = NULL;
+-				len = 0;
+-				if (proc.query_string[0] != '\0') {
+-					if (!encode) {
+-						query_string = proc.query_string;
+-					} else {
+-						query_string = php_escape_html_entities_ex((unsigned char *)proc.query_string, strlen(proc.query_string), &len, 1, ENT_DISALLOWED | ENT_HTML_DOC_XML1 | ENT_COMPAT, NULL, 1 TSRMLS_CC);
+-					}
+-				}
++				request_method_string = fpm_status_escape(proc.request_method, encode, encode_json TSRMLS_CC);
++				request_uri_string = fpm_status_escape(proc.request_uri, encode, encode_json TSRMLS_CC);
++				query_string = fpm_status_escape(proc.query_string, encode, encode_json TSRMLS_CC);
++				auth_user_string = fpm_status_escape(proc.auth_user, encode, encode_json TSRMLS_CC);
++				script_filename_string = fpm_status_escape(proc.script_filename, encode, encode_json TSRMLS_CC);
+ 
+ #ifdef HAVE_FPM_LQ
+ 				/* prevent NaN */
+@@ -454,13 +483,13 @@ int fpm_status_handle_request(TSRMLS_D) /* {{{ */
+ 					now_epoch - proc.start_epoch,
+ 					proc.requests,
+ 					duration.tv_sec * 1000000UL + duration.tv_usec,
+-					proc.request_method[0] != '\0' ? proc.request_method : "-",
++					request_method_string ? request_method_string : "-",
+ 					request_uri_string ? request_uri_string : "-",
+ 					query_string ? "?" : "",
+ 					query_string ? query_string : "",
+ 					proc.content_length,
+-					proc.auth_user[0] != '\0' ? proc.auth_user : "-",
+-					proc.script_filename[0] != '\0' ? proc.script_filename : "-",
++					auth_user_string ? auth_user_string : "-",
++					script_filename_string ? script_filename_string : "-",
+ #ifdef HAVE_FPM_LQ
+ 					proc.request_stage == FPM_REQUEST_ACCEPTING ? cpu : 0.,
+ #endif
+@@ -468,12 +497,21 @@ int fpm_status_handle_request(TSRMLS_D) /* {{{ */
+ 				PUTS(buffer);
+ 				efree(buffer);
+ 
+-				if (encode && request_uri_string) {
++				if ((encode || encode_json) && request_method_string) {
++					efree(request_method_string);
++				}
++				if ((encode || encode_json) && request_uri_string) {
+ 					efree(request_uri_string);
+ 				}
+-				if (encode && query_string) {
++				if ((encode || encode_json) && query_string) {
+ 					efree(query_string);
+ 				}
++				if ((encode || encode_json) && auth_user_string) {
++					efree(auth_user_string);
++				}
++				if ((encode || encode_json) && script_filename_string) {
++					efree(script_filename_string);
++				}
+ 			}
+ 
+ 			if (full_post) {

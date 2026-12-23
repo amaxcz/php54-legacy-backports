@@ -1,0 +1,19 @@
+Description: Close FastCGI connections with an incompletely consumed STDIN record.
+Origin: upstream 28014fd092 defense-in-depth; PHP 5.4 lacks the PHP 5.6 lazy php://input regression
+
+diff --git a/sapi/fpm/fpm/fastcgi.c b/sapi/fpm/fpm/fastcgi.c
+index 80745a9c..3f34e7ec 100644
+--- a/sapi/fpm/fpm/fastcgi.c
++++ b/sapi/fpm/fpm/fastcgi.c
+@@ -503,6 +503,11 @@ static int fcgi_read_request(fcgi_request *req)
+ 	int len, padding;
+ 	unsigned char buf[FCGI_MAX_LENGTH+8];
+ 
++	/* Do not parse a new request while still inside the previous STDIN record. */
++	if (UNEXPECTED(req->in_len != 0)) {
++		return 0;
++	}
++
+ 	req->keep = 0;
+ 	req->closed = 0;
+ 	req->in_len = 0;

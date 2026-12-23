@@ -1,0 +1,89 @@
+Description: Fix two P0 regressions in zendopcache patch 14
+ - ZendAccelerator.c (OP-1): add accel_restart_is_active_ex(already_locked)
+   and call it with already_locked=1 from accel_activate(), preventing
+   recursive zend_shared_alloc_lock() self-deadlock under ZTS and premature
+   unlock under non-ZTS when recovering a stuck restart_in_progress flag.
+ - ZendAccelerator.c (OP-2): in persistent_compile_file_ex() when
+   load_script == 0 (opcache_compile_file), open file_handle before checking
+   EG(included_files) so had_included is never falsely computed as 0 for an
+   already-included file with opened_path == NULL.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+--- a/ZendAccelerator.c	2026-12-26 11:21:39
++++ b/ZendAccelerator.c	2026-12-26 11:21:54
+@@ -551,7 +551,7 @@
+ #endif
+ }
+ 
+-static inline int accel_restart_is_active(TSRMLS_D)
++static inline int accel_restart_is_active_ex(int already_locked TSRMLS_DC)
+ {
+ #if !defined(ZEND_WIN32) && defined(ZTS)
+ 	if (zts_mem_usage_lock) {
+@@ -575,7 +575,9 @@
+ 		if (restart_check.l_type == F_UNLCK) {
+ 			int still_active = 0;
+ 
+-			zend_shared_alloc_lock(TSRMLS_C);
++			if (!already_locked) {
++				zend_shared_alloc_lock(TSRMLS_C);
++			}
+ 			if (ZCSG(restart_in_progress)) {
+ 				FLOCK_STRUCTURE(recheck, F_WRLCK, SEEK_SET, 2, 1);
+ 				if (fcntl(lock_file, F_GETLK, &recheck) == -1 || recheck.l_type != F_UNLCK) {
+@@ -594,7 +596,9 @@
+ 					SHM_PROTECT();
+ 				}
+ 			}
+-			zend_shared_alloc_unlock(TSRMLS_C);
++			if (!already_locked) {
++				zend_shared_alloc_unlock(TSRMLS_C);
++			}
+ 			return still_active;
+ 		} else {
+ 			return 1;
+@@ -606,6 +610,11 @@
+ 	return 0;
+ }
+ 
++static inline int accel_restart_is_active(TSRMLS_D)
++{
++	return accel_restart_is_active_ex(0 TSRMLS_CC);
++}
++
+ /* Creates a read lock for SHM access */
+ static inline void accel_activate_add(TSRMLS_D)
+ {
+@@ -1970,6 +1979,20 @@
+ 		{
+ 			zend_bool had_included = 0;
+ 			char *check_path = NULL;
++			if (!load_script && file_handle->type == ZEND_HANDLE_FILENAME && !file_handle->opened_path) {
++#if ZEND_EXTENSION_API_NO >= PHP_5_3_X_API_NO
++				if (accelerator_orig_zend_stream_open_function(file_handle->filename, file_handle TSRMLS_CC) == FAILURE) {
++#else
++				if (zend_stream_open(file_handle->filename, file_handle TSRMLS_CC) == FAILURE) {
++#endif
++					if (saved_key) {
++						efree(saved_key);
++						saved_key = NULL;
++					}
++					SHM_PROTECT();
++					return FAILURE;
++				}
++			}
+ 			if (!load_script && file_handle->opened_path) {
+ 				check_path = estrdup(file_handle->opened_path);
+ 				had_included = zend_hash_exists(&EG(included_files), check_path, strlen(check_path) + 1);
+@@ -2536,7 +2559,7 @@
+ 
+ 	if (ZCSG(restart_pending) || ZCSG(restart_in_progress)) {
+ 		zend_shared_alloc_lock(TSRMLS_C);
+-		if (ZCSG(restart_in_progress) && !accel_restart_is_active(TSRMLS_C)) {
++		if (ZCSG(restart_in_progress) && !accel_restart_is_active_ex(1 TSRMLS_CC)) {
+ 			if (!ZCSG(restart_pending) && !ZCSG(accelerator_enabled) && ZCSG(cache_status_before_restart)) {
+ 				ZCSG(restart_pending) = 1;
+ 			}

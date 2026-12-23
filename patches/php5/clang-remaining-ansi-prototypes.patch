@@ -1,0 +1,577 @@
+Description: Convert all remaining K&R function definitions and unprototyped callbacks to ANSI C (bcmath num2str/output, ext/standard/sha1.c, ext/standard/scanf.c strtol/strtoul dispatch, oniguruma st.h/st.c/regparse.c typed hash callbacks), and guard unused readdir_r stack buffers on glibc Linux.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/ext/bcmath/libbcmath/src/num2str.c b/ext/bcmath/libbcmath/src/num2str.c
+index 14c57726..321bf64c 100644
+--- a/ext/bcmath/libbcmath/src/num2str.c
++++ b/ext/bcmath/libbcmath/src/num2str.c
+@@ -40,9 +40,8 @@
+ 
+ /* Convert a numbers to a string.  Base 10 only.*/
+ 
+-char
+-*bc_num2str (num)
+-      bc_num num;
++char *
++bc_num2str (bc_num num)
+ {
+   char *str, *sptr;
+   char *nptr;
+diff --git a/ext/bcmath/libbcmath/src/output.c b/ext/bcmath/libbcmath/src/output.c
+index ad4e3754..a6d40c2d 100644
+--- a/ext/bcmath/libbcmath/src/output.c
++++ b/ext/bcmath/libbcmath/src/output.c
+@@ -58,14 +58,7 @@ static char ref_str[] = "0123456789ABCDEF";
+    is the actual routine for writing the characters. */
+ 
+ void
+-bc_out_long (val, size, space, out_char)
+-     long val;
+-     int size, space;
+-#ifdef __STDC__
+-     void (*out_char)(int);
+-#else
+-     void (*out_char)();
+-#endif
++bc_out_long (long val, int size, int space, void (*out_char)(int))
+ {
+   char digits[40];
+   int len, ix;
+diff --git a/ext/mbstring/oniguruma/regparse.c b/ext/mbstring/oniguruma/regparse.c
+index 2fdd6e0b..04f383ba 100644
+--- a/ext/mbstring/oniguruma/regparse.c
++++ b/ext/mbstring/oniguruma/regparse.c
+@@ -326,8 +326,8 @@ typedef struct {
+   unsigned char* end;
+ } st_strend_key;
+ 
+-static int strend_cmp(st_strend_key*, st_strend_key*);
+-static int strend_hash(st_strend_key*);
++static int strend_cmp(st_data_t, st_data_t);
++static int strend_hash(st_data_t);
+ 
+ static struct st_hash_type type_strend_hash = {
+   strend_cmp,
+@@ -368,8 +368,10 @@ onig_st_insert_strend(st_table *table, const UChar* str_key, const UChar* end_ke
+ }
+ 
+ static int
+-strend_cmp(st_strend_key* x, st_strend_key* y)
++strend_cmp(st_data_t x_arg, st_data_t y_arg)
+ {
++  st_strend_key* x = (st_strend_key*)x_arg;
++  st_strend_key* y = (st_strend_key*)y_arg;
+   unsigned char *p, *q;
+   int c;
+ 
+@@ -389,8 +391,9 @@ strend_cmp(st_strend_key* x, st_strend_key* y)
+ }
+ 
+ static int
+-strend_hash(st_strend_key* x)
++strend_hash(st_data_t x_arg)
+ {
++  st_strend_key* x = (st_strend_key*)x_arg;
+   int val;
+   unsigned char *p;
+ 
+@@ -411,8 +414,11 @@ typedef st_data_t HashDataType;   /* 1.6 st.h doesn't define st_data_t type */
+ 
+ #ifdef ONIG_DEBUG
+ static int
+-i_print_name_entry(UChar* key, NameEntry* e, void* arg)
++i_print_name_entry(st_data_t key_arg, st_data_t e_arg, st_data_t arg_arg)
+ {
++  UChar* key = (UChar*)key_arg;
++  NameEntry* e = (NameEntry*)e_arg;
++  void* arg = (void*)arg_arg;
+   int i;
+   FILE* fp = (FILE* )arg;
+ 
+@@ -446,8 +452,11 @@ onig_print_names(FILE* fp, regex_t* reg)
+ #endif
+ 
+ static int
+-i_free_name_entry(UChar* key, NameEntry* e, void* arg)
++i_free_name_entry(st_data_t key_arg, st_data_t e_arg, st_data_t arg_arg)
+ {
++  UChar* key = (UChar*)key_arg;
++  NameEntry* e = (NameEntry*)e_arg;
++  (void)arg_arg;
+   xfree(e->name);
+   if (IS_NOT_NULL(e->back_refs)) xfree(e->back_refs);
+   xfree(key);
+@@ -503,8 +512,10 @@ typedef struct {
+ } INamesArg;
+ 
+ static int
+-i_names(UChar* key, NameEntry* e, INamesArg* arg)
++i_names(st_data_t key_arg, st_data_t e_arg, st_data_t arg_arg)
+ {
++  NameEntry* e = (NameEntry*)e_arg;
++  INamesArg* arg = (INamesArg*)arg_arg;
+   int r = (*(arg->func))(e->name,
+                    /*e->name + onigenc_str_bytelen_null(arg->enc, e->name), */
+                          e->name + e->name_len,
+@@ -538,9 +549,12 @@ onig_foreach_name(regex_t* reg,
+ }
+ 
+ static int
+-i_renumber_name(UChar* key, NameEntry* e, GroupNumRemap* map)
++i_renumber_name(st_data_t key_arg, st_data_t e_arg, st_data_t map_arg)
+ {
++  NameEntry* e = (NameEntry*)e_arg;
++  GroupNumRemap* map = (GroupNumRemap*)map_arg;
+   int i;
++  (void)key_arg;
+ 
+   if (e->back_num > 1) {
+     for (i = 0; i < e->back_num; i++) {
+@@ -4721,16 +4735,19 @@ typedef struct {
+   int type;
+ } type_cclass_key;
+ 
+-static int type_cclass_cmp(type_cclass_key* x, type_cclass_key* y)
++static int type_cclass_cmp(st_data_t x_arg, st_data_t y_arg)
+ {
++  type_cclass_key* x = (type_cclass_key*)x_arg;
++  type_cclass_key* y = (type_cclass_key*)y_arg;
+   if (x->type != y->type) return 1;
+   if (x->enc  != y->enc)  return 1;
+   if (x->not  != y->not)  return 1;
+   return 0;
+ }
+ 
+-static int type_cclass_hash(type_cclass_key* key)
++static int type_cclass_hash(st_data_t key_arg)
+ {
++  type_cclass_key* key = (type_cclass_key*)key_arg;
+   int i, val;
+   unsigned char *p;
+ 
+@@ -4759,8 +4776,11 @@ static st_table* OnigTypeCClassTable;
+ 
+ 
+ static int
+-i_free_shared_class(type_cclass_key* key, Node* node, void* arg)
++i_free_shared_class(st_data_t key_arg, st_data_t node_arg, st_data_t arg_arg)
+ {
++  type_cclass_key* key = (type_cclass_key*)key_arg;
++  Node* node = (Node*)node_arg;
++  (void)arg_arg;
+   if (IS_NOT_NULL(node)) {
+     CClassNode* cc = &(NCCLASS(node));
+     if (IS_NOT_NULL(cc->mbuf)) xfree(cc->mbuf);
+diff --git a/ext/mbstring/oniguruma/st.c b/ext/mbstring/oniguruma/st.c
+index 2324da26..0f3a1924 100644
+--- a/ext/mbstring/oniguruma/st.c
++++ b/ext/mbstring/oniguruma/st.c
+@@ -51,17 +51,21 @@ struct st_table_entry {
+      *
+      */
+ 
+-static int numcmp(long, long);
+-static int numhash(long);
++static int numcmp(st_data_t, st_data_t);
++static int numhash(st_data_t);
+ static struct st_hash_type type_numhash = {
+     numcmp,
+     numhash,
+ };
+ 
+ /* extern int strcmp(const char *, const char *); */
+-static int strhash(const char *);
++static int strhash(st_data_t);
++static int st_strcmp_cb(st_data_t a, st_data_t b)
++{
++    return strcmp((const char *)a, (const char *)b);
++}
+ static struct st_hash_type type_strhash = {
+-    strcmp,
++    st_strcmp_cb,
+     strhash,
+ };
+ 
+@@ -117,8 +121,7 @@ static const long primes[] = {
+ };
+ 
+ static int
+-new_size(size)
+-    int size;
++new_size(int size)
+ {
+     int i;
+ 
+@@ -146,7 +149,7 @@ static int collision = 0;
+ static int init_st = 0;
+ 
+ static void
+-stat_col()
++stat_col(void)
+ {
+     FILE *f = fopen("/tmp/col", "w");
+     fprintf(f, "collision: %d\n", collision);
+@@ -155,9 +158,7 @@ stat_col()
+ #endif
+ 
+ st_table*
+-st_init_table_with_size(type, size)
+-    struct st_hash_type *type;
+-    int size;
++st_init_table_with_size(struct st_hash_type *type, int size)
+ {
+     st_table *tbl;
+ 
+@@ -180,8 +181,7 @@ st_init_table_with_size(type, size)
+ }
+ 
+ st_table*
+-st_init_table(type)
+-    struct st_hash_type *type;
++st_init_table(struct st_hash_type *type)
+ {
+     return st_init_table_with_size(type, 0);
+ }
+@@ -193,8 +193,7 @@ st_init_numtable(void)
+ }
+ 
+ st_table*
+-st_init_numtable_with_size(size)
+-    int size;
++st_init_numtable_with_size(int size)
+ {
+     return st_init_table_with_size(&type_numhash, size);
+ }
+@@ -206,15 +205,13 @@ st_init_strtable(void)
+ }
+ 
+ st_table*
+-st_init_strtable_with_size(size)
+-    int size;
++st_init_strtable_with_size(int size)
+ {
+     return st_init_table_with_size(&type_strhash, size);
+ }
+ 
+ void
+-st_free_table(table)
+-    st_table *table;
++st_free_table(st_table *table)
+ {
+     register st_table_entry *ptr, *next;
+     int i;
+@@ -253,10 +250,7 @@ st_free_table(table)
+ } while (0)
+ 
+ int
+-st_lookup(table, key, value)
+-    st_table *table;
+-    register st_data_t key;
+-    st_data_t *value;
++st_lookup(st_table *table, register st_data_t key, st_data_t *value)
+ {
+     unsigned int hash_val, bin_pos;
+     register st_table_entry *ptr;
+@@ -292,10 +286,7 @@ do {\
+ } while (0)
+ 
+ int
+-st_insert(table, key, value)
+-    register st_table *table;
+-    register st_data_t key;
+-    st_data_t value;
++st_insert(register st_table *table, register st_data_t key, st_data_t value)
+ {
+     unsigned int hash_val, bin_pos;
+     register st_table_entry *ptr;
+@@ -314,10 +305,7 @@ st_insert(table, key, value)
+ }
+ 
+ void
+-st_add_direct(table, key, value)
+-    st_table *table;
+-    st_data_t key;
+-    st_data_t value;
++st_add_direct(st_table *table, st_data_t key, st_data_t value)
+ {
+     unsigned int hash_val, bin_pos;
+ 
+@@ -327,8 +315,7 @@ st_add_direct(table, key, value)
+ }
+ 
+ static void
+-rehash(table)
+-    register st_table *table;
++rehash(register st_table *table)
+ {
+     register st_table_entry *ptr, *next, **new_bins;
+     int i, old_num_bins = table->num_bins, new_num_bins;
+@@ -353,8 +340,7 @@ rehash(table)
+ }
+ 
+ st_table*
+-st_copy(old_table)
+-    st_table *old_table;
++st_copy(st_table *old_table)
+ {
+     st_table *new_table;
+     st_table_entry *ptr, *entry;
+@@ -394,10 +380,7 @@ st_copy(old_table)
+ }
+ 
+ int
+-st_delete(table, key, value)
+-    register st_table *table;
+-    register st_data_t *key;
+-    st_data_t *value;
++st_delete(register st_table *table, register st_data_t *key, st_data_t *value)
+ {
+     unsigned int hash_val;
+     st_table_entry *tmp;
+@@ -436,11 +419,7 @@ st_delete(table, key, value)
+ }
+ 
+ int
+-st_delete_safe(table, key, value, never)
+-    register st_table *table;
+-    register st_data_t *key;
+-    st_data_t *value;
+-    st_data_t never;
++st_delete_safe(register st_table *table, register st_data_t *key, st_data_t *value, st_data_t never)
+ {
+     unsigned int hash_val;
+     register st_table_entry *ptr;
+@@ -467,17 +446,14 @@ st_delete_safe(table, key, value, never)
+ }
+ 
+ static int
+-delete_never(key, value, never)
+-    st_data_t key, value, never;
++delete_never(st_data_t key, st_data_t value, st_data_t never)
+ {
+     if (value == never) return ST_DELETE;
+     return ST_CONTINUE;
+ }
+ 
+ void
+-st_cleanup_safe(table, never)
+-    st_table *table;
+-    st_data_t never;
++st_cleanup_safe(st_table *table, st_data_t never)
+ {
+     int num_entries = table->num_entries;
+ 
+@@ -486,10 +462,7 @@ st_cleanup_safe(table, never)
+ }
+ 
+ int
+-st_foreach(table, func, arg)
+-    st_table *table;
+-    int (*func)();
+-    st_data_t arg;
++st_foreach(st_table *table, st_foreach_func func, st_data_t arg)
+ {
+     st_table_entry *ptr, *last, *tmp;
+     enum st_retval retval;
+@@ -536,9 +509,9 @@ st_foreach(table, func, arg)
+ }
+ 
+ static int
+-strhash(string)
+-    register const char *string;
++strhash(st_data_t string_arg)
+ {
++    register const char *string = (const char *)string_arg;
+     register int c;
+ 
+ #ifdef HASH_ELFHASH
+@@ -575,15 +548,13 @@ strhash(string)
+ }
+ 
+ static int
+-numcmp(x, y)
+-    long x, y;
++numcmp(st_data_t x, st_data_t y)
+ {
+     return x != y;
+ }
+ 
+ static int
+-numhash(n)
+-    long n;
++numhash(st_data_t n)
+ {
+     return n;
+ }
+diff --git a/ext/mbstring/oniguruma/st.h b/ext/mbstring/oniguruma/st.h
+index da65e7fe..476fb152 100644
+--- a/ext/mbstring/oniguruma/st.h
++++ b/ext/mbstring/oniguruma/st.h
+@@ -11,9 +11,13 @@ typedef unsigned long st_data_t;
+ 
+ typedef struct st_table st_table;
+ 
++typedef int (*st_compare_func)(st_data_t, st_data_t);
++typedef int (*st_hash_func)(st_data_t);
++typedef int (*st_foreach_func)(st_data_t, st_data_t, st_data_t);
++
+ struct st_hash_type {
+-    int (*compare)();
+-    int (*hash)();
++    st_compare_func compare;
++    st_hash_func hash;
+ };
+ 
+ struct st_table {
+@@ -48,14 +52,14 @@ int st_delete _((st_table *, st_data_t *, st_data_t *));
+ int st_delete_safe _((st_table *, st_data_t *, st_data_t *, st_data_t));
+ int st_insert _((st_table *, st_data_t, st_data_t));
+ int st_lookup _((st_table *, st_data_t, st_data_t *));
+-int st_foreach _((st_table *, int (*)(ANYARGS), st_data_t));
++int st_foreach _((st_table *, st_foreach_func, st_data_t));
+ void st_add_direct _((st_table *, st_data_t, st_data_t));
+ void st_free_table _((st_table *));
+ void st_cleanup_safe _((st_table *, st_data_t));
+ st_table *st_copy _((st_table *));
+ 
+-#define ST_NUMCMP	((int (*)()) 0)
+-#define ST_NUMHASH	((int (*)()) -2)
++#define ST_NUMCMP	((st_compare_func) 0)
++#define ST_NUMHASH	((st_hash_func) -2)
+ 
+ #define st_numcmp	ST_NUMCMP
+ #define st_numhash	ST_NUMHASH
+diff --git a/ext/session/mod_files.c b/ext/session/mod_files.c
+index 13b100d3..895a674c 100644
+--- a/ext/session/mod_files.c
++++ b/ext/session/mod_files.c
+@@ -214,8 +214,12 @@ static void ps_files_open(ps_files *data, const char *key TSRMLS_DC)
+ static int ps_files_cleanup_dir(const char *dirname, int maxlifetime TSRMLS_DC)
+ {
+ 	DIR *dir;
++#if defined(__linux__) && defined(__GLIBC__)
++	struct dirent *entry;
++#else
+ 	char dentry[sizeof(struct dirent) + MAXPATHLEN];
+ 	struct dirent *entry = (struct dirent *) &dentry;
++#endif
+ 	struct stat sbuf;
+ 	char buf[MAXPATHLEN];
+ 	time_t now;
+diff --git a/ext/standard/scanf.c b/ext/standard/scanf.c
+index d092bbcf..aa4fa75c 100644
+--- a/ext/standard/scanf.c
++++ b/ext/standard/scanf.c
+@@ -590,7 +590,7 @@ PHPAPI int php_sscanf_internal( char *string, char *format,
+ 	int  base = 0;
+ 	int  underflow = 0;
+ 	size_t width;
+-	long (*fn)() = NULL;
++	int use_unsigned = 0;
+ 	char *ch, sch;
+ 	int  flags;
+ 	char buf[64];	/* Temporary buffer to hold scanned number
+@@ -762,29 +762,29 @@ literal:
+ 			case 'D':
+ 				op = 'i';
+ 				base = 10;
+-				fn = (long (*)())strtol;
++				use_unsigned = 0;
+ 				break;
+ 			case 'i':
+ 				op = 'i';
+ 				base = 0;
+-				fn = (long (*)())strtol;
++				use_unsigned = 0;
+ 				break;
+ 			case 'o':
+ 				op = 'i';
+ 				base = 8;
+-				fn = (long (*)())strtol;
++				use_unsigned = 0;
+ 				break;
+ 			case 'x':
+ 			case 'X':
+ 				op = 'i';
+ 				base = 16;
+-				fn = (long (*)())strtol;
++				use_unsigned = 0;
+ 				break;
+ 			case 'u':
+ 				op = 'i';
+ 				base = 10;
+ 				flags |= SCAN_UNSIGNED;
+-				fn = (long (*)())strtoul;
++				use_unsigned = 1;
+ 				break;
+ 
+ 			case 'f':
+@@ -1060,7 +1060,7 @@ addToInt:
+ 				 */
+ 				if (!(flags & SCAN_SUPPRESS)) {
+ 					*end = '\0';
+-					value = (long) (*fn)(buf, NULL, base);
++					value = use_unsigned ? (long) strtoul(buf, NULL, base) : strtol(buf, NULL, base);
+ 					if ((flags & SCAN_UNSIGNED) && (value < 0)) {
+ 						snprintf(buf, sizeof(buf), "%lu", value); /* INTL: ISO digit */
+ 						if (numVars && objIndex >= argCount) {
+diff --git a/ext/standard/sha1.c b/ext/standard/sha1.c
+index 67e5d520..24e50930 100644
+--- a/ext/standard/sha1.c
++++ b/ext/standard/sha1.c
+@@ -257,9 +257,7 @@ PHPAPI void PHP_SHA1Final(unsigned char digest[20], PHP_SHA1_CTX * context)
+ /* {{{ SHA1Transform
+  * SHA1 basic transformation. Transforms state based on block.
+  */
+-static void SHA1Transform(state, block)
+-php_uint32 state[5];
+-const unsigned char block[64];
++static void SHA1Transform(php_uint32 state[5], const unsigned char block[64])
+ {
+ 	php_uint32 a = state[0], b = state[1], c = state[2];
+ 	php_uint32 d = state[3], e = state[4], x[16], tmp;
+@@ -369,10 +367,7 @@ const unsigned char block[64];
+    Encodes input (php_uint32) into output (unsigned char). Assumes len is
+    a multiple of 4.
+  */
+-static void SHA1Encode(output, input, len)
+-unsigned char *output;
+-php_uint32 *input;
+-unsigned int len;
++static void SHA1Encode(unsigned char *output, php_uint32 *input, unsigned int len)
+ {
+ 	unsigned int i, j;
+ 
+@@ -389,10 +384,7 @@ unsigned int len;
+    Decodes input (unsigned char) into output (php_uint32). Assumes len is
+    a multiple of 4.
+  */
+-static void SHA1Decode(output, input, len)
+-php_uint32 *output;
+-const unsigned char *input;
+-unsigned int len;
++static void SHA1Decode(php_uint32 *output, const unsigned char *input, unsigned int len)
+ {
+ 	unsigned int i, j;
+ 
+diff --git a/main/streams/plain_wrapper.c b/main/streams/plain_wrapper.c
+index 76351d57..57690120 100644
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -825,9 +825,13 @@ PHPAPI php_stream_ops	php_stream_stdio_ops = {
+ static size_t php_plain_files_dirstream_read(php_stream *stream, char *buf, size_t count TSRMLS_DC)
+ {
+ 	DIR *dir = (DIR*)stream->abstract;
++#if defined(__linux__) && defined(__GLIBC__)
++	struct dirent *result;
++#else
+ 	/* avoid libc5 readdir problems */
+ 	char entry[sizeof(struct dirent)+MAXPATHLEN];
+ 	struct dirent *result = (struct dirent *)&entry;
++#endif
+ 	php_stream_dirent *ent = (php_stream_dirent*)buf;
+ 
+ 	/* avoid problems if someone mis-uses the stream */

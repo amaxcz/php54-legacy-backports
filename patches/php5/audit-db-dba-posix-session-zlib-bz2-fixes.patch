@@ -1,0 +1,161 @@
+Description: Fix resource leaks, NULL-derefs, buffer invariants, and integer bugs in dba/pdo/session/mbstring/zlib/bz2
+ - ext/dba/dba_tcadb.c: call tcadbdel() in DBA_CLOSE_FUNC(tcadb).
+ - ext/dba/dba_ndbm.c: return FAILURE if dbm_open() returns NULL.
+ - ext/pdo_mysql/mysql_statement.c: close S->stmt before clearing on error
+   2057; release stream resource and handle empty streams in PDO_PARAM_LOB.
+ - ext/pdo_sqlite/sqlite_statement.c: release stream resource and handle
+   empty streams in PDO_PARAM_LOB.
+ - ext/session/mod_files.c: check sbuf.st_size bounds before int cast and
+   NUL-terminate the read buffer.
+ - ext/mbstring/mbstring.c: initialize tmp zval type to IS_ARRAY in
+   mb_parse_str().
+ - ext/zlib/zlib.c: restore ctx->buffer.free on PHP_OUTPUT_HANDLER_CLEAN.
+ - ext/bz2/bz2.c: continue BZ2_bzDecompress while output buffer fills and
+   compute 64-bit total_out accurately.
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/dba/dba_tcadb.c
++++ b/ext/dba/dba_tcadb.c
+@@ -83,6 +83,7 @@
+ 	TCADB_DATA;
+ 
+ 	tcadbclose(dba->tcadb);
++	tcadbdel(dba->tcadb);
+ 	pefree(dba, info->flags & DBA_PERSISTENT);
+ }
+ 
+--- a/ext/dba/dba_ndbm.c
++++ b/ext/dba/dba_ndbm.c
+@@ -64,10 +64,12 @@
+ 	}
+ 
+ 	dbf = dbm_open(info->path, gmode, filemode);
+-	
++	if (!dbf) {
++		return FAILURE;
++	}
++
+ 	pinfo->dbf = dbf;
+ 	return SUCCESS;
+-}
+ 
+ DBA_CLOSE_FUNC(ndbm)
+ {
+--- a/ext/pdo_mysql/mysql_statement.c
++++ b/ext/pdo_mysql/mysql_statement.c
+@@ -180,6 +180,7 @@
+ 		pdo_mysql_error_stmt(stmt);
+ 		if (mysql_stmt_errno(S->stmt) == 2057) {
+ 			/* CR_NEW_STMT_METADATA makes the statement unusable */
++			mysql_stmt_close(S->stmt);
+ 			S->stmt = NULL;
+ 		}
+ 		PDO_DBG_RETURN(0);
+@@ -518,10 +519,15 @@
+ 							php_stream *stm;
+ 							php_stream_from_zval_no_verify(stm, &param->parameter);
+ 							if (stm) {
++								char *lob_buf = NULL;
++								size_t lob_len = php_stream_copy_to_mem(stm, &lob_buf, PHP_STREAM_COPY_ALL, 0);
+ 								SEPARATE_ZVAL_IF_NOT_REF(&param->parameter);
+-								Z_TYPE_P(param->parameter) = IS_STRING;
+-								Z_STRLEN_P(param->parameter) = php_stream_copy_to_mem(stm,
+-									&Z_STRVAL_P(param->parameter), PHP_STREAM_COPY_ALL, 0);
++								zval_dtor(param->parameter);
++								if (lob_buf) {
++									ZVAL_STRINGL(param->parameter, lob_buf, (int)lob_len, 0);
++								} else {
++									ZVAL_EMPTY_STRING(param->parameter);
++								}
+ 							} else {
+ 								pdo_raise_impl_error(stmt->dbh, stmt, "HY105", "Expected a stream resource" TSRMLS_CC);
+ 								return 0;
+--- a/ext/pdo_sqlite/sqlite_statement.c
++++ b/ext/pdo_sqlite/sqlite_statement.c
+@@ -130,10 +130,15 @@
+ 							php_stream *stm;
+ 							php_stream_from_zval_no_verify(stm, &param->parameter);
+ 							if (stm) {
++								char *lob_buf = NULL;
++								size_t lob_len = php_stream_copy_to_mem(stm, &lob_buf, PHP_STREAM_COPY_ALL, 0);
+ 								SEPARATE_ZVAL(&param->parameter);
+-								Z_TYPE_P(param->parameter) = IS_STRING;
+-								Z_STRLEN_P(param->parameter) = php_stream_copy_to_mem(stm,
+-									&Z_STRVAL_P(param->parameter), PHP_STREAM_COPY_ALL, 0);
++								zval_dtor(param->parameter);
++								if (lob_buf) {
++									ZVAL_STRINGL(param->parameter, lob_buf, (int)lob_len, 0);
++								} else {
++									ZVAL_EMPTY_STRING(param->parameter);
++								}
+ 							} else {
+ 								pdo_raise_impl_error(stmt->dbh, stmt, "HY105", "Expected a stream resource" TSRMLS_CC);
+ 								return 0;
+--- a/ext/session/mod_files.c
++++ b/ext/session/mod_files.c
+@@ -370,14 +370,18 @@
+ 		return FAILURE;
+ 	}
+ 
+-	data->st_size = *vallen = sbuf.st_size;
++	if (sbuf.st_size < 0 || sbuf.st_size > INT_MAX - 1) {
++		return FAILURE;
++	}
++	data->st_size = *vallen = (int)sbuf.st_size;
+ 
+ 	if (sbuf.st_size == 0) {
+ 		*val = STR_EMPTY_ALLOC();
+ 		return SUCCESS;
+ 	}
+ 
+-	*val = emalloc(sbuf.st_size);
++	*val = emalloc(sbuf.st_size + 1);
++	(*val)[sbuf.st_size] = '\0';
+ 
+ #if defined(HAVE_PREAD)
+ 	n = pread(data->fd, *val, sbuf.st_size, 0);
+--- a/ext/mbstring/mbstring.c
++++ b/ext/mbstring/mbstring.c
+@@ -2085,9 +2085,11 @@
+ 		detected = _php_mb_encoding_handler_ex(&info, track_vars_array, encstr TSRMLS_CC);
+ 	} else {
+ 		zval tmp;
++		INIT_ZVAL(tmp);
+ 		if (!EG(active_symbol_table)) {
+ 			zend_rebuild_symbol_table(TSRMLS_C);
+ 		}
++		Z_TYPE(tmp) = IS_ARRAY;
+ 		Z_ARRVAL(tmp) = EG(active_symbol_table);		
+ 		detected = _php_mb_encoding_handler_ex(&info, &tmp, encstr TSRMLS_CC);		
+ 	}
+--- a/ext/zlib/zlib.c
++++ b/ext/zlib/zlib.c
+@@ -121,6 +121,7 @@
+ 			if (Z_OK != deflateInit2(&ctx->Z, ZLIBG(output_compression_level), Z_DEFLATED, ZLIBG(compression_coding), MAX_MEM_LEVEL, Z_DEFAULT_STRATEGY)) {
+ 				return FAILURE;
+ 			}
++			ctx->buffer.free += ctx->buffer.used;
+ 			ctx->buffer.used = 0;
+ 		}
+ 	} else {
+--- a/ext/bz2/bz2.c
++++ b/ext/bz2/bz2.c
+@@ -605,10 +605,14 @@
+ 	bzs.avail_out = source_len * 2;
+ 	bzs.next_out = dest = emalloc(bzs.avail_out + 1);
+ 	
+-	while ((error = BZ2_bzDecompress(&bzs)) == BZ_OK && bzs.avail_in > 0) {
++	while ((error = BZ2_bzDecompress(&bzs)) == BZ_OK && (bzs.avail_in > 0 || bzs.avail_out == 0)) {
+ 		/* compression is better then 2:1, need to allocate more memory */
+ 		bzs.avail_out = source_len;
+-		size = (bzs.total_out_hi32 * (unsigned int) -1) + bzs.total_out_lo32;
++#if SIZEOF_SIZE_T >= 8
++		size = (((size_t)bzs.total_out_hi32) << 32) | (size_t)bzs.total_out_lo32;
++#else
++		size = bzs.total_out_lo32;
++#endif
+ 		dest = safe_erealloc(dest, 1, bzs.avail_out+1, (size_t) size );
+ 		bzs.next_out = dest + size;
+ 	}

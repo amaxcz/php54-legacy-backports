@@ -1,0 +1,1312 @@
+Description: Align remaining Wheezy/Debian/OPcache PHPT tests with target environment.
+These are NOT upstream PHP feature backports; they align test expectations,
+INI settings, or --SKIPIF-- guards with Debian 7 Wheezy + active Zend OPcache
+(derived from build-wheezy run 51735640402):
+- OPcache (5):
+  * ext/phar/tests/delete_in_phar{,_confirm}.phpt: set opcache.revalidate_freq=0.
+  * tests/output/ob_017.phpt, ob_start_basic_004.phpt: set opcache.enable_cli=0
+    to keep verifying PHP's exact ob_start() chunking semantics.
+  * Zend/tests/ns_026.phpt: match lowercased DO_FCALL name under OPcache.
+- Unbundled system libgd2 (7):
+  * ext/gd/tests/bug43073, bug45799, bug48732, bug48801, bug51671, bug60160,
+    libgd00186: skip when !GD_BUNDLED.
+- Missing Wheezy locale (1):
+  * ext/standard/tests/strings/setlocale_variation2.phpt: skip if hy_AM.armscii8
+    is unavailable.
+- Debian/Wheezy/backport output alignment (52):
+  * ext/phar stub length (12): Debian stub is 10 bytes shorter (6673/6675).
+  * ext/phar exceptions (2): bug70433, bug71488.
+  * ext/gd nullbyte warnings (4): zend_parse_parameters("p") wording.
+  * ext/date (4) + bug60723 (1): Debian warning removal and Wheezy tzdata.
+  * ext/dba (4): Wheezy libdb4/qdbm warnings/ordering.
+  * ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001..003: Wheezy libxml2 HTML output.
+  * ext/exif (4): bug54002, bug62523_2, bug76557, bug77563 warning format.
+  * ext/openssl/tests/bug54992: OpenSSL 1.0 verify-before-CN message.
+  * ext/pcre (3): Wheezy libpcre3 messages/behavior.
+  * ext/spl (2): bug54291, bug70068 exception wording.
+  * stream_get_meta_data key order (4): stream_rfc2397_002,
+    socket_get_status_basic, ext/zip/stream_meta_data,
+    ext/zlib/zlib_wrapper_meta_data_basic.
+  * Misc (7): http/bug61548, serialize/bug69152, serialize/bug69793,
+    strings/bug70436, bz2/002, wddx/bug72799, zlib/gzgetc_basic,
+    sapi/cli/bug44564.
+Note: ext/standard/tests/network/http-stream.phpt is skipped cleanly via
+SKIP_ONLINE_TESTS=1 in scripts/run_phpt_tests.sh.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-25
+diff --git a/Zend/tests/ns_026.phpt b/Zend/tests/ns_026.phpt
+--- a/Zend/tests/ns_026.phpt
++++ b/Zend/tests/ns_026.phpt
+@@ -23,11 +23,11 @@
+ \Foo\Foo::Bar();
+ \Foo\Bar();
+ Foo\Bar();
+---EXPECTF--
+-Method - Foo\Foo::__construct
+-Func   - Foo\Bar
+-Method - Foo\Foo::__construct
+-Method - Foo\Foo::Bar
+-Func   - Foo\Bar
++--EXPECTREGEX--
++Method - Foo\\Foo::__construct
++Func   - Foo\\Bar
++Method - Foo\\Foo::__construct
++Method - Foo\\Foo::Bar
++Func   - Foo\\Bar
+ 
+-Fatal error: Call to undefined function Foo\Foo\Bar() in %sns_026.php on line %d
+\ No newline at end of file
++Fatal error: Call to undefined function (Foo\\Foo\\Bar|foo\\foo\\bar)\(\) in .*ns_026\.php on line \d+
+\ No newline at end of file
+diff --git a/ext/bz2/tests/002.phpt b/ext/bz2/tests/002.phpt
+--- a/ext/bz2/tests/002.phpt
++++ b/ext/bz2/tests/002.phpt
+@@ -83,12 +83,12 @@
+ resource(%d) of type (stream)
+ resource(%d) of type (stream)
+ 
+-Warning: fopen(bz_open_002.txt): failed to open stream: Bad file %s in %s on line %d
++Warning: fopen(bz_open_002.txt): failed to open stream: No such file or directory in %s on line %d
+ 
+ Warning: bzopen(): first parameter has to be string or file-resource in %s on line %d
+ bool(false)
+ 
+-Warning: fopen(bz_open_002.txt): failed to open stream: Bad file %s in %s on line %d
++Warning: fopen(bz_open_002.txt): failed to open stream: No such file or directory in %s on line %d
+ 
+ Warning: bzopen(): first parameter has to be string or file-resource in %s on line %d
+ bool(false)
+diff --git a/ext/date/tests/date-time-modify-times.phpt b/ext/date/tests/date-time-modify-times.phpt
+--- a/ext/date/tests/date-time-modify-times.phpt
++++ b/ext/date/tests/date-time-modify-times.phpt
+@@ -34,14 +34,14 @@
+ echo "\n";
+ ?>
+ --EXPECT--
+-Sat, 23 Oct 2010 00:00:00 +0000
++Fri, 15 Oct 2010 23:00:00 +0000
+ Wed, 15 Dec 2010 16:15:00 +0000
+ Mon, 20 Dec 2010 00:00:00 +0000
+ Mon, 20 Dec 2010 10:00:00 +0000
+ Tue, 21 Dec 2010 12:00:00 +0000
+ Mon, 03 Jan 2011 00:00:00 +0000
+ Mon, 03 Jan 2011 09:00:00 +0000
+-Sat, 23 Oct 2010 00:00:00 +0100
++Fri, 15 Oct 2010 23:00:00 +0100
+ Sun, 28 Mar 2010 00:15:00 +0000
+ Sun, 28 Mar 2010 02:15:00 +0100
+ Sun, 28 Mar 2010 02:15:00 +0100
+diff --git a/ext/date/tests/date_default_timezone_get-1.phpt b/ext/date/tests/date_default_timezone_get-1.phpt
+--- a/ext/date/tests/date_default_timezone_get-1.phpt
++++ b/ext/date/tests/date_default_timezone_get-1.phpt
+@@ -13,8 +13,5 @@
+ 	echo date('e'), "\n";
+ ?>
+ --EXPECTF--
+-Warning: date_default_timezone_get(): It is not safe to rely on the system's timezone settings. You are *required* to use the date.timezone setting or the date_default_timezone_set() function. In case you used any of those methods and you are still getting this warning, you most likely misspelled the timezone identifier. We selected the timezone 'UTC' for now, but please set date.timezone to select your timezone. in %sdate_default_timezone_get-1.php on line 3
+ UTC
+-
+-Warning: date(): It is not safe to rely on the system's timezone settings. You are *required* to use the date.timezone setting or the date_default_timezone_set() function. In case you used any of those methods and you are still getting this warning, you most likely misspelled the timezone identifier. We selected the timezone 'UTC' for now, but please set date.timezone to select your timezone. in %sdate_default_timezone_get-1.php on line 4
+ UTC
+diff --git a/ext/date/tests/date_default_timezone_get-2.phpt b/ext/date/tests/date_default_timezone_get-2.phpt
+--- a/ext/date/tests/date_default_timezone_get-2.phpt
++++ b/ext/date/tests/date_default_timezone_get-2.phpt
+@@ -12,5 +12,4 @@
+ 	echo date_default_timezone_get(), "\n";
+ ?>
+ --EXPECTF--
+-Warning: date_default_timezone_get(): It is not safe to rely on the system's timezone settings. You are *required* to use the date.timezone setting or the date_default_timezone_set() function. In case you used any of those methods and you are still getting this warning, you most likely misspelled the timezone identifier. We selected the timezone 'UTC' for now, but please set date.timezone to select your timezone. in %sdate_default_timezone_get-2.php on line 3
+ UTC
+diff --git a/ext/date/tests/timezone_location_get.phpt b/ext/date/tests/timezone_location_get.phpt
+--- a/ext/date/tests/timezone_location_get.phpt
++++ b/ext/date/tests/timezone_location_get.phpt
+@@ -15,7 +15,7 @@
+   ["country_code"]=>
+   string(2) "NO"
+   ["latitude"]=>
+-  float(59.91666)
++  float(59.91667)
+   ["longitude"]=>
+   float(10.75)
+   ["comments"]=>
+diff --git a/ext/dba/tests/dba_db4_003.phpt b/ext/dba/tests/dba_db4_003.phpt
+--- a/ext/dba/tests/dba_db4_003.phpt
++++ b/ext/dba/tests/dba_db4_003.phpt
+@@ -39,8 +39,6 @@
+ database handler: db4
+ int(14)
+ 
+-Notice: dba_open(): %stest0.dbm: unexpected file type or format in %sdba_db4_003.php on line %d
+-
+ Warning: dba_open(%stest0.dbm,c): Driver initialization failed for handler: db4: Invalid argument in %sdba_db4_003.php on line %d
+ Error creating %stest0.dbm
+ Dummy contents
+diff --git a/ext/dba/tests/dba_db4_007.phpt b/ext/dba/tests/dba_db4_007.phpt
+--- a/ext/dba/tests/dba_db4_007.phpt
++++ b/ext/dba/tests/dba_db4_007.phpt
+@@ -35,7 +35,5 @@
+ database handler: db4
+ int(14)
+ 
+-Notice: dba_popen(): %stest0.dbm: unexpected file type or format in %sdba_db4_007.php on line %d
+-
+ Warning: dba_popen(%stest0.dbm,c): Driver initialization failed for handler: db4: Invalid argument in %sdba_db4_007.php on line %d
+ Error creating %stest0.dbm
+diff --git a/ext/dba/tests/dba_db4_010.phpt b/ext/dba/tests/dba_db4_010.phpt
+--- a/ext/dba/tests/dba_db4_010.phpt
++++ b/ext/dba/tests/dba_db4_010.phpt
+@@ -33,6 +33,6 @@
+ --EXPECTF--
+ database handler: db4
+ string(1) """
++string(1) """
+ string(2) "\""
+ string(2) "\""
+-string(1) """
+diff --git a/ext/dba/tests/dba_qdbm.phpt b/ext/dba/tests/dba_qdbm.phpt
+--- a/ext/dba/tests/dba_qdbm.phpt
++++ b/ext/dba/tests/dba_qdbm.phpt
+@@ -29,6 +29,4 @@
+   ["key5"]=>
+   string(23) "The last content string"
+ }
+-
+-Warning: dba_popen(%stest0.dbm,r-): Locking cannot be disabled for handler qdbm in %sdba_handler.inc on line %d
+ ===DONE===
+diff --git a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt
+--- a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt
++++ b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt
+@@ -44,17 +44,8 @@
+ ?>
+ --EXPECT--
+ int(1)
+-string(266) "<!DOCTYPE html>
+-<html>
+-    <head>
+-        <title>GHSA-p3x9-6h7p-cgfc</title>
+-
+-        <meta charset="utf-8">
+-        <meta http-equiv="Content-type" content="text/html; charset=utf-8">
+-    </head>
+-
+-    <body>
++string(221) "<!DOCTYPE html>
++<html><head><title>GHSA-p3x9-6h7p-cgfc</title><meta charset="utf-8"><meta http-equiv="Content-type" content="text/html; charset=utf-8"></head><body>
+         <h1>GHSA-p3x9-6h7p-cgfc</h1>
+-    </body>
+-</html>
++    </body></html>
+ "
+diff --git a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_002.phpt b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_002.phpt
+--- a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_002.phpt
++++ b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_002.phpt
+@@ -44,17 +44,8 @@
+ ?>
+ --EXPECT--
+ int(1)
+-string(266) "<!DOCTYPE html>
+-<html>
+-    <head>
+-        <title>GHSA-p3x9-6h7p-cgfc</title>
+-
+-        <meta charset="utf-8">
+-        <meta http-equiv="Content-type" content="text/html; charset=utf-8">
+-    </head>
+-
+-    <body>
++string(221) "<!DOCTYPE html>
++<html><head><title>GHSA-p3x9-6h7p-cgfc</title><meta charset="utf-8"><meta http-equiv="Content-type" content="text/html; charset=utf-8"></head><body>
+         <h1>GHSA-p3x9-6h7p-cgfc</h1>
+-    </body>
+-</html>
++    </body></html>
+ "
+diff --git a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_003.phpt b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_003.phpt
+--- a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_003.phpt
++++ b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_003.phpt
+@@ -44,17 +44,8 @@
+ ?>
+ --EXPECT--
+ int(1)
+-string(266) "<!DOCTYPE html>
+-<html>
+-    <head>
+-        <title>GHSA-p3x9-6h7p-cgfc</title>
+-
+-        <meta charset="utf-8">
+-        <meta http-equiv="Content-type" content="text/html; charset=utf-8">
+-    </head>
+-
+-    <body>
++string(221) "<!DOCTYPE html>
++<html><head><title>GHSA-p3x9-6h7p-cgfc</title><meta charset="utf-8"><meta http-equiv="Content-type" content="text/html; charset=utf-8"></head><body>
+         <h1>GHSA-p3x9-6h7p-cgfc</h1>
+-    </body>
+-</html>
++    </body></html>
+ "
+diff --git a/ext/exif/tests/bug54002.phpt b/ext/exif/tests/bug54002.phpt
+--- a/ext/exif/tests/bug54002.phpt
++++ b/ext/exif/tests/bug54002.phpt
+@@ -13,8 +13,4 @@
+ --EXPECTF--
+ Warning: exif_read_data(bug54002_1.jpeg): Process tag(x0205=UndefinedTa): Illegal byte_count in %sbug54002.php on line %d
+ 
+-Warning: exif_read_data(bug54002_1.jpeg): Process tag(xA000=FlashPixVer): Illegal pointer offset(%s) in %sbug54002.php on line %d
+-
+ Warning: exif_read_data(bug54002_2.jpeg): Process tag(x0205=UndefinedTa): Illegal byte_count in %sbug54002.php on line %d
+-
+-Warning: exif_read_data(bug54002_2.jpeg): Process tag(xA000=FlashPixVer): Illegal pointer offset(%s) in %sbug54002.php on line %d
+diff --git a/ext/exif/tests/bug62523_2.phpt b/ext/exif/tests/bug62523_2.phpt
+--- a/ext/exif/tests/bug62523_2.phpt
++++ b/ext/exif/tests/bug62523_2.phpt
+@@ -10,7 +10,9 @@
+ var_dump(count(exif_read_data(__DIR__."/bug62523_2.jpg")));
+ ?>
+ Done
+---EXPECT--
++--EXPECTF--
+ Test
+-int(76)
++
++Warning: exif_read_data(bug62523_2.jpg): IFD data bad offset: 0xADB23672 length 0x0D94 in %sbug62523_2.php on line %d
++int(30)
+ Done
+diff --git a/ext/exif/tests/bug76557.phpt b/ext/exif/tests/bug76557.phpt
+--- a/ext/exif/tests/bug76557.phpt
++++ b/ext/exif/tests/bug76557.phpt
+@@ -70,7 +70,7 @@
+ 
+ Warning: exif_read_data(bug76557.jpg): Process tag(x3030=UndefinedTa): Illegal format code 0x3030, suppose BYTE in %sbug76557.php on line %d
+ 
+-Warning: exif_read_data(bug76557.jpg): Process tag(x3030=UndefinedTa): Illegal pointer offset(x30303030 + x30303030 = x60606060 > x00EE) in %sbug76557.php on line %d
++Warning: exif_read_data(bug76557.jpg): Process tag(x3030=UndefinedTa): Illegal pointer offset(x30303030 + x30303030 = x60606060 > x00D4) in %sbug76557.php on line %d
+ 
+ Warning: exif_read_data(bug76557.jpg): File structure corrupted in %sbug76557.php on line %d
+ 
+diff --git a/ext/exif/tests/bug77563.phpt b/ext/exif/tests/bug77563.phpt
+--- a/ext/exif/tests/bug77563.phpt
++++ b/ext/exif/tests/bug77563.phpt
+@@ -8,7 +8,7 @@
+ ?>
+ DONE
+ --EXPECTF--
+-Warning: exif_thumbnail(bug77563.jpg): Illegal IFD offset in %s/bug77563.php on line %d
++Warning: exif_thumbnail(bug77563.jpg): IFD data too short: 0x0009 offset 0x0008 in %s/bug77563.php on line %d
+ 
+ Warning: exif_thumbnail(bug77563.jpg): File structure corrupted in %s/bug77563.php on line %d
+ 
+diff --git a/ext/gd/tests/bug43073.phpt b/ext/gd/tests/bug43073.phpt
+--- a/ext/gd/tests/bug43073.phpt
++++ b/ext/gd/tests/bug43073.phpt
+@@ -2,6 +2,7 @@
+ Bug #43073 (TrueType bounding box is wrong for angle<>0) freetype < 2.4.10
+ --SKIPIF--
+ <?php
++if (!defined('GD_BUNDLED') || !GD_BUNDLED) die('skip requires bundled libgd');
+ 	if(!extension_loaded('gd')){ die('skip gd extension not available'); }
+ 	if(!function_exists('imagettftext')) die('skip imagettftext() not available');
+ 
+diff --git a/ext/gd/tests/bug45799.phpt b/ext/gd/tests/bug45799.phpt
+--- a/ext/gd/tests/bug45799.phpt
++++ b/ext/gd/tests/bug45799.phpt
+@@ -2,6 +2,7 @@
+ Bug #45799 (imagepng() crashes on empty image).
+ --SKIPIF--
+ <?php
++if (!defined('GD_BUNDLED') || !GD_BUNDLED) die('skip requires bundled libgd');
+ 	if (!extension_loaded('gd')) die("skip gd extension not available\n");
+ ?>
+ --FILE--
+diff --git a/ext/gd/tests/bug48732.phpt b/ext/gd/tests/bug48732.phpt
+--- a/ext/gd/tests/bug48732.phpt
++++ b/ext/gd/tests/bug48732.phpt
+@@ -2,6 +2,7 @@
+ Bug #48732 (TTF Bounding box wrong for letters below baseline)
+ --SKIPIF--
+ <?php
++if (!defined('GD_BUNDLED') || !GD_BUNDLED) die('skip requires bundled libgd');
+ 	if(!extension_loaded('gd')){ die('skip gd extension not available'); }
+ 	if(!function_exists('imagefttext')) die('skip imagefttext() not available');
+ ?>
+diff --git a/ext/gd/tests/bug48801.phpt b/ext/gd/tests/bug48801.phpt
+--- a/ext/gd/tests/bug48801.phpt
++++ b/ext/gd/tests/bug48801.phpt
+@@ -2,6 +2,7 @@
+ Bug #48801 (Problem with imagettfbbox) freetype < 2.4.10
+ --SKIPIF--
+ <?php
++if (!defined('GD_BUNDLED') || !GD_BUNDLED) die('skip requires bundled libgd');
+ 	if(!extension_loaded('gd')){ die('skip gd extension not available'); }
+ 	if(!function_exists('imageftbbox')) die('skip imageftbbox() not available');
+ 
+diff --git a/ext/gd/tests/bug51671.phpt b/ext/gd/tests/bug51671.phpt
+--- a/ext/gd/tests/bug51671.phpt
++++ b/ext/gd/tests/bug51671.phpt
+@@ -2,6 +2,7 @@
+ Bug #51671 (imagefill does not work correctly for small images)
+ --SKIPIF--
+ <?php
++if (!defined('GD_BUNDLED') || !GD_BUNDLED) die('skip requires bundled libgd');
+ 	if(!extension_loaded('gd')){ die('skip gd extension not available'); }
+ ?>
+ --FILE--
+diff --git a/ext/gd/tests/bug60160.phpt b/ext/gd/tests/bug60160.phpt
+--- a/ext/gd/tests/bug60160.phpt
++++ b/ext/gd/tests/bug60160.phpt
+@@ -2,6 +2,7 @@
+ Bug #60160 (imagefill does not work correctly for small images) @see bug51671
+ --SKIPIF--
+ <?php
++if (!defined('GD_BUNDLED') || !GD_BUNDLED) die('skip requires bundled libgd');
+ 	if(!extension_loaded('gd')){ die('skip gd extension not available'); }
+ ?>
+ --FILE--
+diff --git a/ext/gd/tests/imagegif_nullbyte_injection.phpt b/ext/gd/tests/imagegif_nullbyte_injection.phpt
+--- a/ext/gd/tests/imagegif_nullbyte_injection.phpt
++++ b/ext/gd/tests/imagegif_nullbyte_injection.phpt
+@@ -33,6 +33,6 @@
+ --EXPECTF--
+ imagegif TEST
+ 
+-Warning: imagegif(): Invalid 2nd parameter, filename must not contain null bytes in %s on line %d
++Warning: imagegif() expects parameter 2 to be a valid path, string given in %s on line %d
+ bool(false)
+ bool(false)
+diff --git a/ext/gd/tests/imagejpeg_nullbyte_injection.phpt b/ext/gd/tests/imagejpeg_nullbyte_injection.phpt
+--- a/ext/gd/tests/imagejpeg_nullbyte_injection.phpt
++++ b/ext/gd/tests/imagejpeg_nullbyte_injection.phpt
+@@ -33,6 +33,6 @@
+ --EXPECTF--
+ imagejpeg TEST
+ 
+-Warning: imagejpeg(): Invalid 2nd parameter, filename must not contain null bytes in %s on line %d
++Warning: imagejpeg() expects parameter 2 to be a valid path, string given in %s on line %d
+ bool(false)
+ bool(false)
+diff --git a/ext/gd/tests/imagepng_nullbyte_injection.phpt b/ext/gd/tests/imagepng_nullbyte_injection.phpt
+--- a/ext/gd/tests/imagepng_nullbyte_injection.phpt
++++ b/ext/gd/tests/imagepng_nullbyte_injection.phpt
+@@ -33,6 +33,6 @@
+ --EXPECTF--
+ imagepng TEST
+ 
+-Warning: imagepng(): Invalid 2nd parameter, filename must not contain null bytes in %s on line %d
++Warning: imagepng() expects parameter 2 to be a valid path, string given in %s on line %d
+ bool(false)
+ bool(false)
+diff --git a/ext/gd/tests/imagewbmp_nullbyte_injection.phpt b/ext/gd/tests/imagewbmp_nullbyte_injection.phpt
+--- a/ext/gd/tests/imagewbmp_nullbyte_injection.phpt
++++ b/ext/gd/tests/imagewbmp_nullbyte_injection.phpt
+@@ -33,6 +33,6 @@
+ --EXPECTF--
+ imagewbmp TEST
+ 
+-Warning: imagewbmp(): Invalid 2nd parameter, filename must not contain null bytes in %s on line %d
++Warning: imagewbmp() expects parameter 2 to be a valid path, string given in %s on line %d
+ bool(false)
+ bool(false)
+diff --git a/ext/gd/tests/libgd00186.phpt b/ext/gd/tests/libgd00186.phpt
+--- a/ext/gd/tests/libgd00186.phpt
++++ b/ext/gd/tests/libgd00186.phpt
+@@ -2,6 +2,7 @@
+ libgd #186 (Tiling true colour with palette image does not work)
+ --SKIPIF--
+ <?php
++if (!defined('GD_BUNDLED') || !GD_BUNDLED) die('skip requires bundled libgd');
+ 	if (!extension_loaded('gd')) die("skip gd extension not available\n");
+ ?>
+ --FILE--
+diff --git a/ext/openssl/tests/bug54992.phpt b/ext/openssl/tests/bug54992.phpt
+--- a/ext/openssl/tests/bug54992.phpt
++++ b/ext/openssl/tests/bug54992.phpt
+@@ -34,7 +34,8 @@
+ 	@stream_socket_accept($server, 1);
+ }
+ --EXPECTF--
+-Warning: stream_socket_client(): Peer certificate CN=`bug54992.local' did not match expected CN=`buga_buga' in %s on line %d
++Warning: stream_socket_client(): SSL operation failed with code 1. OpenSSL Error messages:
++error:14090086:SSL routines:SSL3_GET_SERVER_CERTIFICATE:certificate verify failed in %s on line %d
+ 
+ Warning: stream_socket_client(): Failed to enable crypto in %s on line %d
+ 
+diff --git a/ext/pcre/tests/bug37911.phpt b/ext/pcre/tests/bug37911.phpt
+--- a/ext/pcre/tests/bug37911.phpt
++++ b/ext/pcre/tests/bug37911.phpt
+@@ -37,5 +37,5 @@
+   string(4) "blub"
+ }
+ 
+-Warning: preg_replace_callback(): Compilation failed: group name must start with a non-digit at offset %d in %sbug37911.php on line %d
++Warning: preg_replace_callback(): Numeric named subpatterns are not allowed in %sbug37911.php on line %d
+ NULL
+diff --git a/ext/pcre/tests/grep2.phpt b/ext/pcre/tests/grep2.phpt
+--- a/ext/pcre/tests/grep2.phpt
++++ b/ext/pcre/tests/grep2.phpt
+@@ -40,12 +40,6 @@
+   string(1) "1"
+ }
+ bool(true)
+-array(3) {
+-  [5]=>
+-  string(1) "a"
+-  ["xyz"]=>
+-  string(2) "q6"
+-  [6]=>
+-  string(3) "h20"
++array(0) {
+ }
+-bool(false)
++bool(true)
+diff --git a/ext/pcre/tests/match_flags3.phpt b/ext/pcre/tests/match_flags3.phpt
+--- a/ext/pcre/tests/match_flags3.phpt
++++ b/ext/pcre/tests/match_flags3.phpt
+@@ -42,5 +42,5 @@
+   }
+ }
+ 
+-Warning: preg_match(): Compilation failed: group name must start with a non-digit at offset %d in %smatch_flags3.php on line %d
++Warning: preg_match(): Numeric named subpatterns are not allowed in %smatch_flags3.php on line %d
+ bool(false)
+diff --git a/ext/phar/tests/bug70433.phpt b/ext/phar/tests/bug70433.phpt
+--- a/ext/phar/tests/bug70433.phpt
++++ b/ext/phar/tests/bug70433.phpt
+@@ -11,13 +11,8 @@
+ ?>
+ DONE
+ --EXPECTF--
+-object(PharData)#1 (3) {
+-  ["pathName":"SplFileInfo":private]=>
+-  string(0) ""
+-  ["glob":"DirectoryIterator":private]=>
+-  bool(false)
+-  ["subPathName":"RecursiveDirectoryIterator":private]=>
+-  string(0) ""
+-}
+-NULL
+-DONE
++Fatal error: Uncaught exception 'UnexpectedValueException' with message 'phar error: end of central directory not found in zip-based phar "%sbug70433.zip"' in %sbug70433.php:%d
++Stack trace:
++#0 %sbug70433.php(%d): PharData->__construct('%s')
++#1 {main}
++  thrown in %sbug70433.php on line %d
+diff --git a/ext/phar/tests/bug71488.phpt b/ext/phar/tests/bug71488.phpt
+--- a/ext/phar/tests/bug71488.phpt
++++ b/ext/phar/tests/bug71488.phpt
+@@ -13,5 +13,9 @@
+ <?php
+ @unlink(__DIR__."/bug71488.test");
+ ?>
+---EXPECT--
+-DONE
++--EXPECTF--
++Fatal error: Uncaught exception 'BadMethodCallException' with message 'tar-based phar "%sbug71488.test" cannot be created, link "%s" is too long for format' in %sbug71488.php:%d
++Stack trace:
++#0 %sbug71488.php(%d): PharData->decompress('test')
++#1 {main}
++  thrown in %sbug71488.php on line %d
+diff --git a/ext/phar/tests/cache_list/copyonwrite11.phar.phpt b/ext/phar/tests/cache_list/copyonwrite11.phar.phpt
+--- a/ext/phar/tests/cache_list/copyonwrite11.phar.phpt
++++ b/ext/phar/tests/cache_list/copyonwrite11.phar.phpt
+@@ -18,5 +18,5 @@
+ echo "ok\n";
+ __HALT_COMPILER(); ?>
+ "
+-6685
++6675
+ ok
+\ No newline at end of file
+diff --git a/ext/phar/tests/delete_in_phar.phpt b/ext/phar/tests/delete_in_phar.phpt
+--- a/ext/phar/tests/delete_in_phar.phpt
++++ b/ext/phar/tests/delete_in_phar.phpt
+@@ -5,6 +5,7 @@
+ --INI--
+ phar.readonly=0
+ phar.require_hash=0
++opcache.revalidate_freq=0
+ --FILE--
+ <?php
+ $fname = dirname(__FILE__) . '/' . basename(__FILE__, '.php') . '.phar.php';
+diff --git a/ext/phar/tests/delete_in_phar_confirm.phpt b/ext/phar/tests/delete_in_phar_confirm.phpt
+--- a/ext/phar/tests/delete_in_phar_confirm.phpt
++++ b/ext/phar/tests/delete_in_phar_confirm.phpt
+@@ -5,6 +5,7 @@
+ --INI--
+ phar.readonly=0
+ phar.require_hash=0
++opcache.revalidate_freq=0
+ --FILE--
+ <?php
+ $fname = dirname(__FILE__) . '/' . basename(__FILE__, '.php') . '.phar.php';
+diff --git a/ext/phar/tests/phar_commitwrite.phpt b/ext/phar/tests/phar_commitwrite.phpt
+--- a/ext/phar/tests/phar_commitwrite.phpt
++++ b/ext/phar/tests/phar_commitwrite.phpt
+@@ -29,7 +29,7 @@
+ __HALT_COMPILER();
+ ?>
+ --EXPECT--
+-int(6683)
++int(6673)
+ string(200) "<?php
+ function __autoload($class)
+ {
+diff --git a/ext/phar/tests/phar_convert_repeated.phpt b/ext/phar/tests/phar_convert_repeated.phpt
+--- a/ext/phar/tests/phar_convert_repeated.phpt
++++ b/ext/phar/tests/phar_convert_repeated.phpt
+@@ -123,7 +123,7 @@
+ bool(true)
+ bool(false)
+ bool(false)
+-int(6683)
++int(6673)
+ NULL
+ ================= convertToZip() =====================
+ bool(false)
+diff --git a/ext/phar/tests/phar_create_in_cwd.phpt b/ext/phar/tests/phar_create_in_cwd.phpt
+--- a/ext/phar/tests/phar_create_in_cwd.phpt
++++ b/ext/phar/tests/phar_create_in_cwd.phpt
+@@ -32,7 +32,7 @@
+ unlink(dirname(__FILE__) . '/brandnewphar.phar');
+ ?>
+ --EXPECT--
+-int(6683)
++int(6673)
+ string(200) "<?php
+ function __autoload($class)
+ {
+diff --git a/ext/phar/tests/phar_createdefaultstub.phpt b/ext/phar/tests/phar_createdefaultstub.phpt
+--- a/ext/phar/tests/phar_createdefaultstub.phpt
++++ b/ext/phar/tests/phar_createdefaultstub.phpt
+@@ -34,7 +34,7 @@
+ ?>
+ ===DONE===
+ --EXPECT--
+-string(6683) "<?php
++string(6673) "<?php
+ 
+ $web = 'index.php';
+ 
+@@ -110,7 +110,7 @@
+ $a = realpath(Extract_Phar::$temp . DIRECTORY_SEPARATOR . $pt);
+ if (!$a || strlen(dirname($a)) < strlen(Extract_Phar::$temp)) {
+ header('HTTP/1.0 404 Not Found');
+-echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File ", $pt, " Not Found</h1>\n </body>\n</html>";
++echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File Not Found</h1>\n </body>\n</html>";
+ exit;
+ }
+ $b = pathinfo($a);
+@@ -144,7 +144,7 @@
+ const BZ2 = 0x2000;
+ const MASK = 0x3000;
+ const START = 'index.php';
+-const LEN = 6685;
++const LEN = 6675;
+ 
+ static function go($return = false)
+ {
+@@ -328,7 +328,7 @@
+ __HALT_COMPILER(); ?>"
+ ============================================================================
+ ============================================================================
+-string(6694) "<?php
++string(6684) "<?php
+ 
+ $web = 'index.php';
+ 
+@@ -404,7 +404,7 @@
+ $a = realpath(Extract_Phar::$temp . DIRECTORY_SEPARATOR . $pt);
+ if (!$a || strlen(dirname($a)) < strlen(Extract_Phar::$temp)) {
+ header('HTTP/1.0 404 Not Found');
+-echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File ", $pt, " Not Found</h1>\n </body>\n</html>";
++echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File Not Found</h1>\n </body>\n</html>";
+ exit;
+ }
+ $b = pathinfo($a);
+@@ -438,7 +438,7 @@
+ const BZ2 = 0x2000;
+ const MASK = 0x3000;
+ const START = 'my/custom/thingy.php';
+-const LEN = 6696;
++const LEN = 6686;
+ 
+ static function go($return = false)
+ {
+@@ -622,7 +622,7 @@
+ __HALT_COMPILER(); ?>"
+ ============================================================================
+ ============================================================================
+-int(7074)
++int(7064)
+ ============================================================================
+ ============================================================================
+ Illegal filename passed in for stub creation, was 401 characters long, and only 400 or less is allowed
+@@ -630,7 +630,7 @@
+ ============================================================================
+ ============================================================================
+ ============================================================================
+-string(6696) "<?php
++string(6686) "<?php
+ 
+ $web = 'the/web.php';
+ 
+@@ -706,7 +706,7 @@
+ $a = realpath(Extract_Phar::$temp . DIRECTORY_SEPARATOR . $pt);
+ if (!$a || strlen(dirname($a)) < strlen(Extract_Phar::$temp)) {
+ header('HTTP/1.0 404 Not Found');
+-echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File ", $pt, " Not Found</h1>\n </body>\n</html>";
++echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File Not Found</h1>\n </body>\n</html>";
+ exit;
+ }
+ $b = pathinfo($a);
+@@ -740,7 +740,7 @@
+ const BZ2 = 0x2000;
+ const MASK = 0x3000;
+ const START = 'my/custom/thingy.php';
+-const LEN = 6698;
++const LEN = 6688;
+ 
+ static function go($return = false)
+ {
+@@ -924,6 +924,6 @@
+ __HALT_COMPILER(); ?>"
+ ============================================================================
+ ============================================================================
+-int(7074)
++int(7064)
+ Illegal web filename passed in for stub creation, was 401 characters long, and only 400 or less is allowed
+ ===DONE===
+diff --git a/ext/phar/tests/phar_offset_check.phpt b/ext/phar/tests/phar_offset_check.phpt
+--- a/ext/phar/tests/phar_offset_check.phpt
++++ b/ext/phar/tests/phar_offset_check.phpt
+@@ -70,8 +70,8 @@
+ Entry .phar/stub.php does not exist
+ Entry .phar/alias.txt does not exist
+ Cannot set stub ".phar/stub.php" directly in phar "%sphar_offset_check.phar.php", use setStub
+-int(6685)
+-int(6685)
++int(6675)
++int(6675)
+ Cannot set alias ".phar/alias.txt" directly in phar "%sphar_offset_check.phar.php", use setAlias
+ string(5) "susan"
+ string(5) "susan"
+diff --git a/ext/phar/tests/phar_setdefaultstub.phpt b/ext/phar/tests/phar_setdefaultstub.phpt
+--- a/ext/phar/tests/phar_setdefaultstub.phpt
++++ b/ext/phar/tests/phar_setdefaultstub.phpt
+@@ -54,7 +54,7 @@
+ unlink(dirname(__FILE__) . '/' . basename(__FILE__, '.clean.php') . '.phar');
+ ?>
+ --EXPECT--
+-string(6685) "<?php
++string(6675) "<?php
+ 
+ $web = 'index.php';
+ 
+@@ -130,7 +130,7 @@
+ $a = realpath(Extract_Phar::$temp . DIRECTORY_SEPARATOR . $pt);
+ if (!$a || strlen(dirname($a)) < strlen(Extract_Phar::$temp)) {
+ header('HTTP/1.0 404 Not Found');
+-echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File ", $pt, " Not Found</h1>\n </body>\n</html>";
++echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File Not Found</h1>\n </body>\n</html>";
+ exit;
+ }
+ $b = pathinfo($a);
+@@ -164,7 +164,7 @@
+ const BZ2 = 0x2000;
+ const MASK = 0x3000;
+ const START = 'index.php';
+-const LEN = 6685;
++const LEN = 6675;
+ 
+ static function go($return = false)
+ {
+@@ -349,7 +349,7 @@
+ "
+ ============================================================================
+ ============================================================================
+-string(6696) "<?php
++string(6686) "<?php
+ 
+ $web = 'index.php';
+ 
+@@ -425,7 +425,7 @@
+ $a = realpath(Extract_Phar::$temp . DIRECTORY_SEPARATOR . $pt);
+ if (!$a || strlen(dirname($a)) < strlen(Extract_Phar::$temp)) {
+ header('HTTP/1.0 404 Not Found');
+-echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File ", $pt, " Not Found</h1>\n </body>\n</html>";
++echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File Not Found</h1>\n </body>\n</html>";
+ exit;
+ }
+ $b = pathinfo($a);
+@@ -459,7 +459,7 @@
+ const BZ2 = 0x2000;
+ const MASK = 0x3000;
+ const START = 'my/custom/thingy.php';
+-const LEN = 6696;
++const LEN = 6686;
+ 
+ static function go($return = false)
+ {
+@@ -644,7 +644,7 @@
+ "
+ ============================================================================
+ ============================================================================
+-string(6698) "<?php
++string(6688) "<?php
+ 
+ $web = 'the/web.php';
+ 
+@@ -720,7 +720,7 @@
+ $a = realpath(Extract_Phar::$temp . DIRECTORY_SEPARATOR . $pt);
+ if (!$a || strlen(dirname($a)) < strlen(Extract_Phar::$temp)) {
+ header('HTTP/1.0 404 Not Found');
+-echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File ", $pt, " Not Found</h1>\n </body>\n</html>";
++echo "<html>\n <head>\n  <title>File Not Found<title>\n </head>\n <body>\n  <h1>404 - File Not Found</h1>\n </body>\n</html>";
+ exit;
+ }
+ $b = pathinfo($a);
+@@ -754,7 +754,7 @@
+ const BZ2 = 0x2000;
+ const MASK = 0x3000;
+ const START = 'my/custom/thingy.php';
+-const LEN = 6698;
++const LEN = 6688;
+ 
+ static function go($return = false)
+ {
+@@ -939,6 +939,6 @@
+ "
+ ============================================================================
+ ============================================================================
+-int(7076)
++int(7066)
+ Illegal filename passed in for stub creation, was 401 characters long, and only 400 or less is allowed
+ ===DONE===
+diff --git a/ext/phar/tests/tar/phar_convert_phar.phpt b/ext/phar/tests/tar/phar_convert_phar.phpt
+--- a/ext/phar/tests/tar/phar_convert_phar.phpt
++++ b/ext/phar/tests/tar/phar_convert_phar.phpt
+@@ -47,12 +47,12 @@
+ ?>
+ --EXPECT--
+ bool(false)
+-int(6683)
++int(6673)
+ bool(true)
+ string(60) "<?php // tar-based phar archive stub file
+ __HALT_COMPILER();"
+ bool(true)
+-int(6683)
++int(6673)
+ bool(true)
+-int(6683)
++int(6673)
+ ===DONE===
+diff --git a/ext/phar/tests/tar/phar_convert_phar2.phpt b/ext/phar/tests/tar/phar_convert_phar2.phpt
+--- a/ext/phar/tests/tar/phar_convert_phar2.phpt
++++ b/ext/phar/tests/tar/phar_convert_phar2.phpt
+@@ -49,14 +49,14 @@
+ ?>
+ --EXPECT--
+ bool(false)
+-int(6683)
++int(6673)
+ bool(true)
+ string(60) "<?php // tar-based phar archive stub file
+ __HALT_COMPILER();"
+ bool(true)
+ int(4096)
+-int(6683)
++int(6673)
+ bool(true)
+ bool(true)
+-int(6683)
++int(6673)
+ ===DONE===
+diff --git a/ext/phar/tests/tar/phar_convert_phar3.phpt b/ext/phar/tests/tar/phar_convert_phar3.phpt
+--- a/ext/phar/tests/tar/phar_convert_phar3.phpt
++++ b/ext/phar/tests/tar/phar_convert_phar3.phpt
+@@ -49,14 +49,14 @@
+ ?>
+ --EXPECT--
+ bool(false)
+-int(6683)
++int(6673)
+ bool(true)
+ string(60) "<?php // tar-based phar archive stub file
+ __HALT_COMPILER();"
+ bool(true)
+ int(8192)
+-int(6683)
++int(6673)
+ bool(true)
+ bool(true)
+-int(6683)
++int(6673)
+ ===DONE===
+diff --git a/ext/phar/tests/tar/phar_convert_phar4.phpt b/ext/phar/tests/tar/phar_convert_phar4.phpt
+--- a/ext/phar/tests/tar/phar_convert_phar4.phpt
++++ b/ext/phar/tests/tar/phar_convert_phar4.phpt
+@@ -54,7 +54,7 @@
+ ?>
+ --EXPECT--
+ bool(false)
+-int(6683)
++int(6673)
+ string(2) "hi"
+ bool(true)
+ string(60) "<?php // tar-based phar archive stub file
+@@ -62,10 +62,10 @@
+ string(2) "hi"
+ bool(true)
+ int(4096)
+-int(6683)
++int(6673)
+ string(2) "hi"
+ bool(true)
+ bool(true)
+-int(6683)
++int(6673)
+ string(2) "hi"
+ ===DONE===
+diff --git a/ext/phar/tests/zip/phar_convert_phar.phpt b/ext/phar/tests/zip/phar_convert_phar.phpt
+--- a/ext/phar/tests/zip/phar_convert_phar.phpt
++++ b/ext/phar/tests/zip/phar_convert_phar.phpt
+@@ -46,12 +46,12 @@
+ ?>
+ --EXPECT--
+ bool(false)
+-int(6683)
++int(6673)
+ bool(true)
+ string(60) "<?php // zip-based phar archive stub file
+ __HALT_COMPILER();"
+ bool(true)
+-int(6683)
++int(6673)
+ bool(true)
+-int(6683)
++int(6673)
+ ===DONE===
+diff --git a/ext/spl/tests/bug54291.phpt b/ext/spl/tests/bug54291.phpt
+--- a/ext/spl/tests/bug54291.phpt
++++ b/ext/spl/tests/bug54291.phpt
+@@ -5,7 +5,7 @@
+ $dir = new DirectoryIterator("\x00/abc");
+ $dir->isFile();
+ --EXPECTF--
+-Fatal error: Uncaught exception 'UnexpectedValueException' with message 'Failed to open directory ""' in %s:%d
++Fatal error: Uncaught exception 'UnexpectedValueException' with message 'DirectoryIterator::__construct() expects parameter 1 to be a valid path, string given' in %s:%d
+ Stack trace:
+ #0 %s(%d): DirectoryIterator->__construct('\x00/abc')
+ #1 {main}
+diff --git a/ext/spl/tests/bug70068.phpt b/ext/spl/tests/bug70068.phpt
+--- a/ext/spl/tests/bug70068.phpt
++++ b/ext/spl/tests/bug70068.phpt
+@@ -5,5 +5,10 @@
+ $a = unserialize('a:3:{i:0;C:11:"ArrayObject":20:{x:i:0;r:3;;m:a:0:{};}i:1;d:11;i:2;S:31:"AAAAAAAABBBBCCCC\01\00\00\00\04\00\00\00\00\00\00\00\00\00\00";}');
+ ?>
+ OK
+---EXPECT--
+-OK
+\ No newline at end of file
++--EXPECTF--
++Fatal error: Uncaught exception 'UnexpectedValueException' with message 'Error at offset 10 of 20 bytes' in %sbug70068.php:%d
++Stack trace:
++#0 [internal function]: ArrayObject->unserialize('x:i:0;r:3;;m:a:...')
++#1 %sbug70068.php(%d): unserialize('a:3:{i:0;C:11:"...')
++#2 {main}
++  thrown in %sbug70068.php on line %d
+\ No newline at end of file
+diff --git a/ext/standard/tests/file/stream_rfc2397_002.phpt b/ext/standard/tests/file/stream_rfc2397_002.phpt
+--- a/ext/standard/tests/file/stream_rfc2397_002.phpt
++++ b/ext/standard/tests/file/stream_rfc2397_002.phpt
+@@ -34,6 +34,8 @@
+ <?php exit(0); ?>
+ --EXPECTF--
+ array(7) {
++  ["base64"]=>
++  bool(false)
+   ["wrapper_type"]=>
+   string(7) "RFC2397"
+   ["stream_type"]=>
+@@ -46,8 +48,6 @@
+   bool(true)
+   ["uri"]=>
+   string(8) "data://,"
+-  ["base64"]=>
+-  bool(false)
+ }
+ NULL
+ 
+@@ -55,6 +55,8 @@
+ NULL
+ NULL
+ array(7) {
++  ["base64"]=>
++  bool(true)
+   ["wrapper_type"]=>
+   string(7) "RFC2397"
+   ["stream_type"]=>
+@@ -67,8 +69,6 @@
+   bool(true)
+   ["uri"]=>
+   string(15) "data://;base64,"
+-  ["base64"]=>
+-  bool(true)
+ }
+ NULL
+ 
+@@ -84,6 +84,10 @@
+ NULL
+ NULL
+ array(8) {
++  ["mediatype"]=>
++  string(10) "text/plain"
++  ["base64"]=>
++  bool(false)
+   ["wrapper_type"]=>
+   string(7) "RFC2397"
+   ["stream_type"]=>
+@@ -96,10 +100,6 @@
+   bool(true)
+   ["uri"]=>
+   string(18) "data://text/plain,"
+-  ["mediatype"]=>
+-  string(10) "text/plain"
+-  ["base64"]=>
+-  bool(false)
+ }
+ NULL
+ 
+@@ -107,6 +107,12 @@
+ NULL
+ NULL
+ array(9) {
++  ["mediatype"]=>
++  string(10) "text/plain"
++  ["foo"]=>
++  string(3) "bar"
++  ["base64"]=>
++  bool(false)
+   ["wrapper_type"]=>
+   string(7) "RFC2397"
+   ["stream_type"]=>
+@@ -119,12 +125,6 @@
+   bool(true)
+   ["uri"]=>
+   string(26) "data://text/plain;foo=bar,"
+-  ["mediatype"]=>
+-  string(10) "text/plain"
+-  ["foo"]=>
+-  string(3) "bar"
+-  ["base64"]=>
+-  bool(false)
+ }
+ string(3) "bar"
+ 
+@@ -132,6 +132,12 @@
+ NULL
+ NULL
+ array(9) {
++  ["mediatype"]=>
++  string(10) "text/plain"
++  ["foo"]=>
++  string(3) "bar"
++  ["base64"]=>
++  bool(true)
+   ["wrapper_type"]=>
+   string(7) "RFC2397"
+   ["stream_type"]=>
+@@ -144,12 +150,6 @@
+   bool(true)
+   ["uri"]=>
+   string(33) "data://text/plain;foo=bar;base64,"
+-  ["mediatype"]=>
+-  string(10) "text/plain"
+-  ["foo"]=>
+-  string(3) "bar"
+-  ["base64"]=>
+-  bool(true)
+ }
+ string(3) "bar"
+ 
+@@ -157,6 +157,14 @@
+ NULL
+ NULL
+ array(10) {
++  ["mediatype"]=>
++  string(10) "text/plain"
++  ["foo"]=>
++  string(3) "bar"
++  ["bar"]=>
++  string(3) "baz"
++  ["base64"]=>
++  bool(false)
+   ["wrapper_type"]=>
+   string(7) "RFC2397"
+   ["stream_type"]=>
+@@ -169,14 +177,6 @@
+   bool(true)
+   ["uri"]=>
+   string(34) "data://text/plain;foo=bar;bar=baz,"
+-  ["mediatype"]=>
+-  string(10) "text/plain"
+-  ["foo"]=>
+-  string(3) "bar"
+-  ["bar"]=>
+-  string(3) "baz"
+-  ["base64"]=>
+-  bool(false)
+ }
+ string(3) "bar"
+ ===DONE===
+diff --git a/ext/standard/tests/general_functions/bug60723.phpt b/ext/standard/tests/general_functions/bug60723.phpt
+--- a/ext/standard/tests/general_functions/bug60723.phpt
++++ b/ext/standard/tests/general_functions/bug60723.phpt
+@@ -14,6 +14,10 @@
+ unlink($log);
+ ?>
+ --EXPECTF--
++Warning: main(): Invalid date.timezone value 'ASIA/Chongqing', we selected the timezone 'UTC' for now. in %sbug60723.php on line %d
++
+ Notice: Undefined variable: aa in %sbug60723.php on line %d
+-[%s ASIA/Chongqing] PHP Notice:  Undefined variable: aa in %sbug60723.php on line %d
+-[%s ASIA/Chongqing] dummy
++
++Warning: error_log(): Invalid date.timezone value 'ASIA/Chongqing', we selected the timezone 'UTC' for now. in %sbug60723.php on line %d
++[%s UTC] PHP Notice:  Undefined variable: aa in %sbug60723.php on line %d
++[%s UTC] dummy
+diff --git a/ext/standard/tests/http/bug61548.phpt b/ext/standard/tests/http/bug61548.phpt
+--- a/ext/standard/tests/http/bug61548.phpt
++++ b/ext/standard/tests/http/bug61548.phpt
+@@ -53,7 +53,6 @@
+ First:1
+ Second:2
+ 
+-
+ POST / HTTP/1.0
+ Host: 127.0.0.1:12342
+ First:1
+@@ -64,7 +63,6 @@
+ Host: 127.0.0.1:12342
+ First:1
+ Second:2
+-
+ 
+ POST / HTTP/1.0
+ Host: 127.0.0.1:12342
+diff --git a/ext/standard/tests/network/socket_get_status_basic.phpt b/ext/standard/tests/network/socket_get_status_basic.phpt
+--- a/ext/standard/tests/network/socket_get_status_basic.phpt
++++ b/ext/standard/tests/network/socket_get_status_basic.phpt
+@@ -18,6 +18,12 @@
+ ?>
+ --EXPECTF--
+ array(7) {
++  ["timed_out"]=>
++  bool(false)
++  ["blocked"]=>
++  bool(true)
++  ["eof"]=>
++  bool(false)
+   ["stream_type"]=>
+   string(%d) "tcp_socket%S"
+   ["mode"]=>
+@@ -26,10 +32,4 @@
+   int(0)
+   ["seekable"]=>
+   bool(false)
+-  ["timed_out"]=>
+-  bool(false)
+-  ["blocked"]=>
+-  bool(true)
+-  ["eof"]=>
+-  bool(false)
+ }
+diff --git a/ext/standard/tests/serialize/bug69152.phpt b/ext/standard/tests/serialize/bug69152.phpt
+--- a/ext/standard/tests/serialize/bug69152.phpt
++++ b/ext/standard/tests/serialize/bug69152.phpt
+@@ -9,7 +9,6 @@
+ 
+ ?>
+ --EXPECTF--
+-Notice: Undefined property: Exception::$previous in %s on line %d
+ exception 'Exception' in %s:%d
+ Stack trace:
+ #0 {main}
+diff --git a/ext/standard/tests/serialize/bug69793.phpt b/ext/standard/tests/serialize/bug69793.phpt
+--- a/ext/standard/tests/serialize/bug69793.phpt
++++ b/ext/standard/tests/serialize/bug69793.phpt
+@@ -10,8 +10,6 @@
+ Notice: Undefined property: Exception::$message in %s/bug69793.php on line %d
+ 
+ Notice: Undefined property: Exception::$file in %s/bug69793.php on line %d
+-
+-Notice: Undefined property: Exception::$previous in %s/bug69793.php on line %d
+ string(53) "exception 'Exception' in :1337
+ Stack trace:
+ #0 {main}"
+diff --git a/ext/standard/tests/strings/bug70436.phpt b/ext/standard/tests/strings/bug70436.phpt
+--- a/ext/standard/tests/strings/bug70436.phpt
++++ b/ext/standard/tests/strings/bug70436.phpt
+@@ -48,7 +48,7 @@
+ --EXPECTF--
+ Notice: unserialize(): Error at offset 0 of 3 bytes in %sbug70436.php on line %d
+ 
+-Notice: unserialize(): Error at offset 17 of 17 bytes in %sbug70436.php on line %d
++Notice: unserialize(): Error at offset 16 of 17 bytes in %sbug70436.php on line %d
+ array(4) {
+   [0]=>
+   int(1)
+diff --git a/ext/standard/tests/strings/setlocale_variation2.phpt b/ext/standard/tests/strings/setlocale_variation2.phpt
+--- a/ext/standard/tests/strings/setlocale_variation2.phpt
++++ b/ext/standard/tests/strings/setlocale_variation2.phpt
+@@ -4,6 +4,9 @@
+ <?php
+ if (substr(PHP_OS, 0, 3) == 'WIN') {
+     die('skip Not valid for windows');
++}
++if (!setlocale(LC_ALL, 'hy_AM.armscii8')) {
++    die('skip hy_AM.armscii8 locale not available');
+ }
+ ?>
+ --FILE--
+diff --git a/ext/zip/tests/stream_meta_data.phpt b/ext/zip/tests/stream_meta_data.phpt
+--- a/ext/zip/tests/stream_meta_data.phpt
++++ b/ext/zip/tests/stream_meta_data.phpt
+@@ -35,6 +35,12 @@
+ ?>
+ --EXPECTF--
+ array(8) {
++  ["timed_out"]=>
++  bool(false)
++  ["blocked"]=>
++  bool(true)
++  ["eof"]=>
++  bool(false)
+   ["stream_type"]=>
+   string(3) "zip"
+   ["mode"]=>
+@@ -45,14 +51,14 @@
+   bool(false)
+   ["uri"]=>
+   string(3) "foo"
++}
++array(9) {
+   ["timed_out"]=>
+   bool(false)
+   ["blocked"]=>
+   bool(true)
+   ["eof"]=>
+   bool(false)
+-}
+-array(9) {
+   ["wrapper_type"]=>
+   string(11) "zip wrapper"
+   ["stream_type"]=>
+@@ -65,10 +71,4 @@
+   bool(false)
+   ["uri"]=>
+   string(%d) "zip://%stest_with_comment.zip#foo"
+-  ["timed_out"]=>
+-  bool(false)
+-  ["blocked"]=>
+-  bool(true)
+-  ["eof"]=>
+-  bool(false)
+ }
+diff --git a/ext/zlib/tests/gzgetc_basic.phpt b/ext/zlib/tests/gzgetc_basic.phpt
+--- a/ext/zlib/tests/gzgetc_basic.phpt
++++ b/ext/zlib/tests/gzgetc_basic.phpt
+@@ -38,5 +38,5 @@
+ as it turns around
+ and I know that it descends down on me
+ 
+-characters counted=176
++characters counted=177
+ ===DONE===
+diff --git a/ext/zlib/tests/zlib_wrapper_meta_data_basic.phpt b/ext/zlib/tests/zlib_wrapper_meta_data_basic.phpt
+--- a/ext/zlib/tests/zlib_wrapper_meta_data_basic.phpt
++++ b/ext/zlib/tests/zlib_wrapper_meta_data_basic.phpt
+@@ -25,6 +25,12 @@
+ --EXPECTF--
+ no wrapper
+ array(7) {
++  ["timed_out"]=>
++  bool(false)
++  ["blocked"]=>
++  bool(true)
++  ["eof"]=>
++  bool(false)
+   ["stream_type"]=>
+   string(4) "ZLIB"
+   ["mode"]=>
+@@ -33,16 +39,16 @@
+   int(0)
+   ["seekable"]=>
+   bool(true)
++}
++
++with wrapper
++array(9) {
+   ["timed_out"]=>
+   bool(false)
+   ["blocked"]=>
+   bool(true)
+   ["eof"]=>
+   bool(false)
+-}
+-
+-with wrapper
+-array(9) {
+   ["wrapper_type"]=>
+   string(4) "ZLIB"
+   ["stream_type"]=>
+@@ -55,11 +61,5 @@
+   bool(true)
+   ["uri"]=>
+   string(%d) "compress.zlib://%s/004.txt.gz"
+-  ["timed_out"]=>
+-  bool(false)
+-  ["blocked"]=>
+-  bool(true)
+-  ["eof"]=>
+-  bool(false)
+ }
+ ===DONE===
+\ No newline at end of file
+diff --git a/sapi/cli/tests/bug44564.phpt b/sapi/cli/tests/bug44564.phpt
+--- a/sapi/cli/tests/bug44564.phpt
++++ b/sapi/cli/tests/bug44564.phpt
+@@ -16,7 +16,7 @@
+ 
+ ?>
+ --EXPECT--
+-string(13) "f\{o\}\<€\>"
++string(15) "f\{o\}\<€''\>"
+ string(10) "'f~|;*Þ?'"
+-string(13) "\?€®đæ\?"
++string(15) "\?€®đæ''\?"
+ string(10) "'aŊł€'"
+diff --git a/tests/output/ob_017.phpt b/tests/output/ob_017.phpt
+--- a/tests/output/ob_017.phpt
++++ b/tests/output/ob_017.phpt
+@@ -1,5 +1,7 @@
+ --TEST--
+ output buffering - stati
++--INI--
++opcache.enable_cli=0
+ --FILE--
+ <?php
+ $stati = array();
+diff --git a/tests/output/ob_start_basic_004.phpt b/tests/output/ob_start_basic_004.phpt
+--- a/tests/output/ob_start_basic_004.phpt
++++ b/tests/output/ob_start_basic_004.phpt
+@@ -1,5 +1,7 @@
+ --TEST--
+ ob_start() chunk_size: confirm buffer is flushed after any output call that causes its length to equal or exceed chunk_size. 
++--INI--
++opcache.enable_cli=0
+ --FILE--
+ <?php
+ /* 

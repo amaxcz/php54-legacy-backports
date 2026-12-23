@@ -1,0 +1,91 @@
+Description: Fix confirmed bugs from gcc -fanalyzer and -Wint-in-bool-context: move NULL check before DBG_INF_FMT dereference in mysqlnd_driver.c, add missing p > buf guard before *(p-1) in php_strip_tags_ex(), replace broken write(fd=-1, ...) with php_stream_write() in libmagic apprentice_compile(), and compare __check != MYSQLI_STATUS_UNKNOWN in MYSQLI_FETCH_RESOURCE macros.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-26
+---
+diff --git a/ext/fileinfo/libmagic/apprentice.c b/ext/fileinfo/libmagic/apprentice.c
+index b137405..de8ca09 100644
+--- a/ext/fileinfo/libmagic/apprentice.c
++++ b/ext/fileinfo/libmagic/apprentice.c
+@@ -2749,7 +2749,6 @@ apprentice_compile(struct magic_set *ms, struct magic_map *map, const char *fn)
+ {
+ 	static const size_t nm = sizeof(*map->nmagic) * MAGIC_SETS;
+ 	static const size_t m = sizeof(**map->magic);
+-	int fd = -1;
+ 	size_t len;
+ 	char *dbname;
+ 	int rv = -1;
+@@ -2775,7 +2774,7 @@ apprentice_compile(struct magic_set *ms, struct magic_map *map, const char *fn)
+ 		goto out;
+ 	}
+ 
+-	if (write(fd, ar, sizeof(ar)) != (ssize_t)sizeof(ar)) {
++	if (php_stream_write(stream, (const char *)ar, sizeof(ar)) != (ssize_t)sizeof(ar)) {
+ 		file_error(ms, errno, "error writing `%s'", dbname);
+ 		goto out;
+ 	}
+diff --git a/ext/mysqli/php_mysqli_structs.h b/ext/mysqli/php_mysqli_structs.h
+index d2fb34b..4227a59 100644
+--- a/ext/mysqli/php_mysqli_structs.h
++++ b/ext/mysqli/php_mysqli_structs.h
+@@ -272,7 +272,7 @@ extern PHPAPI zend_class_entry *spl_ce_RuntimeException;
+   		RETURN_NULL();\
+   	}\
+ 	__ptr = (__type)my_res->ptr; \
+-	if (__check && my_res->status < __check) { \
++	if ((__check) != MYSQLI_STATUS_UNKNOWN && my_res->status < (__check)) { \
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "invalid object or resource %s\n", intern->zo.ce->name); \
+ 		RETURN_NULL();\
+ 	}\
+@@ -286,7 +286,7 @@ extern PHPAPI zend_class_entry *spl_ce_RuntimeException;
+   		return;\
+   	}\
+ 	__ptr = (__type)my_res->ptr; \
+-	if (__check && my_res->status < __check) { \
++	if ((__check) != MYSQLI_STATUS_UNKNOWN && my_res->status < (__check)) { \
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "invalid object or resource %s\n", intern->zo.ce->name); \
+ 		return;\
+ 	}\
+diff --git a/ext/mysqli/mysqli_nonapi.c b/ext/mysqli/mysqli_nonapi.c
+index 63cf99b..43b94fd 100644
+--- a/ext/mysqli/mysqli_nonapi.c
++++ b/ext/mysqli/mysqli_nonapi.c
+@@ -665,7 +665,7 @@ static int php_mysqli_poll_do_read(zval *array, MYSQL ***out_array, int *cnt TSR
+ 				continue;
+ 		  	}
+ 			mysql = (MY_MYSQL*) my_res->ptr;
+-			if (MYSQLI_STATUS_VALID && my_res->status < MYSQLI_STATUS_VALID) {
++			if (my_res->status < MYSQLI_STATUS_VALID) {
+ 				php_error_docref(NULL TSRMLS_CC, E_WARNING, "Invalid object %d or resource %s", i, intern->zo.ce->name);
+ 				continue;
+ 			}
+diff --git a/ext/mysqlnd/mysqlnd_driver.c b/ext/mysqlnd/mysqlnd_driver.c
+index cfe5316..c097bd9 100644
+--- a/ext/mysqlnd/mysqlnd_driver.c
++++ b/ext/mysqlnd/mysqlnd_driver.c
+@@ -167,10 +167,10 @@ MYSQLND_METHOD(mysqlnd_object_factory, clone_connection_object)(MYSQLND * to_be_
+ 	MYSQLND * new_object;
+ 
+ 	DBG_ENTER("mysqlnd_driver::clone_connection_object");
+-	DBG_INF_FMT("persistent=%u", to_be_cloned->persistent);
+ 	if (!to_be_cloned || !to_be_cloned->data) {
+ 		DBG_RETURN(NULL);
+ 	}
++	DBG_INF_FMT("persistent=%u", to_be_cloned->persistent);
+ 	new_object = mnd_pecalloc(1, alloc_size_ret, to_be_cloned->persistent);
+ 	if (!new_object) {
+ 		DBG_RETURN(NULL);
+diff --git a/ext/standard/string.c b/ext/standard/string.c
+index 67f3167..c10709b 100644
+--- a/ext/standard/string.c
++++ b/ext/standard/string.c
+@@ -4751,7 +4751,7 @@ PHPAPI size_t php_strip_tags_ex(char *rbuf, int len, int *stateptr, char *allow,
+ 						break;
+ 
+ 					case 2: /* PHP */
+-						if (!br && lc != '\"' && *(p-1) == '?') {
++						if (!br && lc != '\"' && p > buf && *(p-1) == '?') {
+ 							in_q = state = 0;
+ 							tp = tbuf;
+ 						}

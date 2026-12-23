@@ -1,0 +1,111 @@
+Description: Fix UAF/type confusion in user_filters, filters.c uninit/decode/overflow, and iconv OOB
+ - ext/standard/user_filters.c: retain filter object across
+   call_user_function_ex() and convert $consumed to long before Z_LVAL_P().
+ - ext/standard/filters.c: initialize inst->lbchars_len = 0 when lbchars is
+   NULL in base64/qprint encode ctors; decode lowercase hex digits ('a'..'f')
+   correctly in quoted-printable-decode; guard chunk_size against size_t
+   overflow in php_dechunk().
+ - ext/iconv/iconv.c: allocate bsz + 1 for trailing NUL on E2BIG shift-reset
+   realloc; check str_left >= 2 before lookahead *(p1 + 1) in
+   _php_iconv_mime_decode().
+Author: php54-legacy-backports
+Origin: backport
+Last-Update: 2026-12-26
+
+--- a/ext/standard/user_filters.c
++++ b/ext/standard/user_filters.c
+@@ -227,6 +227,7 @@
+ 	ZVAL_BOOL(zclosing, flags & PSFS_FLAG_FLUSH_CLOSE);
+ 	args[3] = &zclosing;
+ 
++	Z_ADDREF_P(obj);
+ 	call_result = call_user_function_ex(NULL,
+ 			&obj,
+ 			&func_name,
+@@ -242,8 +243,11 @@
+ 	}
+ 
+ 	if (bytes_consumed) {
++		convert_to_long_ex(&zconsumed);
+ 		*bytes_consumed = Z_LVAL_P(zconsumed);
+ 	}
++
++	zval_ptr_dtor(&obj);
+ 
+ 	if (retval) {
+ 		zval_ptr_dtor(&retval);
+--- a/ext/standard/filters.c
++++ b/ext/standard/filters.c
+@@ -376,6 +376,7 @@
+ 		inst->lbchars_len = lbchars_len;
+ 	} else {
+ 		inst->lbchars = NULL;
++		inst->lbchars_len = 0;
+ 	}
+ 	inst->lbchars_dup = lbchars_dup;
+ 	inst->persistent = persistent;
+@@ -984,6 +985,7 @@
+ 		inst->lbchars_len = lbchars_len;
+ 	} else {
+ 		inst->lbchars = NULL;
++		inst->lbchars_len = 0;
+ 	}
+ 	inst->lbchars_dup = lbchars_dup;
+ 	inst->persistent = persistent;
+@@ -1098,7 +1100,7 @@
+ 					err = PHP_CONV_ERR_INVALID_SEQ;
+ 					goto out;
+ 				}
+-				next_char = (next_char << 4) | (*ps >= 'A' ? *ps - 0x37 : *ps - 0x30);
++				next_char = (next_char << 4) | (*ps >= 'a' ? *ps - 0x57 : (*ps >= 'A' ? *ps - 0x37 : *ps - 0x30));
+ 				scan_stat++;
+ 				ps++, icnt--;
+ 				if (scan_stat != 3) {
+@@ -1966,10 +1968,22 @@
+ 			case CHUNK_SIZE:
+ 				while (p < end) {
+ 					if (*p >= '0' && *p <= '9') {
++						if (data->chunk_size > (((size_t)-1) - (size_t)(*p - '0')) / 16) {
++							data->state = CHUNK_ERROR;
++							break;
++						}
+ 						data->chunk_size = (data->chunk_size * 16) + (*p - '0');
+ 					} else if (*p >= 'A' && *p <= 'F') {
++						if (data->chunk_size > (((size_t)-1) - (size_t)(*p - 'A' + 10)) / 16) {
++							data->state = CHUNK_ERROR;
++							break;
++						}
+ 						data->chunk_size = (data->chunk_size * 16) + (*p - 'A' + 10);
+ 					} else if (*p >= 'a' && *p <= 'f') {
++						if (data->chunk_size > (((size_t)-1) - (size_t)(*p - 'a' + 10)) / 16) {
++							data->state = CHUNK_ERROR;
++							break;
++						}
+ 						data->chunk_size = (data->chunk_size * 16) + (*p - 'a' + 10);
+ 					} else if (data->state == CHUNK_SIZE_START) {
+ 						data->state = CHUNK_ERROR;
+--- a/ext/iconv/iconv.c
++++ b/ext/iconv/iconv.c
+@@ -597,7 +597,7 @@
+ 
+ 			if (errno == E2BIG) {
+ 				bsz += 16;
+-				tmp_buf = (char *) erealloc(out_buf, bsz);
++				tmp_buf = (char *) erealloc(out_buf, bsz + 1);
+ 
+ 				out_p = out_buf = tmp_buf;
+ 				out_p += out_size;
+@@ -1550,11 +1550,9 @@
+ 							 * should be there as well; if it's there, we'll
+ 							 * also include that. If it's not, there isn't much
+ 							 * we can do at this point. */
+-							if (*(p1 + 1) == '=') {
++							if (str_left >= 2 && *(p1 + 1) == '=') {
+ 								++p1;
+-								if (str_left > 1) {
+-									--str_left;
+-								}
++								--str_left;
+ 							}
+ 
+ 							err = _php_iconv_appendl(pretval, encoded_word, (size_t)((p1 + 1) - encoded_word), cd_pl);

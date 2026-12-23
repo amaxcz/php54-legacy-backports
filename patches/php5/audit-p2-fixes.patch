@@ -1,0 +1,142 @@
+Description: P2 correctness and hardening fixes from PHP 5.4 internal audit.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Forwarded: not-needed
+Last-Update: 2026-12-23
+diff --git a/ext/bz2/bz2.c b/ext/bz2/bz2.c
+index 538f4bb6..170a04e5 100644
+--- a/ext/bz2/bz2.c
++++ b/ext/bz2/bz2.c
+@@ -453,16 +453,16 @@ static PHP_FUNCTION(bzopen)
+ 		switch(mode[0]) {
+ 			case 'r':
+ 				/* only "r" and "rb" are supported */
+-				if (stream->mode[0] != mode[0] && !(stream_mode_len == 2 && stream->mode[1] != mode[0])) {
++				if (stream->mode[0] != mode[0] && !(stream_mode_len == 2 && stream->mode[1] == mode[0])) {
+ 					php_error_docref(NULL TSRMLS_CC, E_WARNING, "cannot read from a stream opened in write only mode");
+ 					RETURN_FALSE;
+ 				}
+ 				break;
+ 			case 'w':
+ 				/* support only "w"(b), "a"(b), "x"(b) */
+-				if (stream->mode[0] != mode[0] && !(stream_mode_len == 2 && stream->mode[1] != mode[0])
+-					&& stream->mode[0] != 'a' && !(stream_mode_len == 2 && stream->mode[1] != 'a')
+-					&& stream->mode[0] != 'x' && !(stream_mode_len == 2 && stream->mode[1] != 'x')) {
++				if (stream->mode[0] != mode[0] && !(stream_mode_len == 2 && stream->mode[1] == mode[0])
++					&& stream->mode[0] != 'a' && !(stream_mode_len == 2 && stream->mode[1] == 'a')
++					&& stream->mode[0] != 'x' && !(stream_mode_len == 2 && stream->mode[1] == 'x')) {
+ 					php_error_docref(NULL TSRMLS_CC, E_WARNING, "cannot write to a stream opened in read only mode");
+ 					RETURN_FALSE;
+ 				}
+diff --git a/ext/bz2/bz2_filter.c b/ext/bz2/bz2_filter.c
+index 31917f33..a74a9228 100644
+--- a/ext/bz2/bz2_filter.c
++++ b/ext/bz2/bz2_filter.c
+@@ -243,7 +243,7 @@ static php_stream_filter_status_t php_bz2_compress_filter(
+ 			data->strm.avail_in = desired;
+ 
+ 			status = BZ2_bzCompress(&(data->strm), flags & PSFS_FLAG_FLUSH_CLOSE ? BZ_FINISH : (flags & PSFS_FLAG_FLUSH_INC ? BZ_FLUSH : BZ_RUN));
+-			if (status != BZ_RUN_OK && status != BZ_FLUSH_OK && status != BZ_FINISH_OK) {
++			if (status != BZ_RUN_OK && status != BZ_FLUSH_OK && status != BZ_FINISH_OK && status != BZ_STREAM_END) {
+ 				/* Something bad happened */
+ 				php_stream_bucket_delref(bucket TSRMLS_CC);
+ 				return PSFS_ERR_FATAL;
+diff --git a/ext/date/lib/parse_tz.c b/ext/date/lib/parse_tz.c
+index 3b7e9343..667007ea 100644
+--- a/ext/date/lib/parse_tz.c
++++ b/ext/date/lib/parse_tz.c
+@@ -70,7 +70,7 @@
+ 
+ static void read_preamble(const unsigned char **tzf, timelib_tzinfo *tz)
+ {
+-        if (memcmp(tzf, "TZif", 4) == 0) {
++        if (memcmp(*tzf, "TZif", 4) == 0) {
+                 *tzf += 20;
+                 return;
+         }
+diff --git a/ext/imap/php_imap.c b/ext/imap/php_imap.c
+index 9cba7c1c..58c18829 100644
+--- a/ext/imap/php_imap.c
++++ b/ext/imap/php_imap.c
+@@ -5072,9 +5072,9 @@ PHP_IMAP_EXPORT void mm_login(NETMBX *mb, char *user, char *pwd, long trial)
+ 	if (*mb->user) {
+ 		strlcpy (user, mb->user, MAILTMPLEN);
+ 	} else {
+-		strlcpy (user, IMAPG(imap_user), MAILTMPLEN);
++		strlcpy (user, IMAPG(imap_user) ? IMAPG(imap_user) : "", MAILTMPLEN);
+ 	}
+-	strlcpy (pwd, IMAPG(imap_password), MAILTMPLEN);
++	strlcpy (pwd, IMAPG(imap_password) ? IMAPG(imap_password) : "", MAILTMPLEN);
+ }
+ 
+ PHP_IMAP_EXPORT void mm_critical(MAILSTREAM *stream)
+diff --git a/ext/pcntl/pcntl.c b/ext/pcntl/pcntl.c
+index 6189bdf5..d80f6800 100644
+--- a/ext/pcntl/pcntl.c
++++ b/ext/pcntl/pcntl.c
+@@ -805,7 +805,7 @@ PHP_FUNCTION(pcntl_exec)
+ 			/* Length of element + equal sign + length of key + null */
+ 			pair_length = Z_STRLEN_PP(element) + key_length + 2;
+ 			*pair = emalloc(pair_length);
+-			strlcpy(*pair, key, key_length);
++			strlcpy(*pair, key, key_length + 1);
+ 			strlcat(*pair, "=", pair_length);
+ 			strlcat(*pair, Z_STRVAL_PP(element), pair_length);
+ 
+diff --git a/ext/pdo_pgsql/pgsql_driver.c b/ext/pdo_pgsql/pgsql_driver.c
+index ab2c5bfc..37cc0311 100644
+--- a/ext/pdo_pgsql/pgsql_driver.c
++++ b/ext/pdo_pgsql/pgsql_driver.c
+@@ -1116,7 +1116,7 @@ static int pdo_pgsql_handle_factory(pdo_dbh_t *dbh, zval *driver_options TSRMLS_
+ 		goto cleanup;
+ 	}
+ 
+-	PQsetNoticeProcessor(H->server, (void(*)(void*,const char*))_pdo_pgsql_notice, (void *)&dbh);
++	PQsetNoticeProcessor(H->server, (void(*)(void*,const char*))_pdo_pgsql_notice, (void *)dbh);
+ 
+ 	H->attached = 1;
+ 	H->pgoid = -1;
+diff --git a/ext/posix/posix.c b/ext/posix/posix.c
+index 1dfa9997..ff6d1189 100644
+--- a/ext/posix/posix.c
++++ b/ext/posix/posix.c
+@@ -497,22 +497,36 @@ PHP_FUNCTION(posix_setegid)
+ #ifdef HAVE_GETGROUPS
+ PHP_FUNCTION(posix_getgroups)
+ {
+-	gid_t  gidlist[NGROUPS_MAX];
++	gid_t *gidlist;
++	int    ngroups;
+ 	int    result;
+ 	int    i;
+ 
+ 	PHP_POSIX_NO_ARGS;
+-	
+-	if ((result = getgroups(NGROUPS_MAX, gidlist)) < 0) {
++
++	ngroups = getgroups(0, NULL);
++	if (ngroups < 0) {
+ 		POSIX_G(last_error) = errno;
+ 		RETURN_FALSE;
+ 	}
+ 
+ 	array_init(return_value);
++	if (ngroups == 0) {
++		return;
++	}
++
++	gidlist = safe_emalloc(ngroups, sizeof(gid_t), 0);
++	if ((result = getgroups(ngroups, gidlist)) < 0) {
++		efree(gidlist);
++		POSIX_G(last_error) = errno;
++		zval_dtor(return_value);
++		RETURN_FALSE;
++	}
+ 
+ 	for (i=0; i<result; i++) {
+ 		add_next_index_long(return_value, gidlist[i]);
+ 	}
++	efree(gidlist);
+ }
+ #endif
+ /* }}} */
