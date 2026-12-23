@@ -1,0 +1,24 @@
+From: Anatol Belski <ab@php.net>
+Date: Mon, 11 Sep 2017 14:32:54 +0200
+Subject: Fix test compat with libxml2 2.9.5
+
+From 2.9.5 on libxml explcitly initializes the keepBlanks flag.
+
+Origin: https://github.com/php/php-src/commit/3549d9184af0e3bffa393bb2c64f2a2ba3bde43b
+---
+ ext/dom/tests/dom005.phpt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/ext/dom/tests/dom005.phpt b/ext/dom/tests/dom005.phpt
+index 715aec4..0aceb88 100644
+--- a/ext/dom/tests/dom005.phpt
++++ b/ext/dom/tests/dom005.phpt
+@@ -5,7 +5,7 @@ Test 5: HTML Test
+ --FILE--
+ <?php
+ $dom = new domdocument;
+-$dom->loadHTMLFile(dirname(__FILE__)."/test.html");
++$dom->loadHTMLFile(dirname(__FILE__)."/test.html", LIBXML_NOBLANKS);
+ print  "--- save as XML\n";
+ 
+ print adjustDoctype($dom->saveXML());

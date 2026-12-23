@@ -1,0 +1,26 @@
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Build outputs / staging artifacts
+*.deb
+*.changes
+*.build
+*.part
+*.tmp
+*.lock
+!sources.lock
+*.stage/
+*.old/
+dist/
+new_debs/
+old_pages/
+gh_pages_out/
+out/
+repo/
+work/
+AGENTS.md
+
+# macOS Finder metadata
+.DS_Store

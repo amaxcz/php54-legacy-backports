@@ -1,0 +1,266 @@
+diff --git a/Optimizer/block_pass.c b/Optimizer/block_pass.c
+--- a/Optimizer/block_pass.c	2026-12-25 04:00:56
++++ b/Optimizer/block_pass.c	2026-12-25 04:00:57
+@@ -354,7 +354,7 @@
+ 	}
+ }
+ 
+-static inline void del_source(zend_code_block *from, zend_code_block *to)
++static inline void del_source(zend_code_block *from, zend_code_block *to, zend_op_array *op_array)
+ {
+ 	/* delete source 'from' from 'to'-s sources list */
+ 	zend_block_source **cs = &to->sources;
+@@ -1388,7 +1388,7 @@
+ 						last_op->op1.constant = zend_optimizer_add_literal(op_array, &zv TSRMLS_CC);
+ 					}
+ #endif
+-					del_source(block, block->op1_to);
++					del_source(block, block->op1_to, op_array);
+ 					if (block->op1_to->op2_to) {
+ 						block->op2_to = block->op1_to->op2_to;
+ 						ADD_SOURCE(block, block->op2_to);
+@@ -1424,7 +1424,7 @@
+ 						last_op->op1.constant = zend_optimizer_add_literal(op_array, &zv TSRMLS_CC);
+ 					}
+ #endif
+-					del_source(block, block->op1_to);
++					del_source(block, block->op1_to, op_array);
+ 					block->op1_to = NULL;
+ #if 0
+ 				/* Temporarily disabled - see bug #0025274 */
+@@ -1499,13 +1499,13 @@
+ 					last_op->opcode = ZEND_JMP;
+ 					COPY_NODE(last_op->op1, last_op->op2);
+ 					block->op1_to = block->op2_to;
+-					del_source(block, block->follow_to);
++					del_source(block, block->follow_to, op_array);
+ 					block->op2_to = NULL;
+ 					block->follow_to = NULL;
+ 				} else {
+ 					/* JMPNZ(false) -> NOP */
+ 					MAKE_NOP(last_op);
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = NULL;
+ 				}
+ 				break;
+@@ -1537,7 +1537,7 @@
+ 				   target_block->follow_to &&
+ 				   !target_block->protected
+ 				   ) {
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->follow_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target->opcode == INV_COND_EX(last_op->opcode) &&
+@@ -1549,7 +1549,7 @@
+ 					/* JMPZ(X, L), L: X = JMPNZ_EX(X, L2) -> JMPZ(X, L+1) */
+ 					last_op->opcode += 3;
+ 					last_op->result = target->result;
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->follow_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op2_to &&
+@@ -1559,14 +1559,14 @@
+ 						   same_var == VAR_NUM_EX(target->op1) &&
+ 						   !target_block->protected) {
+ 					/* JMPZ(X, L), L: JMPZ(X, L2) -> JMPZ(X, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->op2_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op1_to &&
+ 							target->opcode == ZEND_JMP &&
+ 							!target_block->protected) {
+ 					/* JMPZ(X, L), L: JMP(L2) -> JMPZ(X, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->op1_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op2_to &&
+@@ -1577,7 +1577,7 @@
+ 				        	same_var == VAR_NUM_EX(target->op1) &&
+ 							!target_block->protected) {
+ 					/* JMPZ(X, L), L: JMPZNZ(X, L2, L3) -> JMPZ(X, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					if (last_op->opcode == ZEND_JMPZ) {
+ 						block->op2_to = target_block->op2_to;
+ 					} else {
+@@ -1601,7 +1601,7 @@
+ 
+ 					/* next block is only NOP's */
+ 					if (target == target_end) {
+-						del_source(block, block->follow_to);
++						del_source(block, block->follow_to, op_array);
+ 						block->follow_to = block->follow_to->follow_to;
+ 						ADD_SOURCE(block, block->follow_to);
+ 					} else {
+@@ -1612,7 +1612,7 @@
+ 				if (target->opcode == ZEND_JMP &&
+ 					block->follow_to->op1_to &&
+ 					!block->follow_to->protected) {
+-					del_source(block, block->follow_to);
++					del_source(block, block->follow_to, op_array);
+ 					if (last_op->opcode == ZEND_JMPZ) {
+ 						block->ext_to = block->follow_to->op1_to;
+ 						ADD_SOURCE(block, block->ext_to);
+@@ -1641,7 +1641,7 @@
+ 					 */
+ 					last_op->opcode = ZEND_QM_ASSIGN;
+ 					SET_UNUSED(last_op->op2);
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = NULL;
+ 				}
+ 				break;
+@@ -1683,7 +1683,7 @@
+ 						   (same_t[VAR_NUM_EX(target->op1)] & ZEND_OP1_TYPE(target)) != 0 &&
+ 						   !target_block->protected) {
+ 					/* T = JMPZ_EX(X, L1), L1: JMPZ({X|T}, L2) -> T = JMPZ_EX(X, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->op2_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op2_to &&
+@@ -1692,7 +1692,7 @@
+ 						   (same_t[VAR_NUM_EX(target->op1)] & ZEND_OP1_TYPE(target)) != 0 &&
+ 						   !target_block->protected) {
+ 					/* T = JMPZ_EX(X, L1), L1: JMPNZ({X|T1}, L2) -> T = JMPZ_EX(X, L1+1) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->follow_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op2_to &&
+@@ -1702,7 +1702,7 @@
+ 						   (same_t[VAR_NUM_EX(target->result)] & ZEND_RESULT_TYPE(target)) != 0 &&
+ 						   !target_block->protected) {
+ 					/* T = JMPZ_EX(X, L1), L1: T = JMPNZ_EX(T, L2) -> T = JMPZ_EX(X, L1+1) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->follow_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op2_to &&
+@@ -1712,14 +1712,14 @@
+ 						   (same_t[VAR_NUM_EX(target->result)] & ZEND_RESULT_TYPE(target)) != 0 &&
+ 						   !target_block->protected) {
+ 					/* T = JMPZ_EX(X, L1), L1: T = JMPZ({X|T}, L2) -> T = JMPZ_EX(X, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->op2_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op1_to &&
+ 						   target->opcode == ZEND_JMP &&
+ 						   !target_block->protected) {
+ 					/* T = JMPZ_EX(X, L), L: JMP(L2) -> T = JMPZ(X, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->op1_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op2_to &&
+@@ -1729,7 +1729,7 @@
+ 						   (same_t[VAR_NUM_EX(target->op1)] & ZEND_OP1_TYPE(target)) != 0 &&
+ 						   !target_block->protected) {
+ 					/* T = JMPZ_EX(X, L), L: JMPZNZ({X|T}, L2, L3) -> T = JMPZ_EX(X, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					if (last_op->opcode == ZEND_JMPZ_EX) {
+ 						block->op2_to = target_block->op2_to;
+ 					} else {
+@@ -1764,7 +1764,7 @@
+ 					todel = block->ext_to;
+ 					block->op2_to = NULL;
+ 					block->ext_to = NULL;
+-					del_source(block, todel);
++					del_source(block, todel, op_array);
+ 				} else {
+ 					/* JMPZNZ(true,L1,L2) -> JMP(L2) */
+ 					zend_code_block *todel;
+@@ -1777,7 +1777,7 @@
+ 					todel =  block->op2_to;
+ 					block->op2_to = NULL;
+ 					block->ext_to = NULL;
+-					del_source(block, todel);
++					del_source(block, todel, op_array);
+ 				}
+ 			} else if (block->op2_to == block->ext_to) {
+ 				/* both goto the same one - it's JMP */
+@@ -1829,7 +1829,7 @@
+ 						   same_var == VAR_NUM_EX(target->op1) &&
+ 						   !target_block->protected) {
+ 				    /* JMPZNZ(X, L1, L2), L1: JMPZ(X, L3) -> JMPZNZ(X, L3, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->op2_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target->opcode == ZEND_JMPNZ &&
+@@ -1839,14 +1839,14 @@
+ 						   target_block->follow_to &&
+ 						   !target_block->protected) {
+                     /* JMPZNZ(X, L1, L2), L1: X = JMPNZ(X, L3) -> JMPZNZ(X, L1+1, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->follow_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				} else if (target_block->op1_to &&
+ 					       target->opcode == ZEND_JMP &&
+ 					       !target_block->protected) {
+                     /* JMPZNZ(X, L1, L2), L1: JMP(L3) -> JMPZNZ(X, L3, L2) */
+-					del_source(block, block->op2_to);
++					del_source(block, block->op2_to, op_array);
+ 					block->op2_to = target_block->op1_to;
+ 					ADD_SOURCE(block, block->op2_to);
+ 				}
+diff --git a/ZendAccelerator.c b/ZendAccelerator.c
+--- a/ZendAccelerator.c	2026-12-25 04:00:56
++++ b/ZendAccelerator.c	2026-12-25 04:00:57
+@@ -184,6 +184,8 @@
+ 	}
+ }
+ 
++static void zend_accel_schedule_restart_locked(zend_accel_restart_reason reason TSRMLS_DC);
++
+ void zend_accel_schedule_restart_if_necessary(zend_accel_restart_reason reason TSRMLS_DC)
+ {
+ 	if ((((double) ZSMMG(wasted_shared_memory)) / ZCG(accel_directives).memory_consumption) >= ZCG(accel_directives).max_wasted_percentage) {
+diff --git a/zend_accelerator_debug.c b/zend_accelerator_debug.c
+--- a/zend_accelerator_debug.c	2026-12-25 04:00:56
++++ b/zend_accelerator_debug.c	2026-12-25 04:00:57
+@@ -40,7 +40,12 @@
+ 	if (type <= ZCG(accel_directives).log_verbosity_level) {
+ 
+ 	timestamp = time(NULL);
+-	ta = php_localtime_r(&timestamp, &tmbuf);
++#ifdef ZEND_WIN32
++	ta = localtime(&timestamp);
++	(void)tmbuf;
++#else
++	ta = localtime_r(&timestamp, &tmbuf);
++#endif
+ 	if (ta) {
+ 		strftime(time_string, sizeof(time_string), "%a %b %e %H:%M:%S %Y", ta);
+ 	} else {
+diff --git a/zend_accelerator_module.c b/zend_accelerator_module.c
+--- a/zend_accelerator_module.c	2026-12-25 04:00:56
++++ b/zend_accelerator_module.c	2026-12-25 04:00:57
+@@ -25,6 +25,19 @@
+ #include "ZendAccelerator.h"
+ #include "zend_API.h"
+ #include "zend_shared_alloc.h"
++
++#define SHM_PROTECT() \
++	do { \
++		if (ZCG(accel_directives).protect_memory) { \
++			zend_accel_shared_protect(1 TSRMLS_CC); \
++		} \
++	} while (0)
++#define SHM_UNPROTECT() \
++	do { \
++		if (ZCG(accel_directives).protect_memory) { \
++			zend_accel_shared_protect(0 TSRMLS_CC); \
++		} \
++	} while (0)
+ #include "zend_accelerator_blacklist.h"
+ #include "php_ini.h"
+ #include "SAPI.h"
