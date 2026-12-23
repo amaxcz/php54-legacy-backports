@@ -2845,8 +2845,12 @@ int phar_flush(phar_archive_data *phar, char *user_stub, long len, int convert, 
 			newentry = phar_open_jit(phar, entry, error TSRMLS_CC);
 			if (!newentry) {
 				/* major problem re-opening, so we ignore this file and the error */
-				efree(*error);
-				*error = NULL;
+				if (error) {
+					if (*error) {
+						efree(*error);
+					}
+					*error = NULL;
+				}
 				continue;
 			}
 			entry = newentry;
