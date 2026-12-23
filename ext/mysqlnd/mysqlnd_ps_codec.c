@@ -52,11 +52,45 @@ struct st_mysqlnd_perm_bind mysqlnd_ps_fetch_functions[MYSQL_TYPE_LAST + 1];
 #define MYSQLND_PS_SKIP_RESULT_W_LEN	-1
 #define MYSQLND_PS_SKIP_RESULT_STR		-2
 
+static inline void ps_fetch_over_read_error(zend_uchar ** row)
+{
+	php_error_docref(NULL, E_WARNING, "Malformed server packet. Field length pointing after the end of packet");
+	*row = NULL;
+}
+
+static inline zend_bool ps_fetch_is_packet_over_read_with_variable_length(const unsigned int pack_len,
+		zend_uchar ** row, const zend_uchar *p, unsigned long length)
+{
+	if (pack_len == 0) {
+		return 0;
+	}
+	size_t length_len = *row - p;
+	if (length_len > pack_len || length > pack_len - length_len) {
+		ps_fetch_over_read_error(row);
+		return 1;
+	}
+	return 0;
+}
+
+static inline zend_bool ps_fetch_is_packet_over_read_with_static_length(const unsigned int pack_len,
+		zend_uchar ** row, unsigned long length)
+{
+	if (pack_len > 0 && length > pack_len) {
+		ps_fetch_over_read_error(row);
+		return 1;
+	}
+	return 0;
+}
+
 /* {{{ ps_fetch_from_1_to_8_bytes */
 void ps_fetch_from_1_to_8_bytes(zval *zv, const MYSQLND_FIELD * const field,
 								unsigned int pack_len, zend_uchar **row, zend_bool as_unicode,
 								unsigned int byte_count TSRMLS_DC)
 {
+	if (UNEXPECTED(ps_fetch_is_packet_over_read_with_static_length(pack_len, row, byte_count))) {
+		return;
+	}
+
 	char tmp[22];
 	size_t tmp_len = 0;
 	zend_bool is_bit = field->type == MYSQL_TYPE_BIT;
@@ -198,6 +232,11 @@ void ps_fetch_float(zval *zv, const MYSQLND_FIELD * const field,
 	float fval;
 	double dval;
 	DBG_ENTER("ps_fetch_float");
+
+	if (UNEXPECTED(ps_fetch_is_packet_over_read_with_static_length(pack_len, row, 4))) {
+		return;
+	}
+
 	float4get(fval, *row);
 	(*row)+= 4;
 	DBG_INF_FMT("value=%f", fval);
@@ -255,6 +294,11 @@ void ps_fetch_double(zval *zv, const MYSQLND_FIELD * const field,
 {
 	double value;
 	DBG_ENTER("ps_fetch_double");
+
+	if (UNEXPECTED(ps_fetch_is_packet_over_read_with_static_length(pack_len, row, 8))) {
+		return;
+	}
+
 	float8get(value, *row);
 	ZVAL_DOUBLE(zv, value);
 	(*row)+= 8;
@@ -273,9 +317,14 @@ void ps_fetch_time(zval *zv, const MYSQLND_FIELD * const field,
 	struct st_mysqlnd_time t;
 	unsigned int length; /* First byte encodes the length*/
 	char * value;
+	const zend_uchar *p = *row;
 	DBG_ENTER("ps_fetch_time");
 
 	if ((length = php_mysqlnd_net_field_length(row))) {
+		if (UNEXPECTED(ps_fetch_is_packet_over_read_with_variable_length(pack_len, row, p, length))) {
+			return;
+		}
+
 		zend_uchar *to= *row;
 
 		t.time_type = MYSQLND_TIMESTAMP_TIME;
@@ -326,9 +375,14 @@ void ps_fetch_date(zval *zv, const MYSQLND_FIELD * const field,
 	struct st_mysqlnd_time t = {0};
 	unsigned int length; /* First byte encodes the length*/
 	char * value;
+	const zend_uchar *p = *row;
 	DBG_ENTER("ps_fetch_date");
 
 	if ((length = php_mysqlnd_net_field_length(row))) {
+		if (UNEXPECTED(ps_fetch_is_packet_over_read_with_variable_length(pack_len, row, p, length))) {
+			return;
+		}
+
 		zend_uchar *to= *row;
 
 		t.time_type= MYSQLND_TIMESTAMP_DATE;
@@ -373,9 +427,14 @@ void ps_fetch_datetime(zval *zv, const MYSQLND_FIELD * const field,
 	struct st_mysqlnd_time t;
 	unsigned int length; /* First byte encodes the length*/
 	char * value;
+	const zend_uchar *p = *row;
 	DBG_ENTER("ps_fetch_datetime");
 
 	if ((length = php_mysqlnd_net_field_length(row))) {
+		if (UNEXPECTED(ps_fetch_is_packet_over_read_with_variable_length(pack_len, row, p, length))) {
+			return;
+		}
+
 		zend_uchar *to= *row;
 
 		t.time_type = MYSQLND_TIMESTAMP_DATETIME;
@@ -428,8 +487,16 @@ void ps_fetch_string(zval *zv, const MYSQLND_FIELD * const field,
 	  For now just copy, before we make it possible
 	  to write \0 to the row buffer
 	*/
+	const zend_uchar *p = *row;
 	unsigned long length = php_mysqlnd_net_field_length(row);
 	DBG_ENTER("ps_fetch_string");
+
+	if (length != MYSQLND_NULL_LENGTH) {
+		if (UNEXPECTED(ps_fetch_is_packet_over_read_with_variable_length(pack_len, row, p, length))) {
+			return;
+		}
+	}
+
 	DBG_INF_FMT("len = %lu", length);
 #if MYSQLND_UNICODE
 	if (field->charsetnr == MYSQLND_BINARY_CHARSET_NR) {
@@ -456,7 +523,11 @@ void ps_fetch_bit(zval *zv, const MYSQLND_FIELD * const field,
 				  unsigned int pack_len, zend_uchar **row,
 				  zend_bool as_unicode TSRMLS_DC)
 {
+	const zend_uchar *p = *row;
 	unsigned long length= php_mysqlnd_net_field_length(row);
+	if (UNEXPECTED(ps_fetch_is_packet_over_read_with_variable_length(pack_len, row, p, length))) {
+		return;
+	}
 	ps_fetch_from_1_to_8_bytes(zv, field, pack_len, row, as_unicode, length TSRMLS_CC);
 }
 /* }}} */
