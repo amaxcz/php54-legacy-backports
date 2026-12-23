@@ -35,6 +35,8 @@
 # include <stdlib.h>
 #endif
 
+#include <limits.h>
+
 #include <errno.h>
 
 #include "php_iconv.h"
@@ -2214,6 +2216,11 @@ PHP_FUNCTION(iconv_mime_encode)
 				lfchars = Z_STRVAL_PP(ppval);
 			}
 		}
+	}
+
+	if (line_len <= 0 || line_len > INT_MAX) {
+		php_error_docref(NULL TSRMLS_CC, E_WARNING, "line-length must be between 1 and %d", INT_MAX);
+		RETURN_FALSE;
 	}
 
 	err = _php_iconv_mime_encode(&retval, field_name, field_name_len,
