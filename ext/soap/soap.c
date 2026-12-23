@@ -583,6 +583,7 @@ static void php_soap_init_globals(zend_soap_globals *soap_globals TSRMLS_DC)
 	soap_globals->mem_cache = NULL;
 	soap_globals->ref_map = NULL;
 	soap_globals->zval_to_xml_map = NULL;
+	soap_globals->decode_depth = 0;
 }
 
 PHP_MSHUTDOWN_FUNCTION(soap)
@@ -612,6 +613,7 @@ PHP_RINIT_FUNCTION(soap)
 	SOAP_GLOBAL(features) = 0;
 	SOAP_GLOBAL(ref_map) = NULL;
 	SOAP_GLOBAL(zval_to_xml_map) = NULL;
+	SOAP_GLOBAL(decode_depth) = 0;
 	return SUCCESS;
 }
 
