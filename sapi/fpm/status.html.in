@@ -108,6 +108,14 @@
 
 			xhr_object = create_ajax();
 
+			function set_text(element, value) {
+				if (typeof element.textContent != "undefined") {
+					element.textContent = value;
+				} else {
+					element.innerText = value;
+				}
+			}
+
 			function create_ajax() {
 				if (window.XMLHttpRequest) {
 					return new XMLHttpRequest();
@@ -284,7 +292,7 @@
 				try {
 					json = JSON.parse(txt);
 				} catch (e) {
-					doc_status.innerHTML =  "Error while parsing json: '" + e + "': <br /><pre>" + txt + "</pre>";
+					set_text(doc_status, "Error while parsing json: '" + e + "':\n" + txt);
 					return;
 				}
 
@@ -301,11 +309,11 @@
 					}
 					var cell = row.insertCell(row.cells.length);
 					cell.className = "e";
-					cell.innerHTML = key;
+					set_text(cell, key);
 
 					cell = row.insertCell(row.cells.length);
 					cell.className = "v";
-					cell.innerHTML = value;
+					set_text(cell, value);
 				}
 
 				if (json.processes) {
@@ -326,52 +334,52 @@
 						var c = odd++ % 2 == 0 ? "v" : "w";
 						var row = table.insertRow(-1);
 						row.className = c;
-						row.insertCell(-1).innerHTML = proc.pid;
+						set_text(row.insertCell(-1), proc.pid);
 						row.cells[row.cells.length - 1].__search_v = proc.pid;
 						row.cells[row.cells.length - 1].__search_t = 0;
 
-						row.insertCell(-1).innerHTML = date(proc['start time'] * 1000);;
+						set_text(row.insertCell(-1), date(proc['start time'] * 1000));
 						row.cells[row.cells.length - 1].__search_v = proc['start time'];
 						row.cells[row.cells.length - 1].__search_t = 0;
 
-						row.insertCell(-1).innerHTML = time_s(proc['start since']);
+						set_text(row.insertCell(-1), time_s(proc['start since']));
 						row.cells[row.cells.length - 1].__search_v = proc['start since'];
 						row.cells[row.cells.length - 1].__search_t = 0;
 
-						row.insertCell(-1).innerHTML = proc.requests;
+						set_text(row.insertCell(-1), proc.requests);
 						row.cells[row.cells.length - 1].__search_v = proc.requests;
 						row.cells[row.cells.length - 1].__search_t = 0;
 
-						row.insertCell(-1).innerHTML = time_u(proc['request duration']);
+						set_text(row.insertCell(-1), time_u(proc['request duration']));
 						row.cells[row.cells.length - 1].__search_v = proc['request duration'];
 						row.cells[row.cells.length - 1].__search_t = 0;
 
-						row.insertCell(-1).innerHTML = proc['request method'];
+						set_text(row.insertCell(-1), proc['request method']);
 						row.cells[row.cells.length - 1].__search_v = proc['request method'];
 						row.cells[row.cells.length - 1].__search_t = 1;
 
-						row.insertCell(-1).innerHTML = proc['request uri'];
+						set_text(row.insertCell(-1), proc['request uri']);
 						row.cells[row.cells.length - 1].__search_v = proc['request uri'];
 						row.cells[row.cells.length - 1].__search_t = 1;
 
-						row.insertCell(-1).innerHTML = proc['content length'];
+						set_text(row.insertCell(-1), proc['content length']);
 						row.cells[row.cells.length - 1].__search_v = proc['content length'];
 						row.cells[row.cells.length - 1].__search_t = 0;
 
-						row.insertCell(-1).innerHTML = proc.user;
+						set_text(row.insertCell(-1), proc.user);
 						row.cells[row.cells.length - 1].__search_v = proc.user;
 						row.cells[row.cells.length - 1].__search_t = 1;
 
-						row.insertCell(-1).innerHTML = proc.script;
+						set_text(row.insertCell(-1), proc.script);
 						row.cells[row.cells.length - 1].__search_v = proc.script;
 						row.cells[row.cells.length - 1].__search_t = 1;
 
 						if (cpumem) {
-							row.insertCell(-1).innerHTML = cpu(proc['last request cpu']);
+							set_text(row.insertCell(-1), cpu(proc['last request cpu']));
 							row.cells[row.cells.length - 1].__search_v = proc['last request cpu'];
 							row.cells[row.cells.length - 1].__search_t = 0;
 
-							row.insertCell(-1).innerHTML = memory(proc['last request memory']);
+							set_text(row.insertCell(-1), memory(proc['last request memory']));
 							row.cells[row.cells.length - 1].__search_v = proc['last request memory'];
 							row.cells[row.cells.length - 1].__search_t = 0;
 						}
