@@ -1,0 +1,69 @@
+id,component,status,patch,summary
+CVE-2019-9675,phar,fixed,CVE-2019-9675.patch,Phar tar header boundary check
+CVE-2020-7068,phar,fixed,CVE-2020-7068.patch,Use-after-free in phar
+CVE-2020-7070,standard,fixed,CVE-2020-7070.patch,urldecode null byte handling in cookies/sessions
+CVE-2020-7071,filter,fixed,CVE-2020-7071.patch,filter_var URL validation bypass
+CVE-2021-21702,soap,fixed,CVE-2021-21702.patch,NULL pointer dereference in soap
+CVE-2021-21703,fpm,fixed,CVE-2021-21703.patch,FPM scoreboard heap use-after-free
+CVE-2021-21704,pdo_firebird,fixed,CVE-2021-21704.patch,pdo_firebird_handle_doer stack overflow
+CVE-2021-21705,filter,fixed,CVE-2021-21705.patch,SSRF in FILTER_VALIDATE_URL
+CVE-2021-21707,xmlrpc,fixed,CVE-2021-21707.patch,XML-RPC entity expansion / OOB read
+CVE-2022-31625,pdo_pgsql,fixed,CVE-2022-31625.patch,PostgreSQL authentication bypass / uninitialized memory
+CVE-2022-31626,mysqlnd,fixed,CVE-2022-31626.patch,mysqlnd password buffer overflow
+CVE-2022-31628,dom,fixed,CVE-2022-31628-1.patch;CVE-2022-31628-2.patch,DOM/libxml infinite loop DoS
+CVE-2022-31629,standard,fixed,CVE-2022-31629.patch,Cookie name/value encoding bypass
+CVE-2022-31631,pdo_sqlite,fixed,CVE-2022-31631.patch,OOB read in PDO SQLite
+CVE-2023-0567,standard,fixed,CVE-2023-0567.patch,OpenSSL/bcrypt password buffer overflow
+CVE-2023-0568,session,fixed,CVE-2023-0568.patch,Core path length buffer overflow
+CVE-2023-0662,main,fixed,CVE-2023-0662.patch,DoS via excessive HTTP form fields
+CVE-2023-3823,libxml,fixed,CVE-2023-3823.patch,libxml external entity loading
+CVE-2023-3824,phar,fixed,CVE-2023-3824.patch,Buffer overflow in phar directory parsing
+CVE-2024-2756,standard,fixed,CVE-2024-2756.patch,Cookie prefix handling bypass
+CVE-2024-5458,filter,fixed,CVE-2024-5458.patch,filter_var IPv6 validation bypass
+CVE-2024-8925,main,fixed,CVE-2024-8925.patch,Multipart parsing boundary issue
+CVE-2024-8927,cgi,fixed,CVE-2024-8927.patch,CGI command/argument injection
+CVE-2024-8929,zend,fixed,CVE-2024-8929.patch,mysqlnd/zend_strtod OOB write
+CVE-2024-11233,gd,fixed,CVE-2024-11233.patch,Single-byte filter/GD integer overflow
+CVE-2024-11234,zip,fixed,CVE-2024-11234.patch,ZIP/proxy CRLF / corrupted archive loop
+CVE-2024-11236,soap,fixed,CVE-2024-11236/01-7742f79.patch;CVE-2024-11236/02-2dbe142.patch,SOAP SSRF / schema resolution hardening
+CVE-2025-1219,streams,fixed,CVE-2025-1219/01-f901bec494a.patch;CVE-2025-1219/02-b6004a043c1.patch,HTTP stream header parsing bounds
+CVE-2025-1220,streams,fixed,CVE-2025-1220.patch,Reject NUL bytes in fsockopen/stream_socket_client hostnames
+CVE-2025-1735,pgsql,fixed,CVE-2025-1735.patch,Check errors during PostgreSQL string escaping
+CVE-2025-6491,soap,fixed,CVE-2025-6491.patch,NULL pointer dereference in soap on large QName prefix
+CVE-2025-14181,soap,fixed,CVE-2025-14181.patch,Chunked transfer-encoding integer overflow checks in soap
+CVE-2026-6103,phar,fixed,CVE-2026-6103.patch,Phar tar entry size validation
+CVE-2026-6722,soap,fixed,CVE-2026-6722.patch,Stale SOAP_GLOBAL(ref_map) pointer with Apache Map
+CVE-2026-6735,fpm,fixed,CVE-2026-6735.patch,FPM status endpoint XSS mitigation
+CVE-2026-7260,phar,fixed,CVE-2026-7260.patch,Circular symlink detection in phar tar
+CVE-2026-7261,soap,fixed,CVE-2026-7261.patch,UAF after header parsing failure with SOAP_PERSISTENCE_SESSION
+CVE-2026-7262,soap,fixed,CVE-2026-7262.patch,Apache map NULL value check in soap
+CVE-2026-7568,standard,fixed,CVE-2026-7568.patch,Signed integer overflow in metaphone
+CVE-2026-9672,gd,fixed,CVE-2026-9672.patch,libgd GIF LZW static data table initialization
+CVE-2026-14355,openssl,fixed,CVE-2026-14355.patch,Heap buffer overflow in AES-WRAP-PAD mode
+CVE-2026-17543,pgsql,fixed,CVE-2026-17543.patch,SQL injection in pgsql E'...' backslash escaping
+CVE-2026-91765,soap,fixed,CVE-2026-91765.patch,Unbounded recursion in soap XML parsing and decoding
+CVE-2026-91766,streams,fixed,CVE-2026-91766_CVE-2026-93682.patch,Cross-origin redirect credential stripping
+CVE-2026-92842,streams,fixed,CVE-2026-92842.patch,Heap buffer overflow in convert stream filters with NUL
+CVE-2026-93682,streams,fixed,CVE-2026-91766_CVE-2026-93682.patch,Relative Location OOB read and redirect method handling
+CVE-2026-109618,main,fixed,CVE-2026-109618_CVE-2026-109619.patch,Null request pointers on bailout in SAPI
+CVE-2026-109619,main,fixed,CVE-2026-109618_CVE-2026-109619.patch,Multipart header filtering and upload progress state
+CVE-2026-126714,core,fixed,CVE-2026-126714.patch,Backported PHP 2026 security fix
+CVE-2026-128064,core,fixed,CVE-2026-128064.patch,Backported PHP 2026 security fix
+CVE-2026-128988,standard,fixed,CVE-2026-128988_CVE-2026-150185_CVE-2026-151083.patch,Multibyte POSIX shell escaping hardening
+CVE-2026-129291,core,fixed,CVE-2026-129291.patch,Backported PHP 2026 security fix
+CVE-2026-129496,main,fixed,CVE-2026-129496.patch,Reset PG(modules_activated) before module deactivation
+CVE-2026-129538,core,fixed,CVE-2026-129538.patch,Backported PHP 2026 security fix
+CVE-2026-150185,standard,fixed,CVE-2026-128988_CVE-2026-150185_CVE-2026-151083.patch,Shell escaping backport
+CVE-2026-150387,fpm,fixed,CVE-2026-150387-fpm-status-template-xss.patch,FPM status HTML template XSS fix
+CVE-2026-150630,apache2handler,fixed,CVE-2026-151113_CVE-2026-150630-apache-lifecycle.patch,Apache handler nested request lifecycle fix
+CVE-2026-151083,standard,fixed,CVE-2026-128988_CVE-2026-150185_CVE-2026-151083.patch,Shell escaping backport
+CVE-2026-151113,apache2handler,fixed,CVE-2026-151113_CVE-2026-150630-apache-lifecycle.patch,Apache handler re-entry/use-after-free fix
+CVE-2026-151070,mysqlnd,not_affected,,PHP 5.4 mysqlnd has no gb18030 charset implementation; external libmysqlclient18 is out of scope
+CVE-2026-150691,opcache,deferred,,Applies to separate PECL OPcache JIT; not part of php5 core source tree
+GHSA-ch8v-r6jh-4vvr,filter,fixed,GHSA-ch8v-r6jh-4vvr.patch,Encode 0xFF in FILTER_SANITIZE_ENCODED
+GHSA-4w77-75f9-2c8w,pgsql,fixed,GHSA-4w77-75f9-2c8w.patch,PostgreSQL quoting bypass
+GHSA-wg4p-4hqh-c3g9,xml,fixed,GHSA-wg4p-4hqh-c3g9.patch,XML_OPTION_SKIP_TAGSTART bounds check
+GHSA-3mg3-cr28-46gc,fpm,fixed,GHSA-3mg3-cr28-46gc-fpm-status-escaping.patch,FPM status field escaping
+GHSA-626f-5vcj-8h2p,main,fixed,GHSA-626f-5vcj-8h2p-upload-startup-cleanup.patch,Upload startup cleanup
+GHSA-68fq-fh7h-f8gr,phar,fixed,GHSA-68fq-fh7h-f8gr-phar-signature-downgrade.patch,Phar signature downgrade protection
+GH-25329,zend,fixed,GH-25329-string-offset-error-handler-lifetime.patch,Retain string offset operands across user error handlers
