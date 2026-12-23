@@ -233,6 +233,55 @@ PHP_FUNCTION(passthru)
 }
 /* }}} */
 
+#ifndef PHP_WIN32
+/* Return true when a multibyte character contains shell syntax as an ASCII byte. */
+static zend_bool php_escape_shell_mb_has_syntax(const char *s, int len)
+{
+	int i;
+	for (i = 0; i < len; i++) {
+		if ((unsigned char) s[i] < 0x80 && !ZEND_IS_DIGIT(s[i])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Some BSD locales accept lead bytes with invalid trail bytes. */
+static zend_bool php_escape_shell_mb_is_bogus(const char *s, int len)
+{
+	int i;
+	for (i = 1; i < len; i++) {
+		unsigned char c = (unsigned char) s[i];
+		if (c < 0x30 || (len > 2 && c < 0x80 && !ZEND_IS_DIGIT(c))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Split a possible GB18030 four-byte character before a digit. */
+static size_t php_escape_shell_split_digit(char *out, size_t y, char quote)
+{
+	if (y > 1 && ZEND_IS_DIGIT(out[y - 1]) && (unsigned char) out[y - 2] >= 0x80) {
+		out[y + 1] = out[y - 1];
+		out[y - 1] = quote;
+		out[y] = quote;
+		y += 2;
+	}
+	return y;
+}
+
+/* Keep a preceding lead byte from consuming the shell escape byte. */
+static size_t php_escape_shell_cmd_sync(char *out, size_t y, char quote)
+{
+	if (y > 0 && (unsigned char) out[y - 1] >= 0x80) {
+		out[y++] = quote;
+		out[y++] = quote;
+	}
+	return y;
+}
+#endif
+
 /* {{{ php_escape_shell_cmd
    Escape all chars that could possibly be used to
    break out of a shell command
@@ -247,25 +296,55 @@ PHPAPI char *php_escape_shell_cmd(char *str)
 	register int x, y, l = strlen(str);
 	char *cmd;
 	char *p = NULL;
-	size_t estimate = (2 * l) + 1;
+	int mb_len;
+	size_t estimate = (4 * (size_t) l) + 1;
+#ifndef PHP_WIN32
+	size_t mb_end = 0;
+#endif
 
 	TSRMLS_FETCH();
 
-	cmd = safe_emalloc(2, l, 1);
+	cmd = safe_emalloc(4, l, 1);
+#ifndef PHP_WIN32
+	php_mblen(NULL, 0);
+#endif
 
 	for (x = 0, y = 0; x < l; x++) {
-		int mb_len = php_mblen(str + x, (l - x));
+#ifndef PHP_WIN32
+		mb_len = x < mb_end ? 1 : php_mblen(str + x, (l - x));
+#else
+		mb_len = php_mblen(str + x, (l - x));
+#endif
 
 		/* skip non-valid multibyte characters */
 		if (mb_len < 0) {
+			php_mblen(NULL, 0);
 			continue;
-		} else if (mb_len > 1) {
+		}
+#ifndef PHP_WIN32
+		if (mb_len > 1) {
+			if (php_escape_shell_mb_is_bogus(str + x, mb_len)) {
+				php_mblen(NULL, 0);
+				continue;
+			}
+			mb_end = x + mb_len;
+			if (php_escape_shell_mb_has_syntax(str + x, mb_len)) {
+				mb_len = 1;
+			}
+		}
+#endif
+		if (mb_len > 1) {
 			memcpy(cmd + y, str + x, mb_len);
 			y += mb_len;
 			x += mb_len - 1;
 			continue;
 		}
 
+#ifndef PHP_WIN32
+		if (ZEND_IS_DIGIT(str[x])) {
+			y = php_escape_shell_cmd_sync(cmd, y, p ? *p : '\'');
+		}
+#endif
 		switch (str[x]) {
 #ifndef PHP_WIN32
 			case '"':
@@ -275,6 +354,7 @@ PHPAPI char *php_escape_shell_cmd(char *str)
 				} else if (p && *p == str[x]) {
 					p = NULL;
 				} else {
+					y = php_escape_shell_cmd_sync(cmd, y, p ? *p : '\'');
 					cmd[y++] = '\\';
 				}
 				cmd[y++] = str[x];
@@ -309,6 +389,16 @@ PHPAPI char *php_escape_shell_cmd(char *str)
 			case '\\':
 			case '\x0A': /* excluding these two */
 			case '\xFF':
+#ifndef PHP_WIN32
+				if (p && x < mb_end) {
+					cmd[y++] = *p;
+					cmd[y++] = '\\';
+					cmd[y++] = str[x];
+					cmd[y++] = *p;
+					break;
+				}
+				y = php_escape_shell_cmd_sync(cmd, y, p ? *p : '\'');
+#endif
 #ifdef PHP_WIN32
 				cmd[y++] = '^';
 #else
@@ -339,6 +429,9 @@ PHPAPI char *php_escape_shell_arg(char *str)
 	int x, y = 0, l = strlen(str);
 	char *cmd;
 	size_t estimate = (4 * l) + 3;
+#ifndef PHP_WIN32
+	size_t mb_end = 0, mb_out = 0;
+#endif
 
 	TSRMLS_FETCH();
 
@@ -347,19 +440,41 @@ PHPAPI char *php_escape_shell_arg(char *str)
 #ifdef PHP_WIN32
 	cmd[y++] = '"';
 #else
+	php_mblen(NULL, 0);
 	cmd[y++] = '\'';
 #endif
 
 	for (x = 0; x < l; x++) {
+#ifndef PHP_WIN32
+		int mb_len = x < mb_end ? 1 : php_mblen(str + x, (l - x));
+#else
 		int mb_len = php_mblen(str + x, (l - x));
+#endif
 
 		/* skip non-valid multibyte characters */
 		if (mb_len < 0) {
+			php_mblen(NULL, 0);
 			continue;
-		} else if (mb_len > 1) {
+		}
+#ifndef PHP_WIN32
+		if (mb_len > 1) {
+			if (php_escape_shell_mb_is_bogus(str + x, mb_len)) {
+				php_mblen(NULL, 0);
+				continue;
+			}
+			mb_end = x + mb_len;
+			if (php_escape_shell_mb_has_syntax(str + x, mb_len)) {
+				mb_len = 1;
+			}
+		}
+#endif
+		if (mb_len > 1) {
 			memcpy(cmd + y, str + x, mb_len);
 			y += mb_len;
 			x += mb_len - 1;
+#ifndef PHP_WIN32
+			mb_out = y;
+#endif
 			continue;
 		}
 
@@ -372,6 +487,9 @@ PHPAPI char *php_escape_shell_arg(char *str)
 			break;
 #else
 		case '\'':
+			if (y != mb_out) {
+				y = php_escape_shell_split_digit(cmd, y, '\'');
+			}
 			cmd[y++] = '\'';
 			cmd[y++] = '\\';
 			cmd[y++] = '\'';
@@ -392,6 +510,9 @@ PHPAPI char *php_escape_shell_arg(char *str)
 
 	cmd[y++] = '"';
 #else
+	if (y != mb_out) {
+		y = php_escape_shell_split_digit(cmd, y, '\'');
+	}
 	cmd[y++] = '\'';
 #endif
 	cmd[y] = '\0';

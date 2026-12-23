@@ -67,6 +67,30 @@
 		goto premature_end; \
 	} \
 
+/* Check that a length-encoded integer is fully inside the current packet. */
+static zend_bool php_mysqlnd_field_length_is_available(const zend_uchar *p, const zend_uchar *end)
+{
+	size_t length;
+
+	if (p >= end) {
+		return FALSE;
+	}
+	switch (*p) {
+		case 252:
+			length = 3;
+			break;
+		case 253:
+			length = 4;
+			break;
+		case 254:
+			length = 9;
+			break;
+		default:
+			length = 1;
+	}
+	return (size_t) (end - p) >= length;
+}
+
 
 static const char *unknown_sqlstate= "HY000";
 
@@ -381,6 +405,9 @@ php_mysqlnd_greet_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 
 	if ((size_t) (p - buf) < packet->header.size) {
 		/* auth_plugin_data is split into two parts */
+		if (packet->header.size - (size_t) (p - buf) < SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323) {
+			goto premature_end;
+		}
 		memcpy(packet->auth_plugin_data + SCRAMBLE_LENGTH_323, p, SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323);
 		p+= SCRAMBLE_LENGTH - SCRAMBLE_LENGTH_323;
 		p++; /* 0x0 at the end of the scramble and thus last byte in the packet in 5.1 and previous */
@@ -1203,6 +1230,9 @@ php_mysqlnd_rset_field_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 	meta = packet->metadata;
 
 	for (i = 0; i < field_count; i += 2) {
+		if (!php_mysqlnd_field_length_is_available(p, buf + packet->header.size)) {
+			goto premature_end;
+		}
 		len = php_mysqlnd_net_field_length(&p);
 		BAIL_IF_NO_MORE_DATA;
 		switch ((len)) {
@@ -1213,6 +1243,10 @@ php_mysqlnd_rset_field_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 			case MYSQLND_NULL_LENGTH:
 				goto faulty_or_fake;
 			default:
+				if ((size_t) (p - buf) > packet->header.size ||
+					packet->header.size - (size_t) (p - buf) < len) {
+					goto premature_end;
+				}
 				*(const char **)(((char *)meta) + rset_field_offsets[i]) = (const char *)p;
 				*(unsigned int *)(((char*)meta) + rset_field_offsets[i+1]) = len;
 				p += len;
@@ -1222,7 +1256,10 @@ php_mysqlnd_rset_field_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 		BAIL_IF_NO_MORE_DATA;
 	}
 
-	/* 1 byte length */
+	/* Length byte and all 12 fixed metadata bytes must fit in the packet. */
+	if ((size_t) (p - begin) + 1 + 12 > packet->header.size) {
+		goto premature_end;
+	}
 	if (12 != *p) {
 		DBG_ERR_FMT("Protocol error. Server sent false length. Expected 12 got %d", (int) *p);
 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Protocol error. Server sent false length. Expected 12");
@@ -1269,28 +1306,29 @@ php_mysqlnd_rset_field_read(void * _packet, MYSQLND_CONN_DATA * conn TSRMLS_DC)
 	  NULL_LENGTH (0xFB) comes from COM_FIELD_LIST when the default value is NULL.
 	  Otherwise the string is length encoded.
 	*/
-	if (packet->header.size > (size_t) (p - buf) &&
-		(len = php_mysqlnd_net_field_length(&p)) &&
-		len != MYSQLND_NULL_LENGTH)
-	{
-		BAIL_IF_NO_MORE_DATA;
-		DBG_INF_FMT("Def found, length %lu, persistent=%u", len, packet->persistent_alloc);
-		if (conn->net->cmd_buffer.length - (size_t) (p - buf) < len) {
-			size_t sz = (size_t) (p - buf) - conn->net->cmd_buffer.length + len;
-			DBG_ERR_FMT("RSET_FIELD packet additional data length is past %zu bytes the packet size", sz);
-			php_error_docref(NULL TSRMLS_CC, E_WARNING,
-				"RSET_FIELD packet additional data length is past %zu bytes the packet size", sz);
-			DBG_RETURN(FAIL);
+	if (packet->header.size > (size_t) (p - buf)) {
+		if (!php_mysqlnd_field_length_is_available(p, buf + packet->header.size)) {
+			goto premature_end;
 		}
-		meta->def = mnd_pemalloc(len + 1, packet->persistent_alloc);
-		if (!meta->def) {
-			SET_OOM_ERROR(*conn->error_info);
-			DBG_RETURN(FAIL);		
+		len = php_mysqlnd_net_field_length(&p);
+		if (len && len != MYSQLND_NULL_LENGTH) {
+			BAIL_IF_NO_MORE_DATA;
+			DBG_INF_FMT("Def found, length %lu, persistent=%u", len, packet->persistent_alloc);
+			if ((size_t) (p - buf) > packet->header.size || packet->header.size - (size_t) (p - buf) < len) {
+				php_error_docref(NULL TSRMLS_CC, E_WARNING,
+					"RSET_FIELD packet additional data length exceeds packet size");
+				DBG_RETURN(FAIL);
+			}
+			meta->def = mnd_pemalloc(len + 1, packet->persistent_alloc);
+			if (!meta->def) {
+				SET_OOM_ERROR(*conn->error_info);
+				DBG_RETURN(FAIL);
+			}
+			memcpy(meta->def, p, len);
+			meta->def[len] = '\0';
+			meta->def_length = len;
+			p += len;
 		}
-		memcpy(meta->def, p, len);
-		meta->def[len] = '\0';
-		meta->def_length = len;
-		p += len;
 	}
 
 	DBG_INF_FMT("allocing root. persistent=%u", packet->persistent_alloc);
