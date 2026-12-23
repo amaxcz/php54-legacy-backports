@@ -174,6 +174,9 @@ static int php_dom_iterator_current_key(zend_object_iterator *iter, char **str_k
 		return HASH_KEY_IS_LONG;
 	} else {
 		curobj = iterator->curobj;
+		if (curobj == NULL || Z_TYPE_P(curobj) != IS_OBJECT) {
+			return HASH_KEY_NON_EXISTANT;
+		}
 
 		intern = (dom_object *)zend_object_store_get_object(curobj TSRMLS_CC);
 		if (intern != NULL && intern->ptr != NULL) {
