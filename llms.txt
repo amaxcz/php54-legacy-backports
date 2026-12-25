@@ -1,0 +1,62 @@
+# PHP 5.4 Legacy Backports
+
+> Security backports for PHP 5.4.45 on Debian 7 Wheezy (heavy development; Ubuntu 12.04 Precise ships PHP 5.3 natively).
+
+### Key Facts
+- Suites: wheezy (component: main, architectures: all, amd64).
+- Baseline: Debian 7 ELTS php5 5.4.45-0+deb7u30 with zero-fuzz backport series (uses system OpenSSL 1.0 for now).
+- Packages: php5, php5-common, php5-cli, php5-cgi, php5-fpm, libapache2-mod-php5, libapache2-mod-php5filter, libphp5-embed, and standard php5-* extensions.
+- HTTPS endpoint: https://php54-legacy-backports.dont-stop-me-now.com/
+- Plain HTTP endpoint: http://php54-legacy-backports.dont-stop-me-now.com/
+- Source code & documentation: https://github.com/amaxcz/php54-legacy-backports
+- Security / CVE matrix (HTML & CSV): https://php54-legacy-backports.dont-stop-me-now.com/security/ (https://php54-legacy-backports.dont-stop-me-now.com/security.csv)
+- Machine-readable release manifest: https://php54-legacy-backports.dont-stop-me-now.com/releases.json
+- OpenPGP RSA-4096 fingerprint: 8DDAA69FDE6C2B8A76D1EEBC6C9703C987E8BE47
+- key.gpg SHA-256: f48f48984ec7baafb4ca0156c9fe9f9b800e7ede809ec72acb6d19d3e33ebd02
+- key.asc SHA-256: d7f3f0da42ddedc9c8b162523a2f893e838877f5a7d138b191c867c39dee47a5
+- Last repository build: 2026-12-25T06:19:55Z
+
+### Published Packages
+- [wheezy] libapache2-mod-php5 (5.4.45-1+amaxcz.20261225.0557, amd64, 2425592 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/l/libapache2-mod-php5/libapache2-mod-php5_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=789c0ec3f4828c498304c07996d7e574b9aeb435fdbfc610620e0cc718b4485c
+- [wheezy] libapache2-mod-php5filter (5.4.45-1+amaxcz.20261225.0557, amd64, 2422650 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/l/libapache2-mod-php5filter/libapache2-mod-php5filter_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=adf5fd3fcd8c6d4601b3756cf15e7025a1baada47d0b8265d81c95610f112d9a
+- [wheezy] libphp5-embed (5.4.45-1+amaxcz.20261225.0557, amd64, 2420312 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/l/libphp5-embed/libphp5-embed_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=ba40dd292de6fd1cfefb7f3cbc30388615aac2c40e3607eec562e30bc5613ef5
+- [wheezy] php-pear (5.4.45-1+amaxcz.20261225.0557, all, 370092 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php-pear/php-pear_5.4.45-1+amaxcz.20261225.0557_all.deb | sha256=ee5572313716c556f05472f1268ce504b2da7b45daaaf8cb5ee2058857bc6941
+- [wheezy] php5 (5.4.45-1+amaxcz.20261225.0557, all, 1042 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5/php5_5.4.45-1+amaxcz.20261225.0557_all.deb | sha256=fdb912496479f0ac9eb75637883e306df647717413db00ce22acbe29914dd673
+- [wheezy] php5-apcu (4.0.11-1+amaxcz.20261225.0557, amd64, 208460 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-apcu/php5-apcu_4.0.11-1+amaxcz.20261225.0557_amd64.deb | sha256=df48f82d0bb6e751b1b72f166a33ca8b93e91b9977d053961a3e9dad1704103d
+- [wheezy] php5-cgi (5.4.45-1+amaxcz.20261225.0557, amd64, 4624024 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-cgi/php5-cgi_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=fc6a85510e4ccac01347b70fcdf0de2df13886ae2f05557f577a6078ff6b6b80
+- [wheezy] php5-cli (5.4.45-1+amaxcz.20261225.0557, amd64, 2320716 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-cli/php5-cli_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=79edd734426f41b94a04705c9e8ec35a8ba0d32a3683025d3944e9c3c031f4ef
+- [wheezy] php5-common (5.4.45-1+amaxcz.20261225.0557, amd64, 663132 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-common/php5-common_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=b4f28ee284ed28a227d3e27d9b4d0969911251d4dafc09d918fb1f32e41b9085
+- [wheezy] php5-curl (5.4.45-1+amaxcz.20261225.0557, amd64, 29526 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-curl/php5-curl_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=d3ad01269df5e068a405b2b1aed6b09a48093a7488b7ae6682758af26c1b8b04
+- [wheezy] php5-dbg (5.4.45-1+amaxcz.20261225.0557, amd64, 14643976 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-dbg/php5-dbg_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=a8117b7f0ee0864bf023799589c78b42dece14d529938e823166feab069003ae
+- [wheezy] php5-dev (5.4.45-1+amaxcz.20261225.0557, amd64, 501846 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-dev/php5-dev_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=c7b7790430cfebfa575186423cc0b6928155f12a786d426433524f107c03dcb5
+- [wheezy] php5-enchant (5.4.45-1+amaxcz.20261225.0557, amd64, 9910 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-enchant/php5-enchant_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=4ea249173d73fb21303c6d11559f0a1a0b1c89dd4411f858972f298a90f4c734
+- [wheezy] php5-fpm (5.4.45-1+amaxcz.20261225.0557, amd64, 2354826 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-fpm/php5-fpm_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=4d692cc7efeb6cd237de45b160bae66040de046e6d5989fb77174c316fe6a38d
+- [wheezy] php5-gd (5.4.45-1+amaxcz.20261225.0557, amd64, 35710 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-gd/php5-gd_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=9d59056bcaec28194d4f43ab5b53cc351187bcd1784374a99ab06bbb947c04b5
+- [wheezy] php5-gmp (5.4.45-1+amaxcz.20261225.0557, amd64, 17014 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-gmp/php5-gmp_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=2c871a4e5c4a7785dd3f14ba3f32b8dafe7747cf9b221aad450ee0d400429e3f
+- [wheezy] php5-igbinary (2.0.8-1+amaxcz.20261225.0557, amd64, 110344 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-igbinary/php5-igbinary_2.0.8-1+amaxcz.20261225.0557_amd64.deb | sha256=486f2f6fffa3c1795455d615002e0ee7715fa3abbd232bce9a9b1ae562d7d380
+- [wheezy] php5-imap (5.4.45-1+amaxcz.20261225.0557, amd64, 35788 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-imap/php5-imap_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=f90274f34fb7b874a400f4f1dcbe4a60994c333e6f3e954d0ee0d03698dc50ac
+- [wheezy] php5-interbase (5.4.45-1+amaxcz.20261225.0557, amd64, 49710 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-interbase/php5-interbase_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=3076af26eca1182d9653bebba92c92e63be05406db2fb86c8015162c608fcf24
+- [wheezy] php5-intl (5.4.45-1+amaxcz.20261225.0557, amd64, 72358 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-intl/php5-intl_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=260841f3b8c3f701f4aefc3a9c5bfa93dd037ec9f33f436da00701e2461e4db9
+- [wheezy] php5-ldap (5.4.45-1+amaxcz.20261225.0557, amd64, 23936 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-ldap/php5-ldap_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=3988705563ae63f7c84090eba1dda9436f8ad0a7a043448e5c6909e6775a1869
+- [wheezy] php5-mcrypt (5.4.45-1+amaxcz.20261225.0557, amd64, 16160 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-mcrypt/php5-mcrypt_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=29704d1f10107df6e42959a8c925147263f45461d034ee89be1141873bcbdbe5
+- [wheezy] php5-mysql (5.4.45-1+amaxcz.20261225.0557, amd64, 80732 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-mysql/php5-mysql_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=b9e68ca0d9390015413372d5e25acfdb9d93bb51e369a6d166d44863a06c878f
+- [wheezy] php5-mysqlnd (5.4.45-1+amaxcz.20261225.0557, amd64, 165396 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-mysqlnd/php5-mysqlnd_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=3dbc0d02e371a919f61a33458e6801f03b4d19f0ffbcf67938d3ef557b39ae8e
+- [wheezy] php5-odbc (5.4.45-1+amaxcz.20261225.0557, amd64, 36882 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-odbc/php5-odbc_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=20948a7f4be48aeece2de379feeafdfdde9229427ebde4af275c1d6c6eecc1f7
+- [wheezy] php5-pgsql (5.4.45-1+amaxcz.20261225.0557, amd64, 64902 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-pgsql/php5-pgsql_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=4d913ab8e2f8c804313bd2b82d13fe9e0fffed5abd4b94424bf0a98973701331
+- [wheezy] php5-pspell (5.4.45-1+amaxcz.20261225.0557, amd64, 8914 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-pspell/php5-pspell_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=9d3579c0b1ce42b34190dc3d6957f2d945e8ddb3dfecf56f1d7396106fcb4fea
+- [wheezy] php5-recode (5.4.45-1+amaxcz.20261225.0557, amd64, 5210 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-recode/php5-recode_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=5a376c6c2bd691ff693738c3cc1842f68f22ee91460657c0c3ee7f248f59f75f
+- [wheezy] php5-snmp (5.4.45-1+amaxcz.20261225.0557, amd64, 21962 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-snmp/php5-snmp_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=de78c04ca994b8ab92fd951af1e44fe78e035b80160da22df62448851b404e14
+- [wheezy] php5-sqlite (5.4.45-1+amaxcz.20261225.0557, amd64, 30844 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-sqlite/php5-sqlite_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=1101b49849f74cfc80213ea87091f4fa3f56858790e92c93a80bc9d4ed676e28
+- [wheezy] php5-sybase (5.4.45-1+amaxcz.20261225.0557, amd64, 29030 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-sybase/php5-sybase_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=35a6322cfdd5b5535151ddb02dbb9806219d1df49f73c95d80e56f2c48c217bd
+- [wheezy] php5-tidy (5.4.45-1+amaxcz.20261225.0557, amd64, 19666 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-tidy/php5-tidy_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=17cca5fa8a10336c23bbdded73830ac125e4ea0e658a257ded5d4e7d5269813e
+- [wheezy] php5-xmlrpc (5.4.45-1+amaxcz.20261225.0557, amd64, 36508 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-xmlrpc/php5-xmlrpc_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=0011ce8d90062a26b2a1ebdd8c35fdd5186af541bf5e0f48c12d8a9f1b734c3c
+- [wheezy] php5-xsl (5.4.45-1+amaxcz.20261225.0557, amd64, 15688 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-xsl/php5-xsl_5.4.45-1+amaxcz.20261225.0557_amd64.deb | sha256=4ac1798a501b97fa8482d0de9e914f7d4803f4c50b8666958c5bd4b8db501a43
+- [wheezy] php5-zendopcache (7.0.5-1+amaxcz.20261225.0557, amd64, 253226 bytes): https://php54-legacy-backports.dont-stop-me-now.com/pool/main/p/php5-zendopcache/php5-zendopcache_7.0.5-1+amaxcz.20261225.0557_amd64.deb | sha256=88a0ab94658fb5f9d271fea9b986736f50f3a5bafcb178d3e7e369904f2cec42
+
+## Resources
+
+- [Project website](https://php54-legacy-backports.dont-stop-me-now.com/)
+- [Security report](https://php54-legacy-backports.dont-stop-me-now.com/security/)
+- [GitHub repository](https://github.com/amaxcz/php54-legacy-backports)
+- [MIT License](https://github.com/amaxcz/php54-legacy-backports/blob/main/LICENSE)
+- [More projects](https://dont-stop-me-now.com/)

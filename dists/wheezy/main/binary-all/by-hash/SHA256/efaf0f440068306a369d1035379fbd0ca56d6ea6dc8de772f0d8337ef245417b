@@ -1,0 +1,54 @@
+Package: php-pear
+Version: 5.4.45-1+amaxcz.20261225.0557
+Architecture: all
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 2253
+Depends: php5-common (>= 5.4.45-1+amaxcz.20261225.0557), php5-cli
+Recommends: gnupg
+Suggests: php5-dev
+Conflicts: php-xml-util
+Replaces: php-xml-util, php4-pear (<< 4:4.4.0-0)
+Provides: php-xml-util
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: PEAR - PHP Extension and Application Repository
+ This package contains the base PEAR classes for PHP, as well as the PEAR
+ installer.  Many PEAR classes are already packaged for Debian, and can be
+ easily identified by names beginning with "php-", such as php-db and
+ php-auth.  Note: to build and install precompiled PECL extensions, you
+ will need one of the php development packages installed.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/p/php-pear/php-pear_5.4.45-1+amaxcz.20261225.0557_all.deb
+Size: 370092
+MD5sum: 65e4b04c8d699a23cbfb7e914035a0c8
+SHA1: 8dcdbfe5387f83aab1c2081bca361ff13a66083c
+SHA256: ee5572313716c556f05472f1268ce504b2da7b45daaaf8cb5ee2058857bc6941
+
+Package: php5
+Version: 5.4.45-1+amaxcz.20261225.0557
+Architecture: all
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 21
+Depends: libapache2-mod-php5 (>= 5.4.45-1+amaxcz.20261225.0557) | libapache2-mod-php5filter (>= 5.4.45-1+amaxcz.20261225.0557) | php5-cgi (>= 5.4.45-1+amaxcz.20261225.0557) | php5-fpm (>= 5.4.45-1+amaxcz.20261225.0557), php5-common (>= 5.4.45-1+amaxcz.20261225.0557)
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: server-side, HTML-embedded scripting language (metapackage)
+ This package is a metapackage that, when installed, guarantees that you
+ have at least one of the four server-side versions of the PHP5 interpreter
+ installed. Removing this package won't remove PHP5 from your system, however
+ it may remove other packages that depend on this one.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Filename: pool/main/p/php5/php5_5.4.45-1+amaxcz.20261225.0557_all.deb
+Size: 1042
+MD5sum: b99e5d1cedd8a689c0bdb2f5e453c140
+SHA1: 65206ace4a34f210de42ee836eb27fa6f7896f24
+SHA256: fdb912496479f0ac9eb75637883e306df647717413db00ce22acbe29914dd673

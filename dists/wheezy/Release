@@ -1,0 +1,37 @@
+Origin: php54-legacy-backports
+Label: PHP 5.4 Legacy Backports
+Suite: wheezy
+Codename: wheezy
+Date: Fri, 25 Dec 2026 06:19:55 GMT
+Valid-Until: Thu, 25 Mar 2027 06:19:55 GMT
+Architectures: all amd64
+Components: main
+Description: Security-hardened PHP 5.4.45 packages for Debian 7 Wheezy and Ubuntu 12.04 Precise.
+Acquire-By-Hash: yes
+MD5Sum:
+ d56a040dbc7678dc55484daa6dc93417             2605 main/binary-all/Packages
+ 95f38dfc5998bff91927d8f9e507515f             1127 main/binary-all/Packages.gz
+ c1c3c2dbc925d4ffdd7d286ba6b020e3             1204 main/binary-all/Packages.xz
+ 19acc162de39e0c7ac8a70586e79f86a              113 main/binary-all/Release
+ 44d76a5e8435790eca26b90b20b4f905            42447 main/binary-amd64/Packages
+ c5bf1c2a4f5a6e24b31c6629d999c750             8400 main/binary-amd64/Packages.gz
+ 88509bfe3cf50794ec781916fc34ad94             7756 main/binary-amd64/Packages.xz
+ c0059a2070a619993f81f459e6b2e67b              115 main/binary-amd64/Release
+SHA1:
+ c77e33087028fc05e29e910767d9196cfd108dd8             2605 main/binary-all/Packages
+ 3d6ac0a500edb72c82288a04c9ce1f0d10bf5bcd             1127 main/binary-all/Packages.gz
+ 63ab4eb1e96f2471666dea52b4109d9aa3edba19             1204 main/binary-all/Packages.xz
+ a7e2e382b334f46e008d4924539ccf3791889f11              113 main/binary-all/Release
+ bcb25120043bde5a67852a89ce2a97fdcc8a6e87            42447 main/binary-amd64/Packages
+ a930024918d07794fe996e9964315f2dcb353553             8400 main/binary-amd64/Packages.gz
+ 17e14f3751cb77620572b9a8ec65abb6d3eecafa             7756 main/binary-amd64/Packages.xz
+ d800d4d96d94e0596eecd4bba6d413e85cd9af38              115 main/binary-amd64/Release
+SHA256:
+ efaf0f440068306a369d1035379fbd0ca56d6ea6dc8de772f0d8337ef245417b             2605 main/binary-all/Packages
+ 0ab4c8332b92a41cbc1a0d6c6ebf49a2482dd0430308bd1ec86c289c69ba9fef             1127 main/binary-all/Packages.gz
+ 2a999ff2af794d9b0e239f9eff437c0178a96368e593bcde7b272c7f400b2c00             1204 main/binary-all/Packages.xz
+ d831c5d4d699b1e8761f1a18c2680c138b23154923bdd24b8704dedc4ecfeb38              113 main/binary-all/Release
+ 490e8e16b7d6b9de05f9739787972fafc020c7a9432d3b961042d3471dfdff1f            42447 main/binary-amd64/Packages
+ 273aa9c9ff106461b8bc3da8b43bf5189a8fab240157288f0f2c43361acd02e2             8400 main/binary-amd64/Packages.gz
+ 8be0162488c535f062b40183e8361b0599ec422680d2bdcdb9a99c92b5000990             7756 main/binary-amd64/Packages.xz
+ d76ece503d5968e235601b66dbf7302a1ae5c152ec55e65579189f7d6f08c64b              115 main/binary-amd64/Release
