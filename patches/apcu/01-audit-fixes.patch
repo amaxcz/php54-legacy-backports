@@ -9,7 +9,7 @@ Last-Update: 2026-12-24
  #include <errno.h>
  #include <stdarg.h>
  #include <stddef.h>
-+#ifdef HAVE_STDINT_H
++#if !defined(_MSC_VER) || _MSC_VER >= 1600
 +#include <stdint.h>
 +#endif
  #include <stdio.h>
