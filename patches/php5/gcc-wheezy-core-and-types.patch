@@ -299,7 +299,7 @@ Last-Update: 2026-12-26
  
 --- a/ext/intl/dateformat/dateformat_parse.c
 +++ b/ext/intl/dateformat/dateformat_parse.c
-@@ -62,7 +62,7 @@
+@@ -72,7 +72,7 @@
  }
  /* }}} */
  
@@ -308,11 +308,18 @@ Last-Update: 2026-12-26
  {
  	long calendar_field_val = ucal_get( parsed_calendar, calendar_field, &INTL_DATA_ERROR_CODE(dfo));	
  	INTL_METHOD_CHECK_STATUS( dfo, "Date parsing - localtime failed : could not get a field from calendar" );
-@@ -92,14 +92,21 @@
+@@ -102,7 +102,6 @@
  	intl_convert_utf8_to_utf16(&text_utf16, &text_utf16_len, text_to_parse, text_len, &INTL_DATA_ERROR_CODE(dfo));
  	INTL_METHOD_CHECK_STATUS(dfo, "Error converting timezone to UTF-16" );
  
 -	parsed_calendar = udat_getCalendar(DATE_FORMAT_OBJECT(dfo));
+ 	if (parse_pos && (*parse_pos < 0 || *parse_pos > text_utf16_len)) {
+ 		if (text_utf16) {
+ 			efree(text_utf16);
+@@ -113,13 +112,21 @@
+ 		RETVAL_FALSE;
+ 		return;
+ 	}
 -	udat_parseCalendar( DATE_FORMAT_OBJECT(dfo), parsed_calendar, text_utf16, text_utf16_len, parse_pos, &INTL_DATA_ERROR_CODE(dfo));
 +	parsed_calendar = ucal_clone(udat_getCalendar(DATE_FORMAT_OBJECT(dfo)), &INTL_DATA_ERROR_CODE(dfo));
 +	if (U_SUCCESS(INTL_DATA_ERROR_CODE(dfo)) && parsed_calendar) {
@@ -333,7 +340,7 @@ Last-Update: 2026-12-26
  
  
  	array_init( return_value );
-@@ -115,6 +122,7 @@
+@@ -135,6 +142,7 @@
  
  	/* Is in DST? */
  	isInDST = ucal_inDaylightTime(parsed_calendar	, &INTL_DATA_ERROR_CODE(dfo));

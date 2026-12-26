@@ -741,3 +741,14 @@ Last-Update: 2026-12-26
  
  	if (rc == SQL_ERROR) {
  		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLTablePrivileges");
+--- a/ext/pdo_mysql/php_pdo_mysql_int.h
++++ b/ext/pdo_mysql/php_pdo_mysql_int.h
+@@ -124,7 +124,7 @@
+ #if PDO_USE_MYSQLND
+ 	unsigned long		*current_lengths;
+ #else
+-	long			*current_lengths;
++	unsigned long		*current_lengths;
+ #endif
+ 	pdo_mysql_error_info einfo;
+ #if PDO_USE_MYSQLND
