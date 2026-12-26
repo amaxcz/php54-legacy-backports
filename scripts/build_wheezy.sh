@@ -62,7 +62,7 @@ echo "==> Building Debian packages (serial, PHPT run isolated afterwards)"
   # Optional stricter SSP for GCC 4.7 (test separately before enabling):
   # DEB_CFLAGS_MAINT_APPEND="-fstack-protector-all" \
   DEB_LDFLAGS_MAINT_APPEND="-Wl,-z,now -Wl,-z,noexecstack" \
-    DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -rfakeroot -us -uc -b -j1
+    DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -rfakeroot -us -uc -b -j4
   if command -v readelf >/dev/null 2>&1 && [ -f "$SRC_DIR/cli-build/sapi/cli/php" ]; then
     echo "==> Hardening check for php5-cli"
     readelf -d "$SRC_DIR/cli-build/sapi/cli/php" | grep -E 'BIND_NOW|FLAGS' || true

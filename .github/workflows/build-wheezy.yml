@@ -84,7 +84,7 @@ jobs:
           sudo mount --bind /dev/pts /srv/wheezy/dev/pts
           sudo chroot /srv/wheezy apt-get update
           sudo DEBIAN_FRONTEND=noninteractive chroot /srv/wheezy apt-get install -y --no-install-recommends \
-            apache2-prefork-dev autoconf automake1.11 bison ca-certificates chrpath debhelper dpkg-dev fakeroot \
+            apache2-mpm-prefork apache2-prefork-dev autoconf automake1.11 bison ca-certificates chrpath debhelper dpkg-dev fakeroot \
             flex freetds-dev hardening-wrapper lemon libapr1-dev libbz2-dev libc-client2007e-dev \
             libcurl4-openssl-dev libdb-dev libenchant-dev libevent-dev libexpat1-dev libfreetype6-dev \
             libgcrypt11-dev libgd2-xpm-dev libgmp-dev libgmp3-dev libicu-dev libjpeg8-dev \
