@@ -393,7 +393,7 @@ Last-Update: 2026-12-26
  	ulong			ret;
 -	unsigned int	uval;
 +	unsigned int	uval = 0;
- 	my_ulonglong	llval;
+ 	my_ulonglong	llval = 0;
  
  
 @@ -873,6 +873,7 @@
