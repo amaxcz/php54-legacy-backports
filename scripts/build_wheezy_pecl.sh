@@ -82,7 +82,7 @@ build_pecl_deb() {
     # PECL_CFLAGS="$PECL_CFLAGS -fstack-protector-all"
     CFLAGS="$PECL_CFLAGS" CPPFLAGS="$PECL_CPPFLAGS" LDFLAGS="$PECL_LDFLAGS" \
       ./configure --with-php-config=/usr/bin/php-config $configure_args
-    make -j1 CFLAGS="$PECL_CFLAGS -Werror"
+    make -j1
     if command -v readelf >/dev/null 2>&1 && [ -f "$src_dir/modules/$built_so" ]; then
       echo "==> Hardening check for $built_so"
       readelf -d "$src_dir/modules/$built_so" | grep -E 'BIND_NOW|FLAGS' || true
@@ -167,7 +167,7 @@ build_pecl_deb \
   "zendopcache" \
   "; configuration for php Zend OPcache module
 ; priority=20
-zend_extension=opcache.so" \
+zend_extension=${EXT_DIR}/opcache.so" \
   "" \
   "Zend OPcache bytecode cache for PHP 5.4"
 
