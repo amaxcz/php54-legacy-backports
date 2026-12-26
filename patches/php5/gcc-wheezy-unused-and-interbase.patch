@@ -164,7 +164,7 @@ Last-Update: 2026-12-26
  	double dRadAngle, dSinE, dTan, dShear;
  	double dOffset;     /* Variable skew offset */
  	int u, iShear, newx, newy;
-@@ -363,12 +361,6 @@
+@@ -363,11 +361,6 @@
  	newy = src->sy;
  
  	/* 1st shear */
@@ -173,11 +173,10 @@ Last-Update: 2026-12-26
 -	} else {
 -		f = gdImageGetPixel;
 -	}
--
+ 
  	dst1 = gdImageCreateTrueColor(newx, newy);
  	/******* Perform 1st shear (horizontal) ******/
- 	if (dst1 == NULL) {
-@@ -433,11 +425,6 @@
+@@ -433,11 +426,6 @@
  
  	newy = (int) ((double) src->sx * fabs( dSinE ) + (double) src->sy * cos (dRadAngle))+1;
  
@@ -189,6 +188,18 @@ Last-Update: 2026-12-26
  	dst2 = gdImageCreateTrueColor(newx, newy);
  	if (dst2 == NULL) {
  		gdImageDestroy(dst1);
+@@ -465,11 +453,6 @@
+ 	newx = (int) ((double)src->sy * fabs (dSinE) + (double)src->sx * cos (dRadAngle)) + 1;
+ 	newy = dst2->sy;
+ 
+-	if (src->trueColor) {
+-		f = gdImageGetTrueColorPixel;
+-	} else {
+-		f = gdImageGetPixel;
+-	}
+ 	dst3 = gdImageCreateTrueColor(newx, newy);
+ 	if (dst3 == NULL) {
+ 		gdImageDestroy(dst2);
 --- a/ext/odbc/php_odbc.c
 +++ b/ext/odbc/php_odbc.c
 @@ -1607,7 +1607,7 @@
