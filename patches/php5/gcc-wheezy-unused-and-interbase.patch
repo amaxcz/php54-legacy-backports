@@ -510,7 +510,7 @@ Last-Update: 2026-12-26
  
  		RETVAL_STRINGL(_php_ibase_quad_to_string(ib_blob->bl_qd), BLOB_ID_LEN, 0);
  	} else { /* discard created blob */
-@@ -370,7 +369,7 @@
+@@ -370,10 +369,10 @@
  			_php_ibase_error(TSRMLS_C);
  			RETURN_FALSE;
  		}
@@ -518,7 +518,11 @@ Last-Update: 2026-12-26
 +		ib_blob->bl_handle = 0;
  		RETVAL_TRUE;
  	}
- 	zend_list_delete(Z_LVAL_PP(blob_arg));
+-	zend_list_delete(Z_LVAL_PP(blob_arg));
++	zend_list_delete(Z_LVAL_P(blob_arg));
+ }
+ /* }}} */
+ 
 @@ -402,7 +401,7 @@
  	zval *link = NULL;
  	ibase_db_link *ib_link;
@@ -557,6 +561,15 @@ Last-Update: 2026-12-26
  				isc_cancel_events(IB_STATUS, &event->link->handle, &event->event_id)) {
  			_php_ibase_error(TSRMLS_C);
  		}
+@@ -91,7 +91,7 @@
+ 	char **events, unsigned short *l, char **event_buf, char **result_buf)
+ {
+ 	ISC_STATUS dummy_result[20];
+-	unsigned long dummy_count[15];
++	ISC_ULONG dummy_count[15];
+ 
+ 	/**
+ 	 * Unfortunately, there's no clean and portable way in C to pass arguments to
 @@ -103,7 +103,7 @@
  	 * so we can work around it.
  	 */
@@ -577,6 +590,15 @@ Last-Update: 2026-12-26
  }
  /* }}} */
  
+@@ -129,7 +129,7 @@
+ 	int num_args;
+ 	char *event_buffer, *result_buffer, *events[15];
+ 	unsigned short i = 0, event_count = 0, buffer_size;
+-	unsigned long occurred_event[15];
++	ISC_ULONG occurred_event[15];
+ 
+ 	RESET_ERRMSG;
+ 
 @@ -168,7 +168,7 @@
  	_php_ibase_event_block(ib_link, event_count, events, &buffer_size, &event_buffer, &result_buffer);
  
@@ -595,6 +617,15 @@ Last-Update: 2026-12-26
  	for (i = 0; i < event_count; ++i) {
  		if (occurred_event[i]) {
  			char *result = estrdup(events[i]);
+@@ -207,7 +207,7 @@
+ 	 */
+ 	switch (event->state) {
+ 		unsigned short i;
+-		unsigned long occurred_event[15];
++		ISC_ULONG occurred_event[15];
+ 		zval event_name, link_id, return_value, *args[2];
+ 
+ 		default: /* == DEAD */
 @@ -224,7 +224,7 @@
  			ZVAL_RESOURCE(&link_id, event->link_res_id);
  
@@ -730,7 +761,12 @@ Last-Update: 2026-12-26
  
 --- a/ext/interbase/interbase.c
 +++ b/ext/interbase/interbase.c
-@@ -508,7 +508,7 @@
+@@ -504,11 +504,11 @@
+ void _php_ibase_error(TSRMLS_D) /* {{{ */
+ {
+ 	char *s = IBG(errmsg);
+-	ISC_STATUS *statusp = IB_STATUS;
++	const ISC_STATUS *statusp = IB_STATUS;
  
  	IBG(sql_code) = isc_sqlcode(IB_STATUS);
  	
