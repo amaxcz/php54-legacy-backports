@@ -515,7 +515,14 @@ Last-Update: 2026-12-26
  		if (get_err) {
 --- a/sapi/apache2filter/sapi_apache2.c
 +++ b/sapi/apache2filter/sapi_apache2.c
-@@ -94,11 +94,9 @@
+@@ -90,15 +90,16 @@
+ 	return str_length; /* we always consume all the data passed to us. */
+ }
+ 
++static size_t php_apache_read_stream(void *, char *, size_t TSRMLS_DC);
++static size_t php_apache_fsizer_stream(void * TSRMLS_DC);
++
+ static int
  php_apache_sapi_header_handler(sapi_header_struct *sapi_header, sapi_header_op_enum op, sapi_headers_struct *sapi_headers TSRMLS_DC)
  {
  	php_struct *ctx;
