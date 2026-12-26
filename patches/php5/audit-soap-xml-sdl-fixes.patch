@@ -5,8 +5,8 @@ Description: Harden parse_namespace() and fix element lookup length bug in SOAP 
  - ext/soap/php_sdl.c: use xmlStrlen(type) + 1 instead of type_len + 1 in
    zend_hash_find(sdl->elements, (char*)type, ...) and allocate nscat with
    safe_emalloc().
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/soap/php_xml.c
@@ -71,10 +71,10 @@ Last-Update: 2026-12-26
  			nscat[len] = '\0';
  
 -			if (zend_hash_find(sdl->elements, nscat, len + 1, (void **)&sdl_type) == SUCCESS) {
-+			if (zend_hash_find(sdl->elements, nscat, (uint)(len + 1), (void **)&sdl_type) == SUCCESS) {
++			if (len < UINT_MAX && zend_hash_find(sdl->elements, nscat, (uint)(len + 1), (void **)&sdl_type) == SUCCESS) {
  				ret = *sdl_type;
 -			} else if (zend_hash_find(sdl->elements, (char*)type, type_len + 1, (void **)&sdl_type) == SUCCESS) {
-+			} else if (zend_hash_find(sdl->elements, (char*)type, (uint)(full_type_len + 1), (void **)&sdl_type) == SUCCESS) {
++			} else if (full_type_len < UINT_MAX && zend_hash_find(sdl->elements, (char*)type, (uint)(full_type_len + 1), (void **)&sdl_type) == SUCCESS) {
  				ret = *sdl_type;
  			}
  			efree(nscat);

@@ -10,8 +10,8 @@ Description: Fix APCu deadlocks under RLOCK, apc_bin validation, and zval leaks
    unswizzled dumps in apc_bin_load() so checksum/bounds checks are mandatory.
  - apc_iterator.c: check apc_cache_make_context() return value and call
    apc_cache_destroy_context() instead of apc_pool_destroy().
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/apc_cache.c

@@ -163,3 +163,5 @@ audit-wave2-zip-intl-pgsql-mbstring-ftp-mail-phar.patch
 audit-wave3-core-sapi-http-var-proc.patch
 audit-wave3-ext-cleanups.patch
 gcc-wheezy-warnings-batch1.patch
+gcc-wheezy-core-and-types.patch
+gcc-wheezy-unused-cleanups.patch

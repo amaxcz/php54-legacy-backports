@@ -5,8 +5,8 @@ Description: Fix negative content_length read bypass in CGI/FPM and syslog prior
    STDIN reads.
  - sapi/fpm/fpm/zlog.c: pass the message severity (flags & ZLOG_LEVEL_MASK)
    to php_syslog() instead of the global zlog_level threshold.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/sapi/cgi/cgi_main.c

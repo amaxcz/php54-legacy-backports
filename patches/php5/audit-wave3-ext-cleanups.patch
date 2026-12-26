@@ -9,8 +9,8 @@ Description: Fix remaining Wave-3 extension bugs in openssl_open, dateformat, sn
  - ext/phar/zip.c: use pefree() for mydata->signature in PHAR_ZIP_FAIL
    macros; initialize mydata->alias/alias_len before inserting into
    phar_alias_map instead of passing NULL/0 (actual_alias).
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/openssl/openssl.c

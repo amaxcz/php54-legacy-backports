@@ -9,8 +9,8 @@ Description: Fix OOB reads, null-length handling, and zval leaks in mysqlnd
    availability in php_mysqlnd_rowp_read_text_protocol().
  - ext/mysqlnd/mysqlnd_alloc.c: skip stats header write when nmemb == 0 in
    _mysqlnd_ecalloc()/_mysqlnd_pecalloc().
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/mysqlnd/mysqlnd_ps_codec.c

@@ -12,8 +12,8 @@ Description: Fix resource leaks, NULL-derefs, buffer invariants, and integer bug
  - ext/zlib/zlib.c: restore ctx->buffer.free on PHP_OUTPUT_HANDLER_CLEAN.
  - ext/bz2/bz2.c: continue BZ2_bzDecompress while output buffer fills and
    compute 64-bit total_out accurately.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/dba/dba_tcadb.c

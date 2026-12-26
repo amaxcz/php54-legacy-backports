@@ -5,13 +5,27 @@ Description: Fix 64-bit stack smash in ODBC, UAF in curl_copy_handle, and 1-byte
    in curl_copy_handle() to prevent use-after-free after curl_close($dup).
  - ext/openssl/openssl.c: allocate the missing +1 byte for the trailing NUL
    in openssl_seal().
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/odbc/php_odbc.c
 +++ b/ext/odbc/php_odbc.c
-@@ -1436,10 +1436,12 @@
+@@ -1358,6 +1358,13 @@
+ 				Z_STRVAL_PP(tmp)[Z_STRLEN_PP(tmp) - 1] == '\'') {
+ 					
+ 				if (CHECK_ZVAL_NULL_PATH(*tmp)) {
++					SQLFreeStmt(result->stmt, SQL_RESET_PARAMS);
++					for (i = 0; i < result->numparams; i++) {
++						if (params[i].fp != -1) {
++							close(params[i].fp);
++						}
++					}
++					efree(params);
+ 					RETURN_FALSE;
+ 				}
+ 				filename = estrndup(&Z_STRVAL_PP(tmp)[1], Z_STRLEN_PP(tmp) - 2);
+@@ -1436,12 +1443,17 @@
  	result->fetched = 0;
  	if (rc == SQL_NEED_DATA) {
  		char buf[4096];
@@ -22,10 +36,17 @@ Last-Update: 2026-12-26
 -			rc = SQLParamData(result->stmt, (void*)&fp);
 +			rc = SQLParamData(result->stmt, &fp_ptr);
  			if (rc == SQL_NEED_DATA) {
-+				int fp = (int)(zend_intptr_t)fp_ptr;
- 				while ((nbytes = read(fp, &buf, 4096)) > 0) {
- 					SQLPutData(result->stmt, (void*)&buf, nbytes);
+-				while ((nbytes = read(fp, &buf, 4096)) > 0) {
+-					SQLPutData(result->stmt, (void*)&buf, nbytes);
++				zend_uintptr_t fp_val = (zend_uintptr_t)fp_ptr;
++				if (fp_val <= (zend_uintptr_t)INT_MAX) {
++					int fp = (int)fp_val;
++					while ((nbytes = read(fp, &buf, 4096)) > 0) {
++						SQLPutData(result->stmt, (void*)&buf, nbytes);
++					}
  				}
+ 			}
+ 		}
 --- a/ext/curl/interface.c
 +++ b/ext/curl/interface.c
 @@ -1657,7 +1657,7 @@

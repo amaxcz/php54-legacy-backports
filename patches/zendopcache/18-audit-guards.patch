@@ -4,8 +4,8 @@ Description: Add NULL guard for trait_precedences and bounds guard for jmp_hitli
  - Optimizer/pass3.c: guard jmp_hitlist_count >= op_array->last in
    CHECK_JMP/CHECK_JMP2 and direct jmp_hitlist append to prevent off-by-one
    buffer writes.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/zend_persist.c

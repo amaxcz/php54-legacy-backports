@@ -5,8 +5,8 @@ Description: Fix Wheezy GCC 4.7.2 warnings and inifile_filter() ignored error re
  - ext/bcmath/libbcmath/src/recmul.c, ext/standard/mail.c,
    ext/standard/var.c, ext/openssl/openssl.c, ext/bz2/bz2_filter.c,
    ext/zlib/zlib_filter.c: remove unused variables and dead assignments.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/dba/libinifile/inifile.c

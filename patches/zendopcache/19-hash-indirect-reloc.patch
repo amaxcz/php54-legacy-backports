@@ -3,8 +3,8 @@ Description: Repoint indirect hash entries when a direct entry is replaced by an
    indirect entry, update any existing indirect entries pointing to the old
    direct entry to target indirect_bucket directly so readers cannot follow
    a stale alias.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/zend_accelerator_hash.c

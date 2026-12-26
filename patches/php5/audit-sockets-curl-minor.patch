@@ -3,8 +3,8 @@ Description: Fix socket_recvfrom/sendto uninitialized sockaddr_un, signed overfl
    socket_sendto(), NUL-terminate s_un.sun_path, fix signed overflow check
    (arg3 + 2) < 3, and replace hardcoded 108 with sizeof(...sun_path).
  - ext/standard/exec.c: cast l to size_t in php_escape_shell_arg() estimate.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/sockets/sockets.c

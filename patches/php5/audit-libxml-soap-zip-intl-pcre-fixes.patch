@@ -11,8 +11,8 @@ Description: Fix infinite loop, NULL deref, heap info leak, and integer overflow
  - main/rfc1867.c: use safe_erealloc and clamp *len to UINT_MAX in
    multipart_buffer_read_body(); widen total_bytes to long with overflow
    guards before upload_max_filesize / max_file_size comparisons.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/libxml/libxml.c
@@ -75,7 +75,7 @@ Last-Update: 2026-12-26
  	buffer = emalloc(length);
  
 -	if (php_stream_read(stream, (char *) buffer, (long) length) <= 0) {
-+	if (php_stream_read(stream, (char *) buffer, (long) length) != (long) length) {
++	if (php_stream_read(stream, (char *) buffer, length) != length) {
  		efree(buffer);
  		return 0;
  	}

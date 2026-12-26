@@ -15,8 +15,8 @@ Description: Fix Wave-2 bugs across posix, session, zlib/bz2 filters, curl, sock
  - ext/standard/ftp_fopen_wrapper.c: initialize buffer[0] and cast to
    unsigned char in get_ftp_result(); check paths with PHP_FTP_CNTRL_CHK
    before DELE/NLST/RNFR/RNTO.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/posix/posix.c

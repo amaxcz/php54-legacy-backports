@@ -1,0 +1,538 @@
+Description: Clean up unused variables, unused-but-set variables, and unused static functions flagged by GCC 4.7.2 on Wheezy
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-26
+
+--- a/Zend/zend_builtin_functions.c
++++ b/Zend/zend_builtin_functions.c
+@@ -1388,12 +1388,11 @@
+    Creates an alias for user defined class */
+ ZEND_FUNCTION(class_alias)
+ {
+-	char *class_name, *lc_name, *alias_name;
++	char *class_name, *alias_name;
+ 	zend_class_entry **ce;
+ 	int class_name_len, alias_name_len;
+ 	int found;
+ 	zend_bool autoload = 1;
+-	ALLOCA_FLAG(use_heap)
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "ss|b", &class_name, &class_name_len, &alias_name, &alias_name_len, &autoload) == FAILURE) {
+ 		return;
+--- a/Zend/zend_exceptions.c
++++ b/Zend/zend_exceptions.c
+@@ -230,7 +230,7 @@
+ {
+ 	zval *value;
+ 	zval *object = getThis();
+-	HashTable *intern_ht = zend_std_get_properties(getThis() TSRMLS_CC);
++	(void)zend_std_get_properties(getThis() TSRMLS_CC);
+ 	CHECK_EXC_TYPE("message", IS_STRING);
+ 	CHECK_EXC_TYPE("string", IS_STRING);
+ 	CHECK_EXC_TYPE("code", IS_LONG);
+--- a/ext/fileinfo/libmagic/cdf.c
++++ b/ext/fileinfo/libmagic/cdf.c
+@@ -354,9 +354,11 @@
+ cdf_read_sector(const cdf_info_t *info, void *buf, size_t offs, size_t len,
+     const cdf_header_t *h, cdf_secid_t id)
+ {
++	size_t pos = CDF_SEC_POS(h, id);
++#ifndef NDEBUG
+ 	size_t ss = CDF_SEC_SIZE(h);
+-	size_t pos = CDF_SEC_POS(h, id);
+ 	assert(ss == len);
++#endif
+ 	return cdf_read(info, (off_t)pos, ((char *)buf) + offs, len);
+ }
+ 
+@@ -364,9 +366,11 @@
+ cdf_read_short_sector(const cdf_stream_t *sst, void *buf, size_t offs,
+     size_t len, const cdf_header_t *h, cdf_secid_t id)
+ {
++	size_t pos = CDF_SHORT_SEC_POS(h, id);
++#ifndef NDEBUG
+ 	size_t ss = CDF_SHORT_SEC_SIZE(h);
+-	size_t pos = CDF_SHORT_SEC_POS(h, id);
+ 	assert(ss == len);
++#endif
+ 	if (pos + len > CDF_SEC_SIZE(h) * sst->sst_len) {
+ 		DPRINTF(("Out of bounds read %" SIZE_T_FORMAT "u > %"
+ 		    SIZE_T_FORMAT "u\n",
+--- a/ext/fileinfo/libmagic/funcs.c
++++ b/ext/fileinfo/libmagic/funcs.c
+@@ -59,15 +59,14 @@
+ file_printf(struct magic_set *ms, const char *fmt, ...)
+ {
+ 	va_list ap;
+-	int len;
+ 	char *buf = NULL, *newstr;
+ 
+ 	va_start(ap, fmt);
+-	len = vspprintf(&buf, 0, fmt, ap);
++	(void)vspprintf(&buf, 0, fmt, ap);
+ 	va_end(ap);
+ 
+ 	if (ms->o.buf != NULL) {
+-		len = spprintf(&newstr, 0, "%s%s", ms->o.buf, (buf ? buf : ""));
++		(void)spprintf(&newstr, 0, "%s%s", ms->o.buf, (buf ? buf : ""));
+ 		if (buf) {
+ 			efree(buf);
+ 		}
+--- a/ext/filter/logical_filters.c
++++ b/ext/filter/logical_filters.c
+@@ -428,6 +428,9 @@
+ 	/* Parse options */
+ 	FETCH_STRING_OPTION(regexp, "regexp");
+ 	FETCH_LONG_OPTION(option_flags, "flags");
++	(void)regexp_len;
++	(void)option_flags;
++	(void)option_flags_set;
+ 
+ 	if (!regexp_set) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "'regexp' option missing");
+--- a/ext/reflection/php_reflection.c
++++ b/ext/reflection/php_reflection.c
+@@ -1704,6 +1704,7 @@
+ 		return;
+ 	}
+ 	GET_REFLECTION_OBJECT_PTR(fptr);
++	(void)fptr;
+ 	if (intern->obj) {
+ 		closure_this = zend_get_closure_this_ptr(intern->obj TSRMLS_CC);
+ 		if (closure_this) {
+@@ -1725,6 +1726,7 @@
+ 		return;
+ 	}
+ 	GET_REFLECTION_OBJECT_PTR(fptr);
++	(void)fptr;
+ 	if (intern->obj) {
+ 		closure_func = zend_get_closure_method_def(intern->obj TSRMLS_CC);
+ 		if (closure_func && closure_func->common.scope) {
+--- a/ext/gmp/gmp.c
++++ b/ext/gmp/gmp.c
+@@ -984,6 +984,7 @@
+ 
+ 	if (Z_TYPE_PP(a_arg) == IS_RESOURCE) {
+ 		FETCH_GMP_ZVAL(gmpnum_tmp, a_arg, temp_a);	/* no need to free this since it's IS_RESOURCE */
++		(void)temp_a;
+ 		if (mpz_sgn(*gmpnum_tmp) < 0) {
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Number has to be greater than or equal to 0");
+ 			RETURN_FALSE;
+--- a/ext/wddx/wddx.c
++++ b/ext/wddx/wddx.c
+@@ -470,6 +470,7 @@
+ 	TSRMLS_FETCH();
+ 
+ 	PHP_SET_CLASS_ATTRIBUTES(obj);
++	(void)incomplete_class;
+ 	ce = Z_OBJCE_P(obj);
+ 	if (!ce || ce->serialize || ce->unserialize) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Class %s can not be serialized", class_name);
+--- a/ext/standard/crc32.c
++++ b/ext/standard/crc32.c
+@@ -27,7 +27,7 @@
+ PHP_NAMED_FUNCTION(php_if_crc32)
+ {
+ 	char *p;
+-	int len, nr;
++	int nr;
+ 	php_uint32 crcinit = 0;
+ 	register php_uint32 crc;
+ 
+@@ -36,7 +36,7 @@
+ 	}
+ 	crc = crcinit^0xFFFFFFFF;
+ 
+-	for (len =+nr; nr--; ++p) {
++	for (; nr--; ++p) {
+ 		crc = ((crc >> 8) & 0x00FFFFFF) ^ crc32tab[(crc ^ (*p)) & 0xFF ];
+ 	}
+ 	RETVAL_LONG(crc^0xFFFFFFFF);
+--- a/ext/standard/crypt_freesec.c
++++ b/ext/standard/crypt_freesec.c
+@@ -218,7 +218,6 @@
+ 	uint32_t *p, *il, *ir, *fl, *fr;
+ 	uint32_t *bits28, *bits24;
+ 	u_char inv_key_perm[64];
+-	u_char u_key_perm[56];
+ 	u_char inv_comp_perm[56];
+ 	u_char init_perm[64], final_perm[64];
+ 	u_char u_sbox[8][64];
+@@ -260,7 +259,6 @@
+ 	 * compression permutation.
+ 	 */
+ 	for (i = 0; i < 56; i++) {
+-		u_key_perm[i] = key_perm[i] - 1;
+ 		inv_key_perm[key_perm[i] - 1] = i;
+ 		inv_comp_perm[i] = 255;
+ 	}
+--- a/ext/standard/dns.c
++++ b/ext/standard/dns.c
+@@ -432,7 +432,7 @@
+ /* {{{ php_parserr */
+ static u_char *php_parserr(u_char *cp, u_char *end, querybuf *answer, int type_to_fetch, int store, int raw, zval **subarray)
+ {
+-	u_short type, class, dlen;
++	u_short type, dlen;
+ 	u_long ttl;
+ 	long n, i;
+ 	u_short s;
+@@ -450,7 +450,7 @@
+ 
+ 	CHECKCP(10);
+ 	GETSHORT(type, cp);
+-	GETSHORT(class, cp);
++	cp += INT16SZ;
+ 	GETLONG(ttl, cp);
+ 	GETSHORT(dlen, cp);
+ 	CHECKCP(dlen);
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -603,7 +603,6 @@
+ static struct gfxinfo *php_handle_jpc(php_stream * stream TSRMLS_DC)
+ {
+ 	struct gfxinfo *result = NULL;
+-	unsigned short dummy_short;
+ 	int highest_bit_depth, bit_depth;
+ 	unsigned char first_marker_id;
+ 	unsigned int i;
+@@ -626,8 +625,8 @@
+ 
+ 	result = (struct gfxinfo *)ecalloc(1, sizeof(struct gfxinfo));
+ 
+-	dummy_short = php_read2(stream TSRMLS_CC); /* Lsiz */
+-	dummy_short = php_read2(stream TSRMLS_CC); /* Rsiz */
++	(void)php_read2(stream TSRMLS_CC); /* Lsiz */
++	(void)php_read2(stream TSRMLS_CC); /* Rsiz */
+ 	result->width = php_read4(stream TSRMLS_CC); /* Xsiz */
+ 	result->height = php_read4(stream TSRMLS_CC); /* Ysiz */
+ 
+--- a/ext/standard/link.c
++++ b/ext/standard/link.c
+@@ -86,7 +86,7 @@
+ {
+ 	char *link;
+ 	char *dirname;
+-	int link_len, dir_len;
++	int link_len;
+ 	struct stat sb;
+ 	int ret;
+ 
+@@ -95,7 +95,7 @@
+ 	}
+ 
+ 	dirname = estrndup(link, link_len);
+-	dir_len = php_dirname(dirname, link_len);
++	(void)php_dirname(dirname, link_len);
+ 
+ 	if (php_check_open_basedir(dirname TSRMLS_CC)) {
+ 		efree(dirname);
+--- a/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c
++++ b/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c
+@@ -39,8 +39,6 @@
+ 
+ extern const unsigned char mblen_table_sjis[];
+ 
+-static int mbfl_filt_ident_sjis2004(int c, mbfl_identify_filter *filter);
+-
+ extern int mbfl_filt_ident_sjis(int c, mbfl_identify_filter *filter);
+ extern int mbfl_bisec_srch(int w, const unsigned short *tbl, int n);
+ extern int mbfl_bisec_srch2(int w, const unsigned short tbl[], int n);
+--- a/ext/mbstring/libmbfl/filters/mbfilter_utf8.c
++++ b/ext/mbstring/libmbfl/filters/mbfilter_utf8.c
+@@ -110,7 +110,7 @@
+  */
+ int mbfl_filt_conv_utf8_wchar(int c, mbfl_convert_filter *filter)
+ {
+-	int s, c1, w = 0, flag = 0;
++	int s, c1;
+ 
+ retry:
+ 	switch (filter->status & 0xff) {
+--- a/ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c
++++ b/ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c
+@@ -191,7 +191,7 @@
+  */
+ int mbfl_filt_conv_utf8_mobile_wchar(int c, mbfl_convert_filter *filter)
+ {
+-	int s, w = 0, flag = 0;
++	int s;
+ 	int s1 = 0, c1 = 0, snd = 0;
+ 
+ retry:
+--- a/ext/iconv/iconv.c
++++ b/ext/iconv/iconv.c
+@@ -1315,6 +1315,7 @@
+ 					}
+ 
+ 					prev_out_left = out_left;
++					(void)prev_out_left;
+ 					if (iconv(cd, NULL, NULL, (char **) &out_p, &out_left) == (size_t)-1) {
+ #if ICONV_SUPPORTS_ERRNO
+ 						if (errno != E2BIG) {
+--- a/ext/soap/soap.c
++++ b/ext/soap/soap.c
+@@ -1806,12 +1806,6 @@
+ 				}
+ 				if (Z_TYPE(h->retval) == IS_OBJECT &&
+ 				    instanceof_function(Z_OBJCE(h->retval), soap_fault_class_entry TSRMLS_CC)) {
+-					zval *headerfault = NULL, **tmp;
+-
+-					if (zend_hash_find(Z_OBJPROP(h->retval), "headerfault", sizeof("headerfault"), (void**)&tmp) == SUCCESS &&
+-					    Z_TYPE_PP(tmp) != IS_NULL) {
+-						headerfault = *tmp;
+-					}
+ 					php_output_discard(TSRMLS_C);
+ 					soap_server_fault_ex(function, &h->retval, h TSRMLS_CC);
+ 					efree(fn_name);
+@@ -1829,12 +1823,6 @@
+ 					php_output_discard(TSRMLS_C);
+ 					if (Z_TYPE_P(EG(exception)) == IS_OBJECT &&
+ 					    instanceof_function(Z_OBJCE_P(EG(exception)), soap_fault_class_entry TSRMLS_CC)) {
+-						zval *headerfault = NULL, **tmp;
+-
+-						if (zend_hash_find(Z_OBJPROP_P(EG(exception)), "headerfault", sizeof("headerfault"), (void**)&tmp) == SUCCESS &&
+-						    Z_TYPE_PP(tmp) != IS_NULL) {
+-							headerfault = *tmp;
+-						}
+ 						soap_server_fault_ex(function, EG(exception), h TSRMLS_CC);
+ 					}
+ 					efree(fn_name);
+@@ -2177,15 +2165,12 @@
+ 			char* code = SOAP_GLOBAL(error_code);
+ 			char buffer[1024];
+ 			int buffer_len;
+-			zval outbuf, outbuflen;
+ #ifdef va_copy
+ 			va_list argcopy;
+ #endif
+ 			zend_object_store_bucket *old_objects;
+ 			int old = PG(display_errors);
+ 
+-			INIT_ZVAL(outbuf);
+-			INIT_ZVAL(outbuflen);
+ #ifdef va_copy
+ 			va_copy(argcopy, args);
+ 			buffer_len = vslprintf(buffer, sizeof(buffer)-1, format, argcopy);
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -1796,7 +1796,6 @@
+ 		}
+ 		case XSD_CONTENT_ANY: {
+ 			zval *data;
+-			xmlNodePtr property;
+ 			encodePtr enc;
+ 
+ 			data = get_zval_property(object, "any" TSRMLS_CC);
+@@ -1810,11 +1809,11 @@
+ 
+ 					zend_hash_internal_pointer_reset(ht);
+ 					while (zend_hash_get_current_data(ht,(void**)&val) == SUCCESS) {
+-						property = master_to_xml(enc, *val, style, node TSRMLS_CC);
++						(void)master_to_xml(enc, *val, style, node TSRMLS_CC);
+ 						zend_hash_move_forward(ht);
+ 					}
+ 				} else {
+-					property = master_to_xml(enc, data, style, node TSRMLS_CC);
++					(void)master_to_xml(enc, data, style, node TSRMLS_CC);
+ 				}
+ 				return 1;
+ 			} else if (model->min_occurs == 0) {
+--- a/ext/xmlrpc/libxmlrpc/base64.c
++++ b/ext/xmlrpc/libxmlrpc/base64.c
+@@ -53,9 +53,6 @@
+ {
+   int i, hiteof = 0;
+   int offset = 0;
+-  int olen;
+-  
+-  olen = 0;
+   
+   buffer_new(b);
+   
+--- a/ext/intl/locale/locale_methods.c
++++ b/ext/intl/locale/locale_methods.c
+@@ -1198,14 +1198,12 @@
+ 	char* 	anchor 	= NULL;
+ 	char* 	anchor1 = NULL;
+ 	int 	result 	= 0;
+-	int 	len 	= 0;
+ 
+     if( (!str) || str[0] == '\0'){
+         return result;
+     } else {
+ 	anchor = retstr;
+ 	anchor1 = str;
+-        len = strlen(str);
+         while( (*str)!='\0' ){
+ 		if( *str == '-' ){
+ 			*retstr =  '_';
+--- a/ext/intl/resourcebundle/resourcebundle_class.c
++++ b/ext/intl/resourcebundle/resourcebundle_class.c
+@@ -164,7 +164,6 @@
+ {
+ 	int32_t     meindex = 0;
+ 	char *      mekey = NULL;
+-	long        mekeylen;
+     zend_bool    is_numeric = 0;
+ 	char         *pbuf;
+ 	ResourceBundle_object *rb;
+@@ -178,7 +177,6 @@
+ 		rb->child = ures_getByIndex( rb->me, meindex, rb->child, &INTL_DATA_ERROR_CODE(rb) );
+ 	} else if(Z_TYPE_P(offset) == IS_STRING) {
+ 		mekey = Z_STRVAL_P(offset);
+-		mekeylen = Z_STRLEN_P(offset);
+ 		rb->child = ures_getByKey(rb->me, mekey, rb->child, &INTL_DATA_ERROR_CODE(rb) );
+ 	} else {
+ 		intl_errors_set(INTL_DATA_ERROR_P(rb), U_ILLEGAL_ARGUMENT_ERROR,	
+--- a/ext/mysqli/mysqli_api.c
++++ b/ext/mysqli/mysqli_api.c
+@@ -858,7 +858,7 @@
+ 	zval			*mysql_stmt;
+ 	unsigned int	i;
+ 	ulong			ret;
+-	unsigned int	uval;
++	unsigned int	uval = 0;
+ 	my_ulonglong	llval;
+ 
+ 
+@@ -873,6 +873,7 @@
+ 			memset(stmt->result.buf[i].val, 0, stmt->result.buf[i].buflen);
+ 		}
+ 	}
++	(void)uval;
+ 	ret = mysql_stmt_fetch(stmt->stmt);
+ #ifdef MYSQL_DATA_TRUNCATED
+ 	if (!ret || ret == MYSQL_DATA_TRUNCATED) {
+--- a/ext/pdo_mysql/mysql_driver.c
++++ b/ext/pdo_mysql/mysql_driver.c
+@@ -592,7 +592,7 @@
+ 	/* handle MySQL options */
+ 	if (driver_options) {
+ 		long connect_timeout = pdo_attr_lval(driver_options, PDO_ATTR_TIMEOUT, 30 TSRMLS_CC);
+-		long local_infile = pdo_attr_lval(driver_options, PDO_MYSQL_ATTR_LOCAL_INFILE, 0 TSRMLS_CC);
++		(void)pdo_attr_lval(driver_options, PDO_MYSQL_ATTR_LOCAL_INFILE, 0 TSRMLS_CC);
+ 		char *init_cmd = NULL;
+ #ifndef PDO_USE_MYSQLND
+ 		char *default_file = NULL, *default_group = NULL;
+--- a/ext/pdo_mysql/mysql_statement.c
++++ b/ext/pdo_mysql/mysql_statement.c
+@@ -348,7 +348,6 @@
+ {
+ 	pdo_mysql_stmt *S = (pdo_mysql_stmt*)stmt->driver_data;
+ 	pdo_mysql_db_handle *H = S->H;
+-	long row_count;
+ 	PDO_DBG_ENTER("pdo_mysql_stmt_next_rowset");
+ 	PDO_DBG_INF_FMT("stmt=%p", S->stmt);
+ 
+--- a/ext/pdo_dblib/dblib_driver.c
++++ b/ext/pdo_dblib/dblib_driver.c
+@@ -143,7 +143,6 @@
+ 
+ static int dblib_handle_quoter(pdo_dbh_t *dbh, const char *unquoted, int unquotedlen, char **quoted, int *quotedlen, enum pdo_param_type paramtype TSRMLS_DC)
+ {
+-	pdo_dblib_db_handle *H = (pdo_dblib_db_handle *)dbh->driver_data;
+ 	char *q;
+ 	int l = 1;
+ 
+@@ -175,7 +174,6 @@
+ static int pdo_dblib_transaction_cmd(const char *cmd, pdo_dbh_t *dbh TSRMLS_DC)
+ {
+ 	pdo_dblib_db_handle *H = (pdo_dblib_db_handle *)dbh->driver_data;
+-	RETCODE ret;
+ 	
+ 	if (FAIL == dbcmd(H->link, cmd)) {
+ 		return 0;
+--- a/ext/pdo_dblib/dblib_stmt.c
++++ b/ext/pdo_dblib/dblib_stmt.c
+@@ -148,8 +148,6 @@
+ {
+ 	pdo_dblib_stmt *S = (pdo_dblib_stmt*)stmt->driver_data;
+ 	pdo_dblib_db_handle *H = S->H;
+-	RETCODE ret;
+-	
+ 	dbsetuserdata(H->link, (BYTE*) &S->err);
+ 	
+ 	pdo_dblib_stmt_cursor_closer(stmt TSRMLS_CC);
+@@ -162,7 +160,7 @@
+ 		return 0;
+ 	}
+ 	
+-	ret = pdo_dblib_stmt_next_rowset(stmt TSRMLS_CC);
++	(void)pdo_dblib_stmt_next_rowset(stmt TSRMLS_CC);
+ 	
+ 	stmt->row_count = DBCOUNT(H->link);
+ 	stmt->column_count = dbnumcols(H->link);
+--- a/ext/odbc/php_odbc.c
++++ b/ext/odbc/php_odbc.c
+@@ -420,7 +420,6 @@
+ {
+ 	odbc_result *res = (odbc_result *)rsrc->ptr;
+ 	int i;
+-	RETCODE rc;
+ 	
+ 	if (res) {
+ 		if (res->values) {
+@@ -436,7 +435,7 @@
+ 			SQLTransact(res->conn_ptr->henv, res->conn_ptr->hdbc,
+ 						(SQLUSMALLINT) SQL_COMMIT);
+ #endif
+-			rc = SQLFreeStmt(res->stmt,SQL_DROP);
++			(void)SQLFreeStmt(res->stmt,SQL_DROP);
+ 			/* We don't want the connection to be closed after the last statment has been closed
+ 			 * Connections will be closed on shutdown
+ 			 * zend_list_delete(res->conn_ptr->id);
+--- a/main/fopen_wrappers.c
++++ b/main/fopen_wrappers.c
+@@ -627,6 +627,7 @@
+ 	}
+ 
+ 	filename_length = strlen(filename);
++	(void)filename_length;
+ 
+ 	/* Relative path open */
+ 	if ((*filename == '.')
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -1414,6 +1414,7 @@
+ 	}
+ 
+ 	filename_length = strlen(filename);
++	(void)filename_length;
+ 
+ 	/* Relative path open */
+ 	if (*filename == '.' && (IS_SLASH(filename[1]) || filename[1] == '.')) {
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -525,7 +525,6 @@
+ static inline char *parse_ip_address_ex(const char *str, int str_len, int *portno, int get_err, char **err TSRMLS_DC)
+ {
+ 	char *colon;
+-	char *host = NULL;
+ 
+ 	if (memchr(str, '\0', str_len)) {
+ 		if (get_err) {
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -94,11 +94,9 @@
+ php_apache_sapi_header_handler(sapi_header_struct *sapi_header, sapi_header_op_enum op, sapi_headers_struct *sapi_headers TSRMLS_DC)
+ {
+ 	php_struct *ctx;
+-	ap_filter_t *f;
+ 	char *val, *ptr;
+ 
+ 	ctx = SG(server_context);
+-	f = ctx->r->output_filters;
+ 
+ 	switch(op) {
+ 		case SAPI_HEADER_DELETE:
+--- a/sapi/fpm/fpm/fpm_scoreboard.c
++++ b/sapi/fpm/fpm/fpm_scoreboard.c
+@@ -26,7 +26,6 @@
+ int fpm_scoreboard_init_main() /* {{{ */
+ {
+ 	struct fpm_worker_pool_s *wp;
+-	int i;
+ 
+ #ifdef HAVE_TIMES
+ #if (defined(HAVE_SYSCONF) && defined(_SC_CLK_TCK))

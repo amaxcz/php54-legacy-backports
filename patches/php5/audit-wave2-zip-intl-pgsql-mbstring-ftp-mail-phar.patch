@@ -13,8 +13,8 @@ Description: Fix Wave-2 bugs across xp_ssl, zip, intl/msgformat, pdo_pgsql, mbst
  - ext/standard/mail.c: reject bare CR not followed by LF in mail headers.
  - ext/phar/phar.c: validate openssl signature_len before emalloc and
    negative seek offset computation.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/openssl/xp_ssl.c

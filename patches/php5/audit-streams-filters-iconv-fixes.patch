@@ -8,8 +8,8 @@ Description: Fix UAF/type confusion in user_filters, filters.c uninit/decode/ove
  - ext/iconv/iconv.c: allocate bsz + 1 for trailing NUL on E2BIG shift-reset
    realloc; check str_left >= 2 before lookahead *(p1 + 1) in
    _php_iconv_mime_decode().
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/standard/user_filters.c
@@ -36,7 +36,17 @@ Last-Update: 2026-12-26
  		zval_ptr_dtor(&retval);
 --- a/ext/standard/filters.c
 +++ b/ext/standard/filters.c
-@@ -376,6 +376,7 @@
+@@ -23,6 +23,9 @@
+ /* $Id$ */
+ 
+ #include "php.h"
++#ifdef HAVE_STDINT_H
++#include <stdint.h>
++#endif
+ #include "php_globals.h"
+ #include "ext/standard/basic_functions.h"
+ #include "ext/standard/file.h"
+@@ -376,6 +379,7 @@
  		inst->lbchars_len = lbchars_len;
  	} else {
  		inst->lbchars = NULL;
@@ -44,7 +54,7 @@ Last-Update: 2026-12-26
  	}
  	inst->lbchars_dup = lbchars_dup;
  	inst->persistent = persistent;
-@@ -984,6 +985,7 @@
+@@ -984,6 +988,7 @@
  		inst->lbchars_len = lbchars_len;
  	} else {
  		inst->lbchars = NULL;
@@ -52,7 +62,7 @@ Last-Update: 2026-12-26
  	}
  	inst->lbchars_dup = lbchars_dup;
  	inst->persistent = persistent;
-@@ -1098,7 +1100,7 @@
+@@ -1098,7 +1103,7 @@
  					err = PHP_CONV_ERR_INVALID_SEQ;
  					goto out;
  				}
@@ -61,23 +71,23 @@ Last-Update: 2026-12-26
  				scan_stat++;
  				ps++, icnt--;
  				if (scan_stat != 3) {
-@@ -1966,10 +1968,22 @@
+@@ -1966,10 +1971,22 @@
  			case CHUNK_SIZE:
  				while (p < end) {
  					if (*p >= '0' && *p <= '9') {
-+						if (data->chunk_size > (((size_t)-1) - (size_t)(*p - '0')) / 16) {
++						if (data->chunk_size > (SIZE_MAX - (size_t)(*p - '0')) / 16) {
 +							data->state = CHUNK_ERROR;
 +							break;
 +						}
  						data->chunk_size = (data->chunk_size * 16) + (*p - '0');
  					} else if (*p >= 'A' && *p <= 'F') {
-+						if (data->chunk_size > (((size_t)-1) - (size_t)(*p - 'A' + 10)) / 16) {
++						if (data->chunk_size > (SIZE_MAX - (size_t)(*p - 'A' + 10)) / 16) {
 +							data->state = CHUNK_ERROR;
 +							break;
 +						}
  						data->chunk_size = (data->chunk_size * 16) + (*p - 'A' + 10);
  					} else if (*p >= 'a' && *p <= 'f') {
-+						if (data->chunk_size > (((size_t)-1) - (size_t)(*p - 'a' + 10)) / 16) {
++						if (data->chunk_size > (SIZE_MAX - (size_t)(*p - 'a' + 10)) / 16) {
 +							data->state = CHUNK_ERROR;
 +							break;
 +						}

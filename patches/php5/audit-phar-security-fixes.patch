@@ -8,8 +8,8 @@ Description: Fix Phar tar/zip/openssl signature, persistence, and heap allocator
    when allocating ZIP comment metadata.
  - ext/phar/phar_object.c: use free() instead of efree() on malloc()-ed
    new_state.cwd in phar_extract_file().
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/phar/tar.c

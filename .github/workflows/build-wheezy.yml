@@ -84,7 +84,7 @@ jobs:
           sudo mount --bind /dev/pts /srv/wheezy/dev/pts
           sudo chroot /srv/wheezy apt-get update
           sudo DEBIAN_FRONTEND=noninteractive chroot /srv/wheezy apt-get install -y --no-install-recommends \
-            apache2-prefork-dev autoconf automake1.11 bison ca-certificates chrpath curl debhelper dpkg-dev fakeroot \
+            apache2-prefork-dev autoconf automake1.11 bison ca-certificates chrpath debhelper dpkg-dev fakeroot \
             flex freetds-dev hardening-wrapper lemon libapr1-dev libbz2-dev libc-client2007e-dev \
             libcurl4-openssl-dev libdb-dev libenchant-dev libevent-dev libexpat1-dev libfreetype6-dev \
             libgcrypt11-dev libgd2-xpm-dev libgmp-dev libgmp3-dev libicu-dev libjpeg8-dev \
@@ -93,7 +93,7 @@ jobs:
             libqdbm-dev librecode-dev libsasl2-dev libsnmp-dev libsqlite3-dev libssl-dev \
             libt1-dev libtidy-dev libtool libvpx-dev libxml2-dev libxmlrpc-epi-dev libxmltok1-dev \
             libxpm-dev libxslt1-dev locales-all lsof mysql-server net-tools netbase netcat-traditional \
-            patch perl pkg-config procps python quilt re2c shtool ssl-cert unixodbc-dev wget xz-utils zlib1g-dev \
+            patch perl pkg-config procps python quilt re2c shtool ssl-cert unixodbc-dev xz-utils zlib1g-dev \
             firebird-dev
 
           sudo mkdir -p /srv/wheezy/build/repo /srv/wheezy/build/tarballs /srv/wheezy/build/dist

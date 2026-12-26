@@ -9,8 +9,8 @@ Description: Fix OOB reads/writes in unserialize, DOM XPath, SNMP, and GD
    negative y in gdImageFillToBorder().
  - ext/gd/gd.c: fix off-by-one (> -> >=) and copy-paste _fg/_bg bug in
    imagepstext().
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/standard/var_unserializer.c

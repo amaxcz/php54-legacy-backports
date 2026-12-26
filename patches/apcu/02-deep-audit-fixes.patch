@@ -1361,7 +1361,7 @@ Last-Update: 2026-12-26
      apc_stack_t* stack = (apc_stack_t*) apc_emalloc(sizeof(apc_stack_t) TSRMLS_CC);
  
      stack->capacity = (size_hint > 0) ? size_hint : 10;
-+    if ((size_t)stack->capacity > ((size_t)-1) / sizeof(void*)) {
++    if ((size_t)stack->capacity > SIZE_MAX / sizeof(void*)) {
 +        apc_efree(stack TSRMLS_CC);
 +        return NULL;
 +    }
@@ -1372,7 +1372,7 @@ Last-Update: 2026-12-26
  {
      assert(stack != NULL);
      if (stack->size == stack->capacity) {
-+        if ((size_t)stack->capacity > (((size_t)-1) / sizeof(void*)) / 2) {
++        if ((size_t)stack->capacity > (SIZE_MAX / sizeof(void*)) / 2) {
 +            apc_error("apc_stack capacity overflow" TSRMLS_CC);
 +            return;
 +        }
@@ -1619,13 +1619,13 @@ Last-Update: 2026-12-26
 -    if (numbytes != bd->size) {
 -        numbytes = -1;
 +    {
-+        unsigned int bd_size = bd->size;
-+        int written = php_stream_write(stream, (char*)bd, bd_size);
-+        numbytes = (written == (int)bd_size) ? written : -1;
++        size_t bd_size = bd->size;
++        size_t written = php_stream_write(stream, (char*)bd, bd_size);
++        numbytes = (written == bd_size && bd_size <= (size_t)LONG_MAX) ? (long)written : -1;
 +        php_stream_close(stream);
 +        efree(bd);
 +        if (numbytes < 0) {
-+            apc_error("Only %d of %u bytes written, possibly out of free disk space" TSRMLS_CC, written, bd_size);
++            apc_error("Only %lu of %lu bytes written, possibly out of free disk space" TSRMLS_CC, (unsigned long)written, (unsigned long)bd_size);
 +            RETURN_FALSE;
 +        }
      }
@@ -1649,13 +1649,13 @@ Last-Update: 2026-12-26
 -    if(numbytes != bd->size) {
 -        numbytes = -1;
 +    {
-+        unsigned int bd_size = bd->size;
-+        int written = php_stream_write(stream, (char*)bd, bd_size);
-+        numbytes = (written == (int)bd_size) ? written : -1;
++        size_t bd_size = bd->size;
++        size_t written = php_stream_write(stream, (char*)bd, bd_size);
++        numbytes = (written == bd_size && bd_size <= (size_t)LONG_MAX) ? (long)written : -1;
 +        php_stream_close(stream);
 +        efree(bd);
 +        if (numbytes < 0) {
-+            apc_error("Only %d of %u bytes written, possibly out of free disk space" TSRMLS_CC, written, bd_size);
++            apc_error("Only %lu of %lu bytes written, possibly out of free disk space" TSRMLS_CC, (unsigned long)written, (unsigned long)bd_size);
 +            RETURN_FALSE;
 +        }
      }

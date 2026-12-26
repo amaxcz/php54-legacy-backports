@@ -5,8 +5,8 @@ Description: Fix two UAF/double-free bugs in igbinary PHP 5 unserializer
  - In igbinary_unserialize_array(), retain overwritten numeric object
    properties in igsd->dtor_vars before zend_hash_update() to prevent dangling
    references.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/src/php5/igbinary.c
@@ -21,7 +21,7 @@ Last-Update: 2026-12-26
  
  	return SUCCESS;
  }
-@@ -1971,13 +1970,19 @@
+@@ -1971,13 +1970,20 @@
  			if (UNEXPECTED(object)) {
  				char id[32], *p;
  				int len;
@@ -41,7 +41,7 @@ Last-Update: 2026-12-26
 +					igsd->dtor_vars[igsd->dtor_vars_count++] = *old_v;
 +				}
  				zend_hash_update(h, p, len + 1, &v, sizeof(v), NULL); /* See process_nested_data from ext/standard/var_unserializer.re */
--			} else {
+ 			} else {
  				zend_hash_index_update(h, key_index, &v, sizeof(v), NULL);
  			}
  		}

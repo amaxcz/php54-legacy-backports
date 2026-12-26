@@ -10,8 +10,8 @@ Description: Fix remaining Wave-3 core/SAPI/http/var/proc_open defects
    php_stream_fopen_from_fd() fails; close opened descriptors in exit_fail.
  - ext/standard/{php_var.h,var_unserializer.c,var.c}: skip __wakeup() on
    failed unserialize() via var_destroy_ex() while keeping var_destroy() ABI.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/sapi/apache2handler/php_apache.h

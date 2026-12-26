@@ -8,8 +8,8 @@ Description: Fix overflows, UAF, persistent-free, and switch bug in pdo_firebird
    to unsigned char for toupper().
  - ext/pdo_dblib/dblib_driver.c: pass explicit destination buffer length (31)
    instead of -1 to dbconvert() into the 32-byte buffer.
-Author: php54-legacy-backports
-Origin: backport
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
 Last-Update: 2026-12-26
 
 --- a/ext/pdo_firebird/firebird_driver.c
