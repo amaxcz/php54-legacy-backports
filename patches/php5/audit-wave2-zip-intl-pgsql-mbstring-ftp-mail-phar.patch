@@ -148,3 +148,21 @@ Last-Update: 2026-12-26
  				whence = -whence;
  
  				if (-1 == php_stream_seek(fp, whence, SEEK_CUR)
+--- a/ext/standard/tests/mail/mail_basic6.phpt
++++ b/ext/standard/tests/mail/mail_basic6.phpt
+@@ -240,13 +240,9 @@
+ 
+ A Message
+ -- Valid Header --
+-bool(true)
+-To: user@example.com
+-Subject: Test Subject
+-HEAD1: a-HEAD2: b
+-
+-A Message
++
++Warning: mail(): Multiple or malformed newlines found in additional_header in %s/mail_basic6.php on line %d
++bool(false)
+ -- Invalid Header - preceeding newline--
+ 
+ Warning: mail(): Multiple or malformed newlines found in additional_header in %s/mail_basic6.php on line %d

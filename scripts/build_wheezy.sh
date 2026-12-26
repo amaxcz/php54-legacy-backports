@@ -61,6 +61,7 @@ echo "==> Building Debian packages (serial, PHPT run isolated afterwards)"
   mkdir -p .pc
   # Optional stricter SSP for GCC 4.7 (test separately before enabling):
   # DEB_CFLAGS_MAINT_APPEND="-fstack-protector-all" \
+  DEB_CFLAGS_MAINT_APPEND="-Werror" \
   DEB_LDFLAGS_MAINT_APPEND="-Wl,-z,now -Wl,-z,noexecstack" \
     DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -rfakeroot -us -uc -b -j1
   if command -v readelf >/dev/null 2>&1 && [ -f "$SRC_DIR/cli-build/sapi/cli/php" ]; then
