@@ -5,77 +5,52 @@ Last-Update: 2026-12-26
 
 --- a/ext/ereg/regex/engine.c
 +++ b/ext/ereg/regex/engine.c
-@@ -148,7 +148,7 @@
- 			m->pmatch[i].rm_so = m->pmatch[i].rm_eo = -1;
- 		if (!g->backrefs && !(m->eflags&REG_BACKR)) {
- 			NOTE("dissecting");
--			dp = dissect(m, m->coldp, endp, gf, gl);
-+			(void)dissect(m, m->coldp, endp, gf, gl);
- 		} else {
- 			if (g->nplus > 0 && m->lastpos == NULL)
- 				m->lastpos = (unsigned char **)malloc((g->nplus+1) *
-@@ -159,7 +159,7 @@
- 				return(REG_ESPACE);
- 			}
- 			NOTE("backref dissect");
--			dp = backref(m, m->coldp, endp, gf, gl, (sopno)0);
-+			(void)backref(m, m->coldp, endp, gf, gl, (sopno)0);
- 		}
- 		if (dp != NULL)
- 			break;
-@@ -182,7 +182,7 @@
- 			}
- #endif
- 			NOTE("backoff dissect");
--			dp = backref(m, m->coldp, endp, gf, gl, (sopno)0);
-+			(void)backref(m, m->coldp, endp, gf, gl, (sopno)0);
- 		}
- 		assert(dp == NULL || dp == endp);
- 		if (dp != NULL)		/* found a shorter one */
-@@ -238,7 +238,6 @@
+@@ -238,7 +238,9 @@
  	register unsigned char *ssp;	/* start of string matched by subsubRE */
  	register unsigned char *sep;	/* end of string matched by subsubRE */
  	register unsigned char *oldssp;	/* previous ssp */
--	register unsigned char *dp;
++#ifndef NDEBUG
+ 	register unsigned char *dp;
++#endif
  
  	AT("diss", start, stop, startst, stopst);
  	sp = start;
-@@ -297,7 +296,7 @@
+@@ -297,7 +299,11 @@
  			esub = es - 1;
  			/* did innards match? */
  			if (slow(m, sp, rest, ssub, esub) != NULL) {
--				dp = dissect(m, sp, rest, ssub, esub);
++#ifndef NDEBUG
+ 				dp = dissect(m, sp, rest, ssub, esub);
++#else
 +				(void)dissect(m, sp, rest, ssub, esub);
++#endif
  				assert(dp == rest);
  			} else		/* no */
  				assert(sp == rest);
-@@ -335,7 +334,7 @@
+@@ -335,7 +341,11 @@
  			}
  			assert(sep == rest);	/* must exhaust substring */
  			assert(slow(m, ssp, sep, ssub, esub) == rest);
--			dp = dissect(m, ssp, sep, ssub, esub);
++#ifndef NDEBUG
+ 			dp = dissect(m, ssp, sep, ssub, esub);
++#else
 +			(void)dissect(m, ssp, sep, ssub, esub);
++#endif
  			assert(dp == sep);
  			sp = rest;
  			break;
-@@ -370,7 +369,7 @@
+@@ -370,7 +380,11 @@
  				else
  					assert(OP(m->g->strip[esub]) == O_CH);
  			}
--			dp = dissect(m, sp, rest, ssub, esub);
++#ifndef NDEBUG
+ 			dp = dissect(m, sp, rest, ssub, esub);
++#else
 +			(void)dissect(m, sp, rest, ssub, esub);
++#endif
  			assert(dp == rest);
  			sp = rest;
  			break;
-@@ -551,7 +550,7 @@
- 		esub = ss + OPND(s) - 1;
- 		assert(OP(m->g->strip[esub]) == OOR1);
- 		for (;;) {	/* find first matching branch */
--			dp = backref(m, sp, stop, ssub, esub, lev);
-+			(void)backref(m, sp, stop, ssub, esub, lev);
- 			if (dp != NULL)
- 				return(dp);
- 			/* that one missed, try next one */
 --- a/ext/ftp/ftp.c
 +++ b/ext/ftp/ftp.c
 @@ -794,7 +794,6 @@
@@ -112,26 +87,44 @@ Last-Update: 2026-12-26
  	while (1) {
 --- a/ext/gd/gd.c
 +++ b/ext/gd/gd.c
-@@ -2441,9 +2441,6 @@
+@@ -2441,7 +2441,7 @@
  	gdImagePtr im = NULL;
  	php_stream *stream;
  	FILE * fp = NULL;
 -#ifdef HAVE_GD_JPG
--	long ignore_warning;
--#endif
++#if defined(HAVE_GD_JPG) && defined(HAVE_GD_BUNDLED)
+ 	long ignore_warning;
+ #endif
  	if (image_type == PHP_GDIMG_TYPE_GD2PART) {
- 		if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "pllll", &file, &file_len, &srcx, &srcy, &width, &height) == FAILURE) {
- 			return;
-@@ -4604,9 +4601,6 @@
+@@ -2544,8 +2544,8 @@
+ 
+ #ifdef HAVE_GD_JPG
+ 			case PHP_GDIMG_TYPE_JPG:
++#ifdef HAVE_GD_BUNDLED
+ 				ignore_warning = INI_INT("gd.jpeg_ignore_warning");
+-#ifdef HAVE_GD_BUNDLED
+ 				im = gdImageCreateFromJpeg(fp, ignore_warning);
+ #else
+ 				im = gdImageCreateFromJpeg(fp);
+@@ -4604,7 +4604,7 @@
  	int int_threshold;
  	int x, y;
  	float x_ratio, y_ratio;
 -#ifdef HAVE_GD_JPG
--    long ignore_warning;
--#endif
++#if defined(HAVE_GD_JPG) && defined(HAVE_GD_BUNDLED)
+     long ignore_warning;
+ #endif
  
- 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "pplll", &f_org, &f_org_len, &f_dest, &f_dest_len, &height, &width, &threshold) == FAILURE) {
- 		return;
+@@ -4657,8 +4657,8 @@
+ 
+ #ifdef HAVE_GD_JPG
+ 		case PHP_GDIMG_TYPE_JPG:
++#ifdef HAVE_GD_BUNDLED
+ 			ignore_warning = INI_INT("gd.jpeg_ignore_warning");
+-#ifdef HAVE_GD_BUNDLED
+ 			im_org = gdImageCreateFromJpeg(org, ignore_warning);
+ #else
+ 			im_org = gdImageCreateFromJpeg(org);
 --- a/ext/gd/libgd/gd_arc.c
 +++ b/ext/gd/libgd/gd_arc.c
 @@ -58,7 +58,7 @@

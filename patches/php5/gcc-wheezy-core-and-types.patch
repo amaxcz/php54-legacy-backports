@@ -1,0 +1,464 @@
+Description: Fix real 64-bit memory bugs, leaks, races, and type mismatches found by GCC 4.7.2 on Wheezy
+ - ext/pdo_odbc/php_pdo_odbc_int.h: change pdo_odbc_param.len from SQLINTEGER
+   (4 bytes) to SQLLEN (8 bytes on amd64) to stop heap corruption in
+   SQLBindParameter().
+ - ext/pdo_odbc/odbc_stmt.c: change precision and colsize to SQLULEN to stop
+   4-byte stack smashes in SQLDescribeParam() and SQLDescribeCol().
+ - Zend/zend_execute.c: free container_copy and dim_copy before returning from
+   string-offset read (fixes leak introduced when copying around error handlers).
+ - Zend/zend_vm_execute.h: zero-initialize free_op_data1/free_op_data2 in the
+   7 zend_binary_assign_op_helper_SPEC_* handlers flagged by GCC 4.7.2.
+ - Zend/zend_signal.c: include zend.h before <string.h> and drop duplicate
+   #define _GNU_SOURCE before php_config.h.
+ - ext/xmlrpc/libxmlrpc/xmlrpc_introspection.c: return bSuccess instead of
+   hardcoded 0 in XMLRPC_ServerRegisterIntrospectionCallback().
+ - sapi/fpm/fpm/fpm_status.c: acquire/release per-proc scoreboard lock when
+   reading scoreboard_p->procs[i].
+ - ext/mysqli/mysqli_nonapi.c, mysqli_prop.c: duplicate const mysql error
+   strings with estrdup(..., dup=0) for add_assoc_string_ex().
+ - ext/intl/dateformat/dateformat_format.c, dateformat_parse.c: clone const
+   UCalendar before mutating; keep error-setting calls while dropping dead
+   locals; mark add_to_localtime_arr calendar param const.
+ - ext/intl/msgformat/msgformat_format.c, msgformat_parse.c: zero-init mf with
+   memset() to avoid -Wmissing-braces.
+ - ext/mcrypt/mcrypt_filter.c: copy const cipher name before
+   mcrypt_module_open().
+ - ext/mssql/php_mssql.c: declare res_buf as char * for spprintf/ZVAL_STRINGL.
+ - ext/pdo_dblib/pdo_dblib.c: use int line in msg_handler() for FreeTDS.
+ - sapi/apache2handler/sapi_apache2.c: rename local request_rec *main to
+   main_req and remove unused vm_stack_top / current_execute_data.
+ - sapi/apache2filter/php_apache.h: remove unused static prototypes from header.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-26
+
+--- a/Zend/zend_execute.c
++++ b/Zend/zend_execute.c
+@@ -1332,6 +1332,12 @@
+ 					Z_STRVAL_P(ptr)[1] = 0;
+ 					Z_STRLEN_P(ptr) = 1;
+ 				}
++				if (dim_copied) {
++					zval_dtor(&dim_copy);
++				}
++				if (container_copied) {
++					zval_dtor(&container_copy);
++				}
+ 				AI_SET_PTR(result, ptr);
+ 				return;
+ 			}
+--- a/Zend/zend_signal.c
++++ b/Zend/zend_signal.c
+@@ -27,13 +27,10 @@
+ 
+  /* $Id$ */
+ 
+-#ifndef _GNU_SOURCE
+-#define _GNU_SOURCE
+-#endif
+-#include <string.h>
+-
+ #include "zend.h"
+ #include "zend_globals.h"
++
++#include <string.h>
+ 
+ #ifdef HAVE_SIGNAL_H
+ #include <signal.h>
+--- a/Zend/zend_vm_execute.h
++++ b/Zend/zend_vm_execute.h
+@@ -12366,7 +12366,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_VAR_CONST(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op1, free_op_data2, free_op_data1;
++	zend_free_op free_op1, free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -14705,7 +14705,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_VAR_TMP(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op1, free_op2, free_op_data2, free_op_data1;
++	zend_free_op free_op1, free_op2, free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -16627,7 +16627,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_VAR_VAR(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op1, free_op2, free_op_data2, free_op_data1;
++	zend_free_op free_op1, free_op2, free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -18655,7 +18655,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_VAR_UNUSED(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op1, free_op_data2, free_op_data1;
++	zend_free_op free_op1, free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -19923,7 +19923,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_VAR_CV(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op1, free_op_data2, free_op_data1;
++	zend_free_op free_op1, free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -30310,7 +30310,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_CV_TMP(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op2, free_op_data2, free_op_data1;
++	zend_free_op free_op2, free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+@@ -32101,7 +32101,7 @@
+ static int ZEND_FASTCALL zend_binary_assign_op_helper_SPEC_CV_VAR(int (*binary_op)(zval *result, zval *op1, zval *op2 TSRMLS_DC), ZEND_OPCODE_HANDLER_ARGS)
+ {
+ 	USE_OPLINE
+-	zend_free_op free_op2, free_op_data2, free_op_data1;
++	zend_free_op free_op2, free_op_data2 = {0}, free_op_data1 = {0};
+ 	zval **var_ptr;
+ 	zval *value;
+ 
+--- a/ext/pdo_odbc/php_pdo_odbc_int.h
++++ b/ext/pdo_odbc/php_pdo_odbc_int.h
+@@ -157,7 +157,7 @@
+ } pdo_odbc_stmt;
+ 
+ typedef struct {
+-	SQLINTEGER len;
++	SQLLEN len;
+ 	SQLSMALLINT paramtype;
+ 	char *outbuf;
+ 	unsigned is_unicode:1;
+--- a/ext/pdo_odbc/odbc_stmt.c
++++ b/ext/pdo_odbc/odbc_stmt.c
+@@ -279,7 +279,7 @@
+ 	pdo_odbc_stmt *S = (pdo_odbc_stmt*)stmt->driver_data;
+ 	RETCODE rc;
+ 	SWORD sqltype = 0, ctype = 0, scale = 0, nullable = 0;
+-	UDWORD precision = 0;
++	SQLULEN precision = 0;
+ 	pdo_odbc_param *P;
+ 	
+ 	/* we're only interested in parameters for prepared SQL right now */
+@@ -551,7 +551,7 @@
+ 	struct pdo_column_data *col = &stmt->columns[colno];
+ 	RETCODE rc;
+ 	SWORD	colnamelen;
+-	SDWORD	colsize;
++	SQLULEN	colsize;
+ 	SQLLEN displaysize;
+ 
+ 	rc = SQLDescribeCol(S->stmt, colno+1, S->cols[colno].colname,
+--- a/ext/mssql/php_mssql.c
++++ b/ext/mssql/php_mssql.c
+@@ -1121,7 +1121,7 @@
+ 		ZVAL_STRINGL(result, res_buf, res_length, 0);
+ 	}
+ 	else if  (dbwillconvert(coltype(offset),SQLCHAR)) {
+-		unsigned char *res_buf;
++		char *res_buf;
+ 		DBDATEREC dateinfo;	
+ 		int res_length = dbdatlen(mssql_ptr->link,offset);
+ 
+@@ -1143,8 +1143,8 @@
+ 					break;
+ 			}
+ 			
+-			res_buf = (unsigned char *) emalloc(res_length+1);
+-			res_length = dbconvert(NULL,coltype(offset),dbdata(mssql_ptr->link,offset), res_length, SQLCHAR, res_buf, -1);
++			res_buf = (char *) emalloc(res_length+1);
++			res_length = dbconvert(NULL,coltype(offset),dbdata(mssql_ptr->link,offset), res_length, SQLCHAR, (BYTE *)res_buf, -1);
+ 			res_buf[res_length] = '\0';
+ 		} else {
+ 			if (column_type == SQLDATETIM4) {
+--- a/ext/pdo_dblib/pdo_dblib.c
++++ b/ext/pdo_dblib/pdo_dblib.c
+@@ -137,8 +137,13 @@
+ 	return INT_CANCEL;
+ }
+ 
++#if PHP_DBLIB_IS_MSSQL
+ int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
+ 	int severity, char *msgtext, char *srvname, char *procname, DBUSMALLINT line)
++#else
++int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
++	int severity, char *msgtext, char *srvname, char *procname, int line)
++#endif
+ {
+ 	pdo_dblib_err *einfo;
+ 	TSRMLS_FETCH();
+--- a/ext/mysqli/mysqli_nonapi.c
++++ b/ext/mysqli/mysqli_nonapi.c
+@@ -453,8 +453,8 @@
+ 		MAKE_STD_ZVAL(single_error);
+ 		array_init(single_error);
+ 		add_assoc_long_ex(single_error, "errno", sizeof("errno"), mysql_errno(mysql->mysql));
+-		add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), mysql_sqlstate(mysql->mysql), 1);
+-		add_assoc_string_ex(single_error, "error", sizeof("error"), mysql_error(mysql->mysql), 1);
++		add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), estrdup(mysql_sqlstate(mysql->mysql)), 0);
++		add_assoc_string_ex(single_error, "error", sizeof("error"), estrdup(mysql_error(mysql->mysql)), 0);
+ 		add_next_index_zval(return_value, single_error);
+ 	}
+ #endif
+@@ -497,8 +497,8 @@
+ 		MAKE_STD_ZVAL(single_error);
+ 		array_init(single_error);
+ 		add_assoc_long_ex(single_error, "errno", sizeof("errno"), mysql_stmt_errno(stmt->stmt));
+-		add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), mysql_stmt_sqlstate(stmt->stmt), 1);
+-		add_assoc_string_ex(single_error, "error", sizeof("error"), mysql_stmt_error(stmt->stmt), 1);
++		add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), estrdup(mysql_stmt_sqlstate(stmt->stmt)), 0);
++		add_assoc_string_ex(single_error, "error", sizeof("error"), estrdup(mysql_stmt_error(stmt->stmt)), 0);
+ 		add_next_index_zval(return_value, single_error);
+ 	}
+ #endif
+--- a/ext/mysqli/mysqli_prop.c
++++ b/ext/mysqli/mysqli_prop.c
+@@ -227,8 +227,8 @@
+ 			MAKE_STD_ZVAL(single_error);
+ 			array_init(single_error);
+ 			add_assoc_long_ex(single_error, "errno", sizeof("errno"), mysql_errno(mysql->mysql));
+-			add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), mysql_sqlstate(mysql->mysql), 1);
+-			add_assoc_string_ex(single_error, "error", sizeof("error"), mysql_error(mysql->mysql), 1);
++			add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), estrdup(mysql_sqlstate(mysql->mysql)), 0);
++			add_assoc_string_ex(single_error, "error", sizeof("error"), estrdup(mysql_error(mysql->mysql)), 0);
+ 			add_next_index_zval(*retval, single_error);
+ 		}
+ #endif
+@@ -424,8 +424,8 @@
+ 			MAKE_STD_ZVAL(single_error);
+ 			array_init(single_error);
+ 			add_assoc_long_ex(single_error, "errno", sizeof("errno"), mysql_stmt_errno(stmt->stmt));
+-			add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), mysql_stmt_sqlstate(stmt->stmt), 1);
+-			add_assoc_string_ex(single_error, "error", sizeof("error"), mysql_stmt_error(stmt->stmt), 1);
++			add_assoc_string_ex(single_error, "sqlstate", sizeof("sqlstate"), estrdup(mysql_stmt_sqlstate(stmt->stmt)), 0);
++			add_assoc_string_ex(single_error, "error", sizeof("error"), estrdup(mysql_stmt_error(stmt->stmt)), 0);
+ 			add_next_index_zval(*retval, single_error);
+ 		}
+ #endif
+--- a/ext/intl/dateformat/dateformat_format.c
++++ b/ext/intl/dateformat/dateformat_format.c
+@@ -87,11 +87,10 @@
+ 	long hour =0;
+ 	long minute =0;
+ 	long second =0;
+-	long wday =0;
+-	long yday =0;
+ 	long mday =0;
+-	UBool isInDST = FALSE;
++	const UCalendar *pcal_orig;
+ 	UCalendar *pcal;
++	UDate millis;
+ 
+ 	/* Fetch  values from the incoming array */
+ 	year = internal_get_arr_ele( dfo, hash_arr, CALENDAR_YEAR TSRMLS_CC) + 1900; /* tm_year is years since 1900 */
+@@ -100,21 +99,28 @@
+ 	hour = internal_get_arr_ele( dfo, hash_arr, CALENDAR_HOUR TSRMLS_CC);
+ 	minute = internal_get_arr_ele( dfo, hash_arr, CALENDAR_MIN TSRMLS_CC);
+ 	second = internal_get_arr_ele( dfo, hash_arr, CALENDAR_SEC TSRMLS_CC);
+-	wday = internal_get_arr_ele( dfo, hash_arr, CALENDAR_WDAY TSRMLS_CC);
+-	yday = internal_get_arr_ele( dfo, hash_arr, CALENDAR_YDAY TSRMLS_CC);
+-	isInDST = internal_get_arr_ele( dfo, hash_arr, CALENDAR_ISDST TSRMLS_CC);
++	(void)internal_get_arr_ele( dfo, hash_arr, CALENDAR_WDAY TSRMLS_CC);
++	(void)internal_get_arr_ele( dfo, hash_arr, CALENDAR_YDAY TSRMLS_CC);
++	(void)internal_get_arr_ele( dfo, hash_arr, CALENDAR_ISDST TSRMLS_CC);
+ 	/* For the ucal_setDateTime() function, this is the 'date'  value */
+ 	mday = internal_get_arr_ele( dfo, hash_arr, CALENDAR_MDAY TSRMLS_CC);
+ 
+-	pcal = udat_getCalendar(DATE_FORMAT_OBJECT(dfo));
++	pcal_orig = udat_getCalendar(DATE_FORMAT_OBJECT(dfo));
++	pcal = ucal_clone(pcal_orig, &INTL_DATA_ERROR_CODE(dfo));
++	if (U_FAILURE(INTL_DATA_ERROR_CODE(dfo)) || !pcal) {
++		return 0;
++	}
+ 	/* set the incoming values for the calendar */
+ 	ucal_setDateTime( pcal, year, month, mday, hour, minute, second, &INTL_DATA_ERROR_CODE(dfo));
+ 	if( INTL_DATA_ERROR_CODE(dfo) != U_ZERO_ERROR){
++		ucal_close(pcal);
+ 		return 0;
+ 	}
+ 	
+ 	/* Fetch the timestamp from the UCalendar */
+-	return ucal_getMillis(pcal, &INTL_DATA_ERROR_CODE(dfo) );
++	millis = ucal_getMillis(pcal, &INTL_DATA_ERROR_CODE(dfo) );
++	ucal_close(pcal);
++	return millis;
+ }
+ 
+ 
+--- a/ext/intl/dateformat/dateformat_parse.c
++++ b/ext/intl/dateformat/dateformat_parse.c
+@@ -62,7 +62,7 @@
+ }
+ /* }}} */
+ 
+-static void add_to_localtime_arr( IntlDateFormatter_object *dfo, zval* return_value, UCalendar parsed_calendar, long calendar_field, char* key_name TSRMLS_DC)
++static void add_to_localtime_arr( IntlDateFormatter_object *dfo, zval* return_value, const UCalendar *parsed_calendar, long calendar_field, char* key_name TSRMLS_DC)
+ {
+ 	long calendar_field_val = ucal_get( parsed_calendar, calendar_field, &INTL_DATA_ERROR_CODE(dfo));	
+ 	INTL_METHOD_CHECK_STATUS( dfo, "Date parsing - localtime failed : could not get a field from calendar" );
+@@ -92,14 +92,21 @@
+ 	intl_convert_utf8_to_utf16(&text_utf16, &text_utf16_len, text_to_parse, text_len, &INTL_DATA_ERROR_CODE(dfo));
+ 	INTL_METHOD_CHECK_STATUS(dfo, "Error converting timezone to UTF-16" );
+ 
+-	parsed_calendar = udat_getCalendar(DATE_FORMAT_OBJECT(dfo));
+-	udat_parseCalendar( DATE_FORMAT_OBJECT(dfo), parsed_calendar, text_utf16, text_utf16_len, parse_pos, &INTL_DATA_ERROR_CODE(dfo));
++	parsed_calendar = ucal_clone(udat_getCalendar(DATE_FORMAT_OBJECT(dfo)), &INTL_DATA_ERROR_CODE(dfo));
++	if (U_SUCCESS(INTL_DATA_ERROR_CODE(dfo)) && parsed_calendar) {
++		udat_parseCalendar( DATE_FORMAT_OBJECT(dfo), parsed_calendar, text_utf16, text_utf16_len, parse_pos, &INTL_DATA_ERROR_CODE(dfo));
++	}
+ 	
+ 	if (text_utf16) {
+ 		efree(text_utf16);
+ 	}
+ 
+-	INTL_METHOD_CHECK_STATUS( dfo, "Date parsing failed" );
++	if (U_FAILURE(INTL_DATA_ERROR_CODE(dfo))) {
++		if (parsed_calendar) {
++			ucal_close(parsed_calendar);
++		}
++		INTL_METHOD_CHECK_STATUS( dfo, "Date parsing failed" );
++	}
+ 
+ 
+ 	array_init( return_value );
+@@ -115,6 +122,7 @@
+ 
+ 	/* Is in DST? */
+ 	isInDST = ucal_inDaylightTime(parsed_calendar	, &INTL_DATA_ERROR_CODE(dfo));
++	ucal_close(parsed_calendar);
+ 	INTL_METHOD_CHECK_STATUS( dfo, "Date parsing - localtime failed : while checking if currently in DST." );
+ 	add_assoc_long( return_value, CALENDAR_ISDST,(isInDST==1?1:0)); 
+ }
+--- a/ext/intl/msgformat/msgformat_format.c
++++ b/ext/intl/msgformat/msgformat_format.c
+@@ -122,8 +122,9 @@
+ 	int         pattern_len = 0;
+ 	char       *slocale = NULL;
+ 	int         slocale_len = 0;
+-	MessageFormatter_object mf = {0};
++	MessageFormatter_object mf;
+ 	MessageFormatter_object *mfo = &mf;
++	memset(&mf, 0, sizeof(mf));
+ 
+ 	/* Parse parameters. */
+ 	if( zend_parse_method_parameters( ZEND_NUM_ARGS() TSRMLS_CC, getThis(), "ssa",
+--- a/ext/intl/msgformat/msgformat_parse.c
++++ b/ext/intl/msgformat/msgformat_parse.c
+@@ -97,8 +97,9 @@
+ 	int         slocale_len = 0;
+ 	char       *source = NULL;
+ 	int         src_len = 0;
+-	MessageFormatter_object mf = {0};
++	MessageFormatter_object mf;
+ 	MessageFormatter_object *mfo = &mf;
++	memset(&mf, 0, sizeof(mf));
+ 
+ 	/* Parse parameters. */
+ 	if( zend_parse_parameters( ZEND_NUM_ARGS() TSRMLS_CC, "sss",
+--- a/ext/mcrypt/mcrypt_filter.c
++++ b/ext/mcrypt/mcrypt_filter.c
+@@ -207,7 +207,11 @@
+ 		return NULL;
+ 	}
+ 
+-	mcrypt_module = mcrypt_module_open(cipher, algo_dir, mode, mode_dir);
++	{
++		char *cipher_name = estrdup(cipher);
++		mcrypt_module = mcrypt_module_open(cipher_name, algo_dir, mode, mode_dir);
++		efree(cipher_name);
++	}
+ 	if (mcrypt_module == MCRYPT_FAILED) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Could not open encryption module");
+ 		return NULL;
+--- a/ext/xmlrpc/libxmlrpc/xmlrpc_introspection.c
++++ b/ext/xmlrpc/libxmlrpc/xmlrpc_introspection.c
+@@ -592,7 +592,7 @@
+          }
+       }
+    }
+-   return 0;
++   return bSuccess;
+ }
+ /*******/
+ 
+--- a/sapi/apache2handler/sapi_apache2.c
++++ b/sapi/apache2handler/sapi_apache2.c
+@@ -647,13 +647,13 @@
+ 
+ static zend_bool php_apache_is_include(request_rec *r, php_struct *ctx)
+ {
+-	request_rec *main;
++	request_rec *main_req;
+ 
+ 	if (strcmp(r->protocol, "INCLUDED")) {
+ 		return 0;
+ 	}
+-	for (main = r->main; main; main = main->main) {
+-		if (main == ctx->r || main == ctx->request) {
++	for (main_req = r->main; main_req; main_req = main_req->main) {
++		if (main_req == ctx->r || main_req == ctx->request) {
+ 			return 1;
+ 		}
+ 	}
+@@ -690,8 +690,6 @@
+ 	apr_bucket *bucket;
+ 	apr_status_t rv;
+ 	request_rec * volatile parent_req = NULL;
+-	void **vm_stack_top;
+-	zend_execute_data *current_execute_data;
+ 	TSRMLS_FETCH();
+ 
+ #define PHPAP_INI_OFF php_apache_ini_dtor(r, parent_req TSRMLS_CC);
+@@ -775,8 +773,6 @@
+ if (ctx == NULL) {
+ 	EG(bailout) = NULL;
+ }
+-vm_stack_top = (ctx && EG(argument_stack)) ? zend_vm_stack_top(TSRMLS_C) : NULL;
+-current_execute_data = EG(current_execute_data);
+ zend_try {
+ 
+ 	if (ctx == NULL) {
+--- a/sapi/apache2filter/php_apache.h
++++ b/sapi/apache2filter/php_apache.h
+@@ -58,9 +58,6 @@
+ void apply_config(void *);
+ extern const command_rec php_dir_cmds[];
+ 
+-static size_t php_apache_read_stream(void *, char *, size_t TSRMLS_DC);
+-static size_t php_apache_fsizer_stream(void * TSRMLS_DC);
+-
+ #define APR_ARRAY_FOREACH_OPEN(arr, key, val) 		\
+ {													\
+ 	apr_table_entry_t *elts;						\
+--- a/sapi/fpm/fpm/fpm_status.c
++++ b/sapi/fpm/fpm/fpm_status.c
+@@ -487,10 +487,15 @@
+ 
+ 			first = 1;
+ 			for (i=0; i<scoreboard_p->nprocs; i++) {
+-				if (!scoreboard_p->procs[i].used) {
++				struct fpm_scoreboard_proc_s *proc_p = fpm_scoreboard_proc_acquire(scoreboard_p, i, 1);
++				if (!proc_p) {
+ 					continue;
+ 				}
+-				proc = scoreboard_p->procs[i];
++				proc = *proc_p;
++				fpm_scoreboard_proc_release(proc_p);
++				if (!proc.used) {
++					continue;
++				}
+ 
+ 				if (first) {
+ 					first = 0;
