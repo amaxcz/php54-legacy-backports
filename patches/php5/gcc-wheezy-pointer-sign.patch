@@ -46,7 +46,7 @@ Last-Update: 2026-12-26
 +		ZVAL_STRINGL(result, (char *)res_buf, res_length, 0);
  	}
  	else if  (dbwillconvert(coltype(offset),SQLCHAR)) {
- 		unsigned char *res_buf;
+ 		char *res_buf;
 @@ -1215,7 +1215,7 @@
  							case SQLTEXT:
  								convert_to_string_ex(&bind->zval);
@@ -174,7 +174,7 @@ Last-Update: 2026-12-26
 --- a/ext/pdo_odbc/odbc_stmt.c
 +++ b/ext/pdo_odbc/odbc_stmt.c
 @@ -554,7 +554,7 @@
- 	SDWORD	colsize;
+ 	SQLULEN	colsize;
  	SQLLEN displaysize;
  
 -	rc = SQLDescribeCol(S->stmt, colno+1, S->cols[colno].colname,
