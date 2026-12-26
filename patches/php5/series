@@ -165,3 +165,5 @@ audit-wave3-ext-cleanups.patch
 gcc-wheezy-warnings-batch1.patch
 gcc-wheezy-core-and-types.patch
 gcc-wheezy-unused-cleanups.patch
+gcc-wheezy-unused-and-interbase.patch
+gcc-wheezy-pointer-sign.patch

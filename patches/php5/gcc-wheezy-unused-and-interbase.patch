@@ -1,0 +1,869 @@
+Description: Clean up remaining unused variables and fix Interbase/Firebird handle types and event callbacks flagged by GCC 4.7.2 on Wheezy
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-26
+
+--- a/ext/ereg/regex/engine.c
++++ b/ext/ereg/regex/engine.c
+@@ -148,7 +148,7 @@
+ 			m->pmatch[i].rm_so = m->pmatch[i].rm_eo = -1;
+ 		if (!g->backrefs && !(m->eflags&REG_BACKR)) {
+ 			NOTE("dissecting");
+-			dp = dissect(m, m->coldp, endp, gf, gl);
++			(void)dissect(m, m->coldp, endp, gf, gl);
+ 		} else {
+ 			if (g->nplus > 0 && m->lastpos == NULL)
+ 				m->lastpos = (unsigned char **)malloc((g->nplus+1) *
+@@ -159,7 +159,7 @@
+ 				return(REG_ESPACE);
+ 			}
+ 			NOTE("backref dissect");
+-			dp = backref(m, m->coldp, endp, gf, gl, (sopno)0);
++			(void)backref(m, m->coldp, endp, gf, gl, (sopno)0);
+ 		}
+ 		if (dp != NULL)
+ 			break;
+@@ -182,7 +182,7 @@
+ 			}
+ #endif
+ 			NOTE("backoff dissect");
+-			dp = backref(m, m->coldp, endp, gf, gl, (sopno)0);
++			(void)backref(m, m->coldp, endp, gf, gl, (sopno)0);
+ 		}
+ 		assert(dp == NULL || dp == endp);
+ 		if (dp != NULL)		/* found a shorter one */
+@@ -238,7 +238,6 @@
+ 	register unsigned char *ssp;	/* start of string matched by subsubRE */
+ 	register unsigned char *sep;	/* end of string matched by subsubRE */
+ 	register unsigned char *oldssp;	/* previous ssp */
+-	register unsigned char *dp;
+ 
+ 	AT("diss", start, stop, startst, stopst);
+ 	sp = start;
+@@ -297,7 +296,7 @@
+ 			esub = es - 1;
+ 			/* did innards match? */
+ 			if (slow(m, sp, rest, ssub, esub) != NULL) {
+-				dp = dissect(m, sp, rest, ssub, esub);
++				(void)dissect(m, sp, rest, ssub, esub);
+ 				assert(dp == rest);
+ 			} else		/* no */
+ 				assert(sp == rest);
+@@ -335,7 +334,7 @@
+ 			}
+ 			assert(sep == rest);	/* must exhaust substring */
+ 			assert(slow(m, ssp, sep, ssub, esub) == rest);
+-			dp = dissect(m, ssp, sep, ssub, esub);
++			(void)dissect(m, ssp, sep, ssub, esub);
+ 			assert(dp == sep);
+ 			sp = rest;
+ 			break;
+@@ -370,7 +369,7 @@
+ 				else
+ 					assert(OP(m->g->strip[esub]) == O_CH);
+ 			}
+-			dp = dissect(m, sp, rest, ssub, esub);
++			(void)dissect(m, sp, rest, ssub, esub);
+ 			assert(dp == rest);
+ 			sp = rest;
+ 			break;
+@@ -551,7 +550,7 @@
+ 		esub = ss + OPND(s) - 1;
+ 		assert(OP(m->g->strip[esub]) == OOR1);
+ 		for (;;) {	/* find first matching branch */
+-			dp = backref(m, sp, stop, ssub, esub, lev);
++			(void)backref(m, sp, stop, ssub, esub, lev);
+ 			if (dp != NULL)
+ 				return(dp);
+ 			/* that one missed, try next one */
+--- a/ext/ftp/ftp.c
++++ b/ext/ftp/ftp.c
+@@ -794,7 +794,6 @@
+ ftp_get(ftpbuf_t *ftp, php_stream *outstream, const char *path, ftptype_t type, long resumepos TSRMLS_DC)
+ {
+ 	databuf_t		*data = NULL;
+-	int			lastch;
+ 	size_t			rcvd;
+ 	char			arg[11];
+ 
+@@ -832,7 +831,6 @@
+ 		goto bail;
+ 	}
+ 
+-	lastch = 0;
+ 	while ((rcvd = my_recv(ftp, data->fd, data->buf, FTP_BUFSIZE))) {
+ 		if (rcvd == -1) {
+ 			goto bail;
+@@ -1191,12 +1189,9 @@
+ int
+ ftp_getresp(ftpbuf_t *ftp)
+ {
+-	char *buf;
+-
+-	if (ftp == NULL) {
+-		return 0;
+-	}
+-	buf = ftp->inbuf;
++	if (ftp == NULL) {
++		return 0;
++	}
+ 	ftp->resp = 0;
+ 
+ 	while (1) {
+--- a/ext/gd/gd.c
++++ b/ext/gd/gd.c
+@@ -2441,9 +2441,6 @@
+ 	gdImagePtr im = NULL;
+ 	php_stream *stream;
+ 	FILE * fp = NULL;
+-#ifdef HAVE_GD_JPG
+-	long ignore_warning;
+-#endif
+ 	if (image_type == PHP_GDIMG_TYPE_GD2PART) {
+ 		if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "pllll", &file, &file_len, &srcx, &srcy, &width, &height) == FAILURE) {
+ 			return;
+@@ -4604,9 +4601,6 @@
+ 	int int_threshold;
+ 	int x, y;
+ 	float x_ratio, y_ratio;
+-#ifdef HAVE_GD_JPG
+-    long ignore_warning;
+-#endif
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "pplll", &f_org, &f_org_len, &f_dest, &f_dest_len, &height, &width, &threshold) == FAILURE) {
+ 		return;
+--- a/ext/gd/libgd/gd_arc.c
++++ b/ext/gd/libgd/gd_arc.c
+@@ -58,7 +58,7 @@
+ 	int x=0,mx1=0,mx2=0,my1=0,my2=0;
+ 	long aq,bq,dx,dy,r,rx,ry,a,b;
+ 	int i;
+-	int old_y1,old_y2;
++	int old_y2;
+ 
+ 	a=w>>1;
+ 	b=h>>1;
+@@ -79,7 +79,6 @@
+ 	ry = 0;
+ 	x = a;
+ 	old_y2=-2;
+-	old_y1=-2;
+ 	while (x > 0){
+ 		if (r > 0) {
+ 			my1++;my2--;
+@@ -103,7 +102,6 @@
+ 			}
+ 		}
+ 		old_y2 = my2;
+-		old_y1 = my1;
+ 	}
+ }
+ 
+--- a/ext/gd/libgd/gd_rotate.c
++++ b/ext/gd/libgd/gd_rotate.c
+@@ -346,9 +346,7 @@
+ 
+ gdImagePtr gdImageRotate45 (gdImagePtr src, double dAngle, int clrBack, int ignoretransparent)
+ {
+-	typedef int (*FuncPtr)(gdImagePtr, int, int);
+ 	gdImagePtr dst1,dst2,dst3;
+-	FuncPtr f;
+ 	double dRadAngle, dSinE, dTan, dShear;
+ 	double dOffset;     /* Variable skew offset */
+ 	int u, iShear, newx, newy;
+@@ -363,12 +361,6 @@
+ 	newy = src->sy;
+ 
+ 	/* 1st shear */
+-	if (src->trueColor) {
+-		f = gdImageGetTrueColorPixel;
+-	} else {
+-		f = gdImageGetPixel;
+-	}
+-
+ 	dst1 = gdImageCreateTrueColor(newx, newy);
+ 	/******* Perform 1st shear (horizontal) ******/
+ 	if (dst1 == NULL) {
+--- a/ext/odbc/php_odbc.c
++++ b/ext/odbc/php_odbc.c
+@@ -1607,7 +1607,7 @@
+ 	zval *pv_conn;
+ 	long pv_flags;
+ 	char *query;
+-	int numArgs, query_len;
++	int query_len;
+ 	odbc_result *result = NULL;
+ 	odbc_connection *conn;
+ 	RETCODE rc;
+@@ -1615,8 +1615,6 @@
+ 	SQLUINTEGER      scrollopts;
+ #endif
+ 
+-	numArgs = ZEND_NUM_ARGS();
+-	
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "rs|l", &pv_conn, &query, &query_len, &pv_flags) == FAILURE) {
+ 		return;
+ 	}
+--- a/ext/phar/phar_object.c
++++ b/ext/phar/phar_object.c
+@@ -569,7 +569,7 @@
+ {
+ 	zval *mimeoverride = NULL, *rewrite = NULL;
+ 	char *alias = NULL, *error, *index_php = NULL, *f404 = NULL, *ru = NULL;
+-	int alias_len = 0, ret, f404_len = 0, free_pathinfo = 0, ru_len = 0;
++	int alias_len = 0, f404_len = 0, free_pathinfo = 0, ru_len = 0;
+ 	char *fname, *path_info, *mime_type = NULL, *entry, *pt;
+ 	const char *basename;
+ 	int fname_len, entry_len, code, index_php_len = 0, not_cgi;
+@@ -3353,9 +3353,9 @@
+ 	}
+ 
+ 	if (phar_obj->arc.archive->is_tar) {
+-		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, flags TSRMLS_CC);
++		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, flags TSRMLS_CC);
+ 	} else {
+-		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, flags TSRMLS_CC);
++		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, flags TSRMLS_CC);
+ 	}
+ 
+ 	if (ret) {
+@@ -3393,9 +3393,9 @@
+ 	}
+ 
+ 	if (phar_obj->arc.archive->is_tar) {
+-		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
++		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
+ 	} else {
+-		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
++		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
+ 	}
+ 
+ 	if (ret) {
+@@ -4453,7 +4453,7 @@
+ 	}
+ 
+ 	if (php_stream_stat_path(pathto, &ssb) < 0) {
+-		ret = php_stream_mkdir(pathto, 0777,  PHP_STREAM_MKDIR_RECURSIVE, NULL);
++		(void)php_stream_mkdir(pathto, 0777,  PHP_STREAM_MKDIR_RECURSIVE, NULL);
+ 		if (!ret) {
+ 			zend_throw_exception_ex(spl_ce_RuntimeException, 0 TSRMLS_CC,
+ 				"Unable to create path \"%s\" for extraction", pathto);
+--- a/ext/phar/zip.c
++++ b/ext/phar/zip.c
+@@ -1107,7 +1107,7 @@
+ 			spprintf(pass->error, 0, "phar error: unable to create temporary file for the signature file");
+ 			return FAILURE;
+ 		}
+-		st = tell = php_stream_tell(pass->filefp);
++		tell = php_stream_tell(pass->filefp);
+ 		/* copy the local files, central directory, and the zip comment to generate the hash */
+ 		php_stream_seek(pass->filefp, 0, SEEK_SET);
+ 		phar_stream_copy_to_stream(pass->filefp, newfile, tell, NULL);
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -2588,14 +2588,12 @@
+ 	int* dims = NULL;
+ 	int* pos = NULL;
+ 	xmlAttrPtr attr;
+-	sdlPtr sdl;
+ 	sdlAttributePtr *arrayType;
+ 	sdlExtraAttributePtr *ext;
+ 	sdlTypePtr elementType;
+ 
+ 	MAKE_STD_ZVAL(ret);
+ 	FIND_XML_NULL(data, ret);
+-	sdl = SOAP_GLOBAL(sdl);
+ 
+ 	if (data &&
+ 	    (attr = get_attribute(data->properties,"arrayType")) &&
+--- a/ext/soap/php_http.c
++++ b/ext/soap/php_http.c
+@@ -886,7 +886,7 @@
+ 	*/
+ 	cookie_itt = strstr(http_headers,"Set-Cookie: ");
+ 	while (cookie_itt) {
+-		char *end_pos, *cookie;
++		char *cookie;
+ 		char *eqpos, *sempos;
+ 		zval **cookies;
+ 
+@@ -898,7 +898,6 @@
+ 			zend_hash_update(Z_OBJPROP_P(this_ptr), "_cookies", sizeof("_cookies"), &tmp_cookies, sizeof(zval *), (void **)&cookies);
+ 		}
+ 
+-		end_pos = strstr(cookie_itt,"\r\n");
+ 		cookie = get_http_header_value(cookie_itt,"Set-Cookie: ");
+ 
+ 		eqpos = strstr(cookie, "=");
+--- a/ext/soap/php_sdl.c
++++ b/ext/soap/php_sdl.c
+@@ -984,7 +984,7 @@
+ 
+ 					input = get_node_ex(portTypeOperation->children, "input", WSDL_NAMESPACE);
+ 					if (input != NULL) {
+-						xmlAttrPtr message, name;
++						xmlAttrPtr message;
+ 
+ 						message = get_attribute(input->properties, "message");
+ 						if (message == NULL) {
+@@ -992,7 +992,6 @@
+ 						}
+ 						function->requestParameters = wsdl_message(&ctx, message->children->content);
+ 
+-						name = get_attribute(input->properties, "name");
+ /* FIXME
+ 						if (name != NULL) {
+ 							function->requestName = estrdup(name->children->content);
+@@ -1013,7 +1012,7 @@
+ 
+ 					output = get_node_ex(portTypeOperation->children, "output", WSDL_NAMESPACE);
+ 					if (output != NULL) {
+-						xmlAttrPtr message, name;
++						xmlAttrPtr message;
+ 
+ 						message = get_attribute(output->properties, "message");
+ 						if (message == NULL) {
+@@ -1021,7 +1020,6 @@
+ 						}
+ 						function->responseParameters = wsdl_message(&ctx, message->children->content);
+ 
+-						name = get_attribute(output->properties, "name");
+ /* FIXME
+ 						if (name != NULL) {
+ 							function->responseName = estrdup(name->children->content);
+@@ -1053,7 +1051,7 @@
+ 					fault = portTypeOperation->children;
+ 					while (fault != NULL) {
+ 						if (node_is_equal_ex(fault, "fault", WSDL_NAMESPACE)) {
+-							xmlAttrPtr message, name;
++							xmlAttrPtr message;
+ 							sdlFaultPtr f;
+ 
+ 							name = get_attribute(fault->properties, "name");
+--- a/ext/zip/php_zip.c
++++ b/ext/zip/php_zip.c
+@@ -1711,13 +1711,12 @@
+ 		zval **zval_file = NULL;
+ 
+ 		for (i = 0; i < found; i++) {
+-			char *file, *file_stripped, *entry_name;
++			char *file_stripped, *entry_name;
+ 			size_t entry_name_len, file_stripped_len;
+ 			char entry_name_buf[MAXPATHLEN];
+ 			char *basename = NULL;
+ 
+ 			if (zend_hash_index_find(Z_ARRVAL_P(return_value), i, (void **) &zval_file) == SUCCESS) {
+-				file = Z_STRVAL_PP(zval_file);
+ 				if (remove_all_path) {
+ 					php_basename(Z_STRVAL_PP(zval_file), Z_STRLEN_PP(zval_file), NULL, 0,
+ 									&basename, (size_t *)&file_stripped_len TSRMLS_CC);
+--- a/ext/interbase/ibase_blobs.c
++++ b/ext/interbase/ibase_blobs.c
+@@ -36,7 +36,7 @@
+ {
+ 	ibase_blob *ib_blob = (ibase_blob *)rsrc->ptr;
+ 
+-	if (ib_blob->bl_handle != NULL) { /* blob open*/
++	if (ib_blob->bl_handle != 0) { /* blob open*/
+ 		if (isc_cancel_blob(IB_STATUS, &ib_blob->bl_handle)) {
+ 			_php_ibase_module_error("You can lose data. Close any blob after reading from or "
+ 				"writing to it. Use ibase_blob_close() before calling ibase_close()" TSRMLS_CC);
+@@ -218,7 +218,7 @@
+ 	PHP_IBASE_LINK_TRANS(link, ib_link, trans);
+ 
+ 	ib_blob = (ibase_blob *) emalloc(sizeof(ibase_blob));
+-	ib_blob->bl_handle = NULL;
++	ib_blob->bl_handle = 0;
+ 	ib_blob->type = BLOB_INPUT;
+ 
+ 	if (isc_create_blob(IB_STATUS, &ib_link->handle, &trans->handle, &ib_blob->bl_handle, &ib_blob->bl_qd)) {
+@@ -262,7 +262,7 @@
+ 	PHP_IBASE_LINK_TRANS(link, ib_link, trans);
+ 
+ 	ib_blob = (ibase_blob *) emalloc(sizeof(ibase_blob));
+-	ib_blob->bl_handle = NULL;
++	ib_blob->bl_handle = 0;
+ 	ib_blob->type = BLOB_OUTPUT;
+ 
+ 	do {
+@@ -291,23 +291,23 @@
+    Add data into created blob */
+ PHP_FUNCTION(ibase_blob_add)
+ {
+-	zval **blob_arg, **string_arg;
++	zval *blob_arg, *string_arg;
+ 	ibase_blob *ib_blob;
+ 
+ 	RESET_ERRMSG;
+ 
+-	if (ZEND_NUM_ARGS() != 2 || zend_get_parameters_ex(2, &blob_arg, &string_arg) == FAILURE) {
+-		WRONG_PARAM_COUNT;
+-	}
+-
+-	ZEND_FETCH_RESOURCE(ib_blob, ibase_blob *, blob_arg, -1, "Interbase blob", le_blob);
++	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "rZ", &blob_arg, &string_arg) == FAILURE) {
++		return;
++	}
++
++	ZEND_FETCH_RESOURCE(ib_blob, ibase_blob *, &blob_arg, -1, "Interbase blob", le_blob);
+ 
+ 	if (ib_blob->type != BLOB_INPUT) {
+ 		_php_ibase_module_error("BLOB is not open for input" TSRMLS_CC);
+ 		RETURN_FALSE;
+ 	}
+ 
+-	if (_php_ibase_blob_add(string_arg, ib_blob TSRMLS_CC) != SUCCESS) {
++	if (_php_ibase_blob_add(&string_arg, ib_blob TSRMLS_CC) != SUCCESS) {
+ 		RETURN_FALSE;
+ 	}
+ }
+@@ -317,25 +317,24 @@
+    Get len bytes data from open blob */
+ PHP_FUNCTION(ibase_blob_get)
+ {
+-	zval **blob_arg, **len_arg;
++	zval *blob_arg;
++	long len_arg;
+ 	ibase_blob *ib_blob;
+ 
+ 	RESET_ERRMSG;
+ 
+-	if (ZEND_NUM_ARGS() != 2 || zend_get_parameters_ex(2, &blob_arg, &len_arg) == FAILURE) {
+-		WRONG_PARAM_COUNT;
+-	}
+-
+-	ZEND_FETCH_RESOURCE(ib_blob, ibase_blob *, blob_arg, -1, "Interbase blob", le_blob);
++	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "rl", &blob_arg, &len_arg) == FAILURE) {
++		return;
++	}
++
++	ZEND_FETCH_RESOURCE(ib_blob, ibase_blob *, &blob_arg, -1, "Interbase blob", le_blob);
+ 
+ 	if (ib_blob->type != BLOB_OUTPUT) {
+ 		_php_ibase_module_error("BLOB is not open for output" TSRMLS_CC);
+ 		RETURN_FALSE;
+ 	}
+ 
+-	convert_to_long_ex(len_arg);
+-
+-	if (_php_ibase_blob_get(return_value, ib_blob, Z_LVAL_PP(len_arg) TSRMLS_CC) != SUCCESS) {
++	if (_php_ibase_blob_get(return_value, ib_blob, len_arg TSRMLS_CC) != SUCCESS) {
+ 		RETURN_FALSE;
+ 	}
+ }
+@@ -343,16 +342,16 @@
+ 
+ static void _php_ibase_blob_end(INTERNAL_FUNCTION_PARAMETERS, int bl_end) /* {{{ */
+ {
+-	zval **blob_arg;
++	zval *blob_arg;
+ 	ibase_blob *ib_blob;
+ 
+ 	RESET_ERRMSG;
+ 
+-	if (ZEND_NUM_ARGS() != 1 || zend_get_parameters_ex(1, &blob_arg) == FAILURE) {
+-		WRONG_PARAM_COUNT;
+-	}
+-
+-	ZEND_FETCH_RESOURCE(ib_blob, ibase_blob *, blob_arg, -1, "Interbase blob", le_blob);
++	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "r", &blob_arg) == FAILURE) {
++		return;
++	}
++
++	ZEND_FETCH_RESOURCE(ib_blob, ibase_blob *, &blob_arg, -1, "Interbase blob", le_blob);
+ 
+ 	if (bl_end == BLOB_CLOSE) { /* return id here */
+ 
+@@ -362,7 +361,7 @@
+ 				RETURN_FALSE;
+ 			}
+ 		}
+-		ib_blob->bl_handle = NULL;
++		ib_blob->bl_handle = 0;
+ 
+ 		RETVAL_STRINGL(_php_ibase_quad_to_string(ib_blob->bl_qd), BLOB_ID_LEN, 0);
+ 	} else { /* discard created blob */
+@@ -370,7 +369,7 @@
+ 			_php_ibase_error(TSRMLS_C);
+ 			RETURN_FALSE;
+ 		}
+-		ib_blob->bl_handle = NULL;
++		ib_blob->bl_handle = 0;
+ 		RETVAL_TRUE;
+ 	}
+ 	zend_list_delete(Z_LVAL_PP(blob_arg));
+@@ -402,7 +401,7 @@
+ 	zval *link = NULL;
+ 	ibase_db_link *ib_link;
+ 	ibase_trans *trans = NULL;
+-	ibase_blob ib_blob = { NULL, BLOB_INPUT };
++	ibase_blob ib_blob = { 0, BLOB_INPUT };
+ 	IBASE_BLOBINFO bl_info;
+ 
+ 	RESET_ERRMSG;
+@@ -478,7 +477,7 @@
+ 	zval *link = NULL;
+ 	ibase_db_link *ib_link;
+ 	ibase_trans *trans = NULL;
+-	ibase_blob ib_blob_id = { NULL, BLOB_OUTPUT  };
++	ibase_blob ib_blob_id = { 0, BLOB_OUTPUT  };
+ 	char bl_data[IBASE_BLOB_SEG];
+ 	unsigned short seg_len;
+ 
+@@ -539,7 +538,7 @@
+ 	zval *link = NULL, *file;
+ 	int size;
+ 	unsigned short b;
+-	ibase_blob ib_blob = { NULL, 0 };
++	ibase_blob ib_blob = { 0, 0 };
+ 	ibase_db_link *ib_link;
+ 	ibase_trans *trans = NULL;
+ 	char bl_data[IBASE_BLOB_SEG];
+--- a/ext/interbase/ibase_events.c
++++ b/ext/interbase/ibase_events.c
+@@ -45,7 +45,7 @@
+ 	if (event->link != NULL) {
+ 		ibase_event **node;
+ 
+-		if (event->link->handle != NULL &&
++		if (event->link->handle != 0 &&
+ 				isc_cancel_events(IB_STATUS, &event->link->handle, &event->event_id)) {
+ 			_php_ibase_error(TSRMLS_C);
+ 		}
+@@ -103,7 +103,7 @@
+ 	 * so we can work around it.
+ 	 */
+ 
+-	*l = (unsigned short) isc_event_block(event_buf, result_buf, count, events[0],
++	*l = (unsigned short) isc_event_block((ISC_UCHAR **)event_buf, (ISC_UCHAR **)result_buf, count, events[0],
+ 		events[1], events[2], events[3], events[4], events[5], events[6], events[7],
+ 		events[8], events[9], events[10], events[11], events[12], events[13], events[14]);
+ 
+@@ -115,8 +115,8 @@
+ 	 * otherwise, events will have to fire twice before ibase_wait_event() returns.
+ 	 */
+ 
+-	isc_wait_for_event(dummy_result, &ib_link->handle, *l, *event_buf, *result_buf);
+-	isc_event_counts(dummy_count, *l, *event_buf, *result_buf);
++	isc_wait_for_event(dummy_result, &ib_link->handle, *l, (ISC_UCHAR *)*event_buf, (ISC_UCHAR *)*result_buf);
++	isc_event_counts(dummy_count, *l, (ISC_UCHAR *)*event_buf, (ISC_UCHAR *)*result_buf);
+ }
+ /* }}} */
+ 
+@@ -168,7 +168,7 @@
+ 	_php_ibase_event_block(ib_link, event_count, events, &buffer_size, &event_buffer, &result_buffer);
+ 
+ 	/* now block until an event occurs */
+-	if (isc_wait_for_event(IB_STATUS, &ib_link->handle, buffer_size, event_buffer, result_buffer)) {
++	if (isc_wait_for_event(IB_STATUS, &ib_link->handle, buffer_size, (ISC_UCHAR *)event_buffer, (ISC_UCHAR *)result_buffer)) {
+ 		_php_ibase_error(TSRMLS_C);
+ 		_php_ibase_event_free(event_buffer,result_buffer);
+ 		efree(args);
+@@ -176,7 +176,7 @@
+ 	}
+ 
+ 	/* find out which event occurred */
+-	isc_event_counts(occurred_event, buffer_size, event_buffer, result_buffer);
++	isc_event_counts(occurred_event, buffer_size, (ISC_UCHAR *)event_buffer, (ISC_UCHAR *)result_buffer);
+ 	for (i = 0; i < event_count; ++i) {
+ 		if (occurred_event[i]) {
+ 			char *result = estrdup(events[i]);
+@@ -224,7 +224,7 @@
+ 			ZVAL_RESOURCE(&link_id, event->link_res_id);
+ 
+ 			/* find out which event occurred */
+-			isc_event_counts(occurred_event, buffer_size, event->event_buffer, event->result_buffer);
++			isc_event_counts(occurred_event, buffer_size, (ISC_UCHAR *)event->event_buffer, (ISC_UCHAR *)event->result_buffer);
+ 			for (i = 0; i < event->event_count; ++i) {
+ 				if (occurred_event[i]) {
+ 					ZVAL_STRING(&event_name,event->events[i],0);
+@@ -246,7 +246,7 @@
+ 		case NEW:
+ 			/* re-register the event */
+ 			if (isc_que_events(IB_STATUS, &event->link->handle, &event->event_id, buffer_size,
+-				event->event_buffer,(isc_callback)_php_ibase_callback, (void *)event)) {
++				(ISC_UCHAR *)event->event_buffer,(ISC_EVENT_CALLBACK)_php_ibase_callback, (void *)event)) {
+ 
+ 				_php_ibase_error(TSRMLS_C);
+ 			}
+@@ -356,7 +356,7 @@
+ 
+ 	/* now register the events with the Interbase API */
+ 	if (isc_que_events(IB_STATUS, &ib_link->handle, &event->event_id, buffer_size,
+-		event->event_buffer,(isc_callback)_php_ibase_callback, (void *)event)) {
++		(ISC_UCHAR *)event->event_buffer,(ISC_EVENT_CALLBACK)_php_ibase_callback, (void *)event)) {
+ 
+ 		_php_ibase_error(TSRMLS_C);
+ 		efree(event);
+--- a/ext/interbase/ibase_query.c
++++ b/ext/interbase/ibase_query.c
+@@ -328,7 +328,7 @@
+ 	ib_query->trans = trans;
+ 	ib_query->result_res_id = 0;
+ 	ib_query->result = NULL;
+-	ib_query->stmt = NULL;
++	ib_query->stmt = 0;
+ 	ib_query->in_array = NULL;
+ 	ib_query->out_array = NULL;
+ 	ib_query->dialect = dialect;
+@@ -530,9 +530,7 @@
+ 			struct tm t = { 0, 0, 0, 0, 0, 0 };
+ 
+ 			switch (array->el_type) {
+-				unsigned short n;
+-				ISC_INT64 l;
+-
++				
+ 				case SQL_SHORT:
+ 					convert_to_long(val);
+ 					if (Z_LVAL_P(val) > SHRT_MAX || Z_LVAL_P(val) < SHRT_MIN) {
+@@ -737,7 +735,7 @@
+ 				if (Z_STRLEN_P(b_var) != BLOB_ID_LEN ||
+ 					!_php_ibase_string_to_quad(Z_STRVAL_P(b_var), &buf[i].val.qval)) {
+ 
+-					ibase_blob ib_blob = { NULL, BLOB_INPUT };
++					ibase_blob ib_blob = { 0, BLOB_INPUT };
+ 
+ 					if (isc_create_blob(IB_STATUS, &ib_query->link->handle,
+ 							&ib_query->trans->handle, &ib_blob.bl_handle, &ib_blob.bl_qd)) {
+@@ -884,7 +882,7 @@
+ 		case isc_info_sql_stmt_start_trans:
+ 
+ 			/* a SET TRANSACTION statement should be executed with a NULL trans handle */
+-			tr = NULL;
++			tr = 0;
+ 
+ 			if (isc_dsql_execute_immediate(IB_STATUS, &ib_query->link->handle, &tr, 0, 
+ 					ib_query->query, ib_query->dialect, NULL)) {
+@@ -923,7 +921,7 @@
+ 				goto _php_ibase_exec_error;
+ 			}
+ 
+-			if (ib_query->trans->handle == NULL && ib_query->trans_res_id != 0) {
++			if (ib_query->trans->handle == 0 && ib_query->trans_res_id != 0) {
+ 				/* transaction was released by the query and was a registered resource, 
+ 				   so we have to release it */
+ 				zend_list_delete(ib_query->trans_res_id);
+@@ -1100,8 +1098,8 @@
+ 			/* the statement is 'CREATE DATABASE ...' if the link argument is IBASE_CREATE */
+ 			if (SUCCESS == zend_parse_parameters_ex(ZEND_PARSE_PARAMS_QUIET, ZEND_NUM_ARGS()
+ 					TSRMLS_CC, "ls", &l, &query, &query_len) && l == PHP_IBASE_CREATE) {
+-				isc_db_handle db = NULL;
+-				isc_tr_handle trans = NULL;
++				isc_db_handle db = 0;
++				isc_tr_handle trans = 0;
+ 
+ 				if (PG(sql_safe_mode)) {
+ 					_php_ibase_module_error("CREATE DATABASE is not allowed in SQL safe mode"
+@@ -1182,7 +1180,7 @@
+ 
+ 			/* EXECUTE PROCEDURE returns only one row => statement can be released immediately */
+ 			if (ib_query.statement_type != isc_info_sql_stmt_exec_procedure) {
+-				ib_query.stmt = NULL; /* keep stmt when free query */
++				ib_query.stmt = 0; /* keep stmt when free query */
+ 			}
+ 			ZEND_REGISTER_RESOURCE(return_value, result, le_result);
+ 		}
+@@ -1550,7 +1548,7 @@
+ 						char bl_info[20];
+ 						unsigned short i;
+ 
+-						blob_handle.bl_handle = NULL;
++						blob_handle.bl_handle = 0;
+ 						blob_handle.bl_qd = *(ISC_QUAD *) var->sqldata;
+ 
+ 						if (isc_open_blob(IB_STATUS, &ib_result->link->handle, &ib_result->trans->handle,
+@@ -1834,14 +1832,14 @@
+ 		}
+ 
+ 		/* free the query if trans handle was released */
+-		if (ib_query->trans->handle == NULL) {
++		if (ib_query->trans->handle == 0) {
+ 			zend_list_delete(Z_LVAL_P(query));
+ 		}
+ 	
+ 		if (result != NULL) {
+ 			result->type = EXECUTE_RESULT;
+ 			if (ib_query->statement_type == isc_info_sql_stmt_exec_procedure) {
+-				result->stmt = NULL;
++				result->stmt = 0;
+ 			}
+ 			ib_query->result_res_id = zend_list_insert(result, le_result TSRMLS_CC);
+ 			RETVAL_RESOURCE(ib_query->result_res_id);
+--- a/ext/interbase/ibase_service.c
++++ b/ext/interbase/ibase_service.c
+@@ -211,7 +211,7 @@
+ 	int hlen, ulen, plen, spb_len;
+ 	ibase_service *svm;
+ 	char buf[128], *host, *user, *pass, *loc;
+-	isc_svc_handle handle = NULL;
++	isc_svc_handle handle = 0;
+ 
+ 	RESET_ERRMSG;
+ 
+--- a/ext/interbase/interbase.c
++++ b/ext/interbase/interbase.c
+@@ -508,7 +508,7 @@
+ 
+ 	IBG(sql_code) = isc_sqlcode(IB_STATUS);
+ 	
+-	while ((s - IBG(errmsg)) < MAX_ERRMSG - (IBASE_MSGSIZE + 2) && isc_interprete(s, &statusp)) {
++	while ((s - IBG(errmsg)) < MAX_ERRMSG - (IBASE_MSGSIZE + 2) && fb_interpret(s, MAX_ERRMSG - (s - IBG(errmsg)), &statusp)) {
+ 		strcat(IBG(errmsg), " ");
+ 		s = IBG(errmsg) + strlen(IBG(errmsg));
+ 	}
+@@ -589,7 +589,7 @@
+ 		ibase_tr_list *p = l;
+ 		if (p->trans != NULL) {
+ 			if (i == 0) {
+-				if (p->trans->handle != NULL) {
++				if (p->trans->handle != 0) {
+ 					IBDEBUG("Committing default transaction...");
+ 					if (isc_commit_transaction(IB_STATUS, &p->trans->handle)) {
+ 						_php_ibase_error(TSRMLS_C);
+@@ -597,7 +597,7 @@
+ 				}
+ 				efree(p->trans); /* default transaction is not a registered resource: clean up */
+ 			} else {
+-				if (p->trans->handle != NULL) { 
++				if (p->trans->handle != 0) { 
+ 					/* non-default trans might have been rolled back by other call of this dtor */
+ 					IBDEBUG("Rolling back other transactions...");
+ 					if (isc_rollback_transaction(IB_STATUS, &p->trans->handle)) {
+@@ -639,7 +639,7 @@
+ 	ibase_db_link *link = (ibase_db_link *) rsrc->ptr;
+ 
+ 	_php_ibase_commit_link(link TSRMLS_CC);
+-	if (link->handle != NULL) {
++	if (link->handle != 0) {
+ 		IBDEBUG("Closing normal link...");
+ 		isc_detach_database(IB_STATUS, &link->handle);
+ 	}
+@@ -654,7 +654,7 @@
+ 
+ 	_php_ibase_commit_link(link TSRMLS_CC);
+ 	IBDEBUG("Closing permanent link...");
+-	if (link->handle != NULL) {
++	if (link->handle != 0) {
+ 		isc_detach_database(IB_STATUS, &link->handle);
+ 	}
+ 	IBG(num_persistent)--;
+@@ -669,7 +669,7 @@
+ 	unsigned short i;
+ 	
+ 	IBDEBUG("Cleaning up transaction resource...");
+-	if (trans->handle != NULL) {
++	if (trans->handle != 0) {
+ 		IBDEBUG("Rolling back unhandled transaction...");
+ 		if (isc_rollback_transaction(IB_STATUS, &trans->handle)) {
+ 			_php_ibase_error(TSRMLS_C);
+@@ -782,7 +782,7 @@
+ 	zend_module_entry *ibase_entry;
+ 	if (SUCCESS == zend_hash_find(&module_registry, ibase_module_entry.name,
+ 			strlen(ibase_module_entry.name) +1, (void*) &ibase_entry)) {
+-		ibase_entry->handle = NULL;
++		ibase_entry->handle = 0;
+ 	}
+ #endif
+ 	UNREGISTER_INI_ENTRIES();
+@@ -896,7 +896,7 @@
+ 	long largs[] = { 0, 0, 0 };
+ 	PHP_MD5_CTX hash_context;
+ 	zend_rsrc_list_entry new_index_ptr, *le;
+-	isc_db_handle db_handle = NULL;
++	isc_db_handle db_handle = 0;
+ 	ibase_db_link *ib_link;
+ 
+ 	RESET_ERRMSG;
+@@ -1107,7 +1107,7 @@
+ 
+ 	/* isc_drop_database() doesn't invalidate the transaction handles */
+ 	for (l = ib_link->tr_list; l != NULL; l = l->next) {
+-		if (l->trans != NULL) l->trans->handle = NULL;
++		if (l->trans != NULL) l->trans->handle = 0;
+ 	}
+ 
+ 	zend_list_delete(link_id);
+@@ -1127,7 +1127,7 @@
+ 	char last_tpb[TPB_MAX_SIZE];
+ 	ibase_db_link **ib_link = NULL;
+ 	ibase_trans *ib_trans;
+-	isc_tr_handle tr_handle = NULL;
++	isc_tr_handle tr_handle = 0;
+ 	ISC_STATUS result;
+ 	
+ 	RESET_ERRMSG;
+@@ -1288,13 +1288,13 @@
+ 
+ 		if (tr == NULL) {
+ 			tr = (ibase_trans *) emalloc(sizeof(ibase_trans));
+-			tr->handle = NULL;
++			tr->handle = 0;
+ 			tr->link_cnt = 1;
+ 			tr->affected_rows = 0;
+ 			tr->db_link[0] = ib_link;
+ 			ib_link->tr_list->trans = tr;
+ 		}
+-		if (tr->handle == NULL) {
++		if (tr->handle == 0) {
+ 			if (isc_start_transaction(IB_STATUS, &tr->handle, 1, &ib_link->handle, 0, NULL)) {
+ 				_php_ibase_error(TSRMLS_C);
+ 				return FAILURE;
+--- a/ext/pdo_firebird/firebird_driver.c
++++ b/ext/pdo_firebird/firebird_driver.c
+@@ -140,7 +140,7 @@
+ 	HashTable *np;
+ 
+ 	do {
+-		isc_stmt_handle s = NULL;
++		isc_stmt_handle s = 0;
+ 		XSQLDA num_sqlda;
+ 		static char const info[] = { isc_info_sql_stmt_type };
+ 		char result[8];
+@@ -221,7 +221,7 @@
+ static long firebird_handle_doer(pdo_dbh_t *dbh, const char *sql, long sql_len TSRMLS_DC) /* {{{ */
+ {
+ 	pdo_firebird_db_handle *H = (pdo_firebird_db_handle *)dbh->driver_data;
+-	isc_stmt_handle stmt = NULL;
++	isc_stmt_handle stmt = 0;
+ 	static char const info_count[] = { isc_info_sql_records };
+ 	char result[64];
+ 	int ret = 0;
+@@ -684,7 +684,6 @@
+ 		char dpb_buffer[256] = { isc_dpb_version1 }, *dpb;
+ 		size_t buf_len = sizeof(dpb_buffer) - 1;
+ 		size_t dpb_value_len;
+-		short dpb_len;
+ 		
+ 		dpb = dpb_buffer + 1; 
+ 
+--- a/ext/pdo_firebird/firebird_statement.c
++++ b/ext/pdo_firebird/firebird_statement.c
+@@ -230,7 +230,7 @@
+ {
+ 	pdo_firebird_stmt *S = (pdo_firebird_stmt*)stmt->driver_data;
+ 	pdo_firebird_db_handle *H = S->H;
+-	isc_blob_handle blobh = NULL;
++	isc_blob_handle blobh = 0;
+ 	char const bl_item = isc_info_blob_total_length;
+ 	char bl_info[20];
+ 	unsigned short i;
+@@ -434,7 +434,7 @@
+ {
+ 	pdo_firebird_stmt *S = (pdo_firebird_stmt*)stmt->driver_data;
+ 	pdo_firebird_db_handle *H = S->H;
+-	isc_blob_handle h = NULL;
++	isc_blob_handle h = 0;
+ 	unsigned long put_cnt = 0, rem_cnt;
+ 	unsigned short chunk_size;
+ 	int result = 1;
+--- a/ext/pdo_dblib/dblib_driver.c
++++ b/ext/pdo_dblib/dblib_driver.c
+@@ -269,7 +269,6 @@
+ {
+ 	pdo_dblib_db_handle *H;
+ 	int i, nvars, nvers, ret = 0;
+-	int *val;
+ 	
+ 	const pdo_dblib_keyval tdsver[] = {
+ 		 {"4.2",DBVERSION_42}

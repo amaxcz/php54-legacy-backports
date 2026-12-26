@@ -1,0 +1,743 @@
+Description: Fix -Wpointer-sign warnings flagged by GCC 4.7.2 on Wheezy using proper API pointer types (SQLCHAR *, BYTE *, char *, unsigned char *)
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-26
+
+--- a/ext/interbase/interbase.c
++++ b/ext/interbase/interbase.c
+@@ -934,7 +934,7 @@
+ 	for (i = 0; i < sizeof(largs)/sizeof(long); ++i) {
+ 		PHP_MD5Update(&hash_context,(char*)&largs[i],sizeof(long));
+ 	}
+-	PHP_MD5Final(hash, &hash_context);
++	PHP_MD5Final((unsigned char *)hash, &hash_context);
+ 	
+ 	/* try to reuse a connection */
+ 	if (SUCCESS == zend_hash_find(&EG(regular_list), hash, sizeof(hash), (void *) &le)) {
+--- a/ext/mcrypt/mcrypt.c
++++ b/ext/mcrypt/mcrypt.c
+@@ -698,7 +698,7 @@
+ 	mcrypt_generic(pm->td, data_s, data_size);
+ 	data_s[data_size] = '\0';
+ 
+-	RETVAL_STRINGL(data_s, data_size, 1);
++	RETVAL_STRINGL((char *)data_s, data_size, 1);
+ 	efree(data_s);
+ }
+ /* }}} */
+--- a/ext/mssql/php_mssql.c
++++ b/ext/mssql/php_mssql.c
+@@ -1055,8 +1055,8 @@
+ 							break;
+ 					}
+ 
+-					res_buf = (unsigned char *) emalloc(res_length+1);
+-					res_length = dbconvert(NULL,coltype(offset),dbdata(mssql_ptr->link,offset), res_length, SQLCHAR,res_buf,-1);
++					res_buf = (char *) emalloc(res_length+1);
++					res_length = dbconvert(NULL,coltype(offset),dbdata(mssql_ptr->link,offset), res_length, SQLCHAR,(BYTE *)res_buf,-1);
+ 					res_buf[res_length] = '\0';
+ 				} else {
+ 					if (column_type == SQLDATETIM4) {
+@@ -1118,7 +1118,7 @@
+ 		bin = ((DBBINARY *)dbdata(mssql_ptr->link, offset));
+ 		res_buf[res_length] = '\0';
+ 		memcpy(res_buf, bin, res_length);
+-		ZVAL_STRINGL(result, res_buf, res_length, 0);
++		ZVAL_STRINGL(result, (char *)res_buf, res_length, 0);
+ 	}
+ 	else if  (dbwillconvert(coltype(offset),SQLCHAR)) {
+ 		unsigned char *res_buf;
+@@ -1215,7 +1215,7 @@
+ 							case SQLTEXT:
+ 								convert_to_string_ex(&bind->zval);
+ 								Z_STRLEN_P(bind->zval) = dbretlen(mssql_ptr->link,i);
+-								Z_STRVAL_P(bind->zval) = estrndup(dbretdata(mssql_ptr->link,i),Z_STRLEN_P(bind->zval));
++								Z_STRVAL_P(bind->zval) = estrndup((char *)dbretdata(mssql_ptr->link,i),Z_STRLEN_P(bind->zval));
+ 								break;
+ 							/* TODO binary */
+ 						}
+@@ -2277,7 +2277,7 @@
+ 		return;
+ 	}
+ 
+-	dbconvert(NULL, SQLBINARY, (BYTE*) binary, MIN(16, binary_len), SQLCHAR, buffer, -1);
++	dbconvert(NULL, SQLBINARY, (BYTE*) binary, MIN(16, binary_len), SQLCHAR, (BYTE *)buffer, -1);
+ 
+ 	if (sf) {
+ 		php_strtoupper(buffer, 32);
+--- a/ext/pdo_dblib/dblib_driver.c
++++ b/ext/pdo_dblib/dblib_driver.c
+@@ -241,7 +241,7 @@
+ 	}
+ 
+ 	id = emalloc(32);
+-	*len = dbconvert(NULL, (dbcoltype(H->link, 1)) , (dbdata(H->link, 1)) , (dbdatlen(H->link, 1)), SQLCHAR, id, 31);
++	*len = dbconvert(NULL, (dbcoltype(H->link, 1)) , (dbdata(H->link, 1)) , (dbdatlen(H->link, 1)), SQLCHAR, (BYTE *)id, 31);
+ 		
+ 	dbcancel(H->link);
+ 	return id;
+--- a/ext/pdo_dblib/dblib_stmt.c
++++ b/ext/pdo_dblib/dblib_stmt.c
+@@ -226,7 +226,7 @@
+ 	coltype = dbcoltype(H->link, colno+1);
+ 	
+ 	*len = dbdatlen(H->link, colno+1);
+-	*ptr = dbdata(H->link, colno+1);
++	*ptr = (char *)dbdata(H->link, colno+1);
+ 	
+ 	if (*len == 0 && *ptr == NULL) {
+ 		return 1;
+@@ -249,7 +249,7 @@
+ 		case SQLMONEY4:
+ 		case SQLMONEYN: {
+ 			DBFLT8 money_value;
+-			dbconvert(NULL, coltype, *ptr, *len, SQLFLT8, (LPBYTE)&money_value, 8);
++			dbconvert(NULL, coltype, (BYTE *)*ptr, *len, SQLFLT8, (LPBYTE)&money_value, 8);
+ 			*len = spprintf(&tmp_ptr, 0, "%.4f", money_value);
+ 			*ptr = tmp_ptr;
+ 			break;
+@@ -259,7 +259,7 @@
+ 			tmp_ptr = emalloc(*len + 1);
+ 
+ 			/* uniqueidentifier is a 16-byte binary number, convert to 32 char hex string */
+-			*len = dbconvert(NULL, SQLUNIQUE, *ptr, *len, SQLCHAR, tmp_ptr, *len);
++			*len = dbconvert(NULL, SQLUNIQUE, (BYTE *)*ptr, *len, SQLCHAR, (BYTE *)tmp_ptr, *len);
+ 			php_strtoupper(tmp_ptr, *len);
+ 			*ptr = tmp_ptr;
+ 			break;
+@@ -268,7 +268,7 @@
+ 			if (dbwillconvert(coltype, SQLCHAR)) {
+ 				tmp_len = 32 + (2 * (*len)); /* FIXME: We allocate more than we need here */
+ 				tmp_ptr = emalloc(tmp_len);
+-				*len = dbconvert(NULL, coltype, *ptr, *len, SQLCHAR, tmp_ptr, -1);
++				*len = dbconvert(NULL, coltype, (BYTE *)*ptr, *len, SQLCHAR, (BYTE *)tmp_ptr, -1);
+ 				*ptr = tmp_ptr;
+ 			} else {
+ 				*len = 0; /* FIXME: Silently fails and returns null on conversion errors */
+--- a/ext/pdo_odbc/odbc_driver.c
++++ b/ext/pdo_odbc/odbc_driver.c
+@@ -89,8 +89,8 @@
+ 		eh = H->env;
+ 	}
+ 
+-	rc = SQLGetDiagRec(htype, eh, recno++, einfo->last_state, &einfo->last_error,
+-			einfo->last_err_msg, sizeof(einfo->last_err_msg)-1, &errmsgsize);
++	rc = SQLGetDiagRec(htype, eh, recno++, (SQLCHAR *)einfo->last_state, &einfo->last_error,
++			(SQLCHAR *)einfo->last_err_msg, sizeof(einfo->last_err_msg)-1, &errmsgsize);
+ 
+ 	if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
+ 		errmsgsize = 0;
+@@ -117,8 +117,8 @@
+ 		char discard_state[6];
+ 		char discard_buf[1024];
+ 		SQLINTEGER code;
+-		rc = SQLGetDiagRec(htype, eh, recno++, discard_state, &code,
+-				discard_buf, sizeof(discard_buf)-1, &errmsgsize);
++		rc = SQLGetDiagRec(htype, eh, recno++, (SQLCHAR *)discard_state, &code,
++				(SQLCHAR *)discard_buf, sizeof(discard_buf)-1, &errmsgsize);
+ 	}
+ 
+ }
+@@ -194,7 +194,7 @@
+ 		}
+ 	}
+ 	
+-	rc = SQLPrepare(S->stmt, (char*)sql, SQL_NTS);
++	rc = SQLPrepare(S->stmt, (SQLCHAR *)sql, SQL_NTS);
+ 	if (nsql) {
+ 		efree(nsql);
+ 	}
+@@ -233,7 +233,7 @@
+ 		return -1;
+ 	}
+ 
+-	rc = SQLExecDirect(stmt, (char *)sql, sql_len);
++	rc = SQLExecDirect(stmt, (SQLCHAR *)sql, sql_len);
+ 
+ 	if (rc == SQL_NO_DATA) {
+ 		/* If SQLExecDirect executes a searched update or delete statement that
+@@ -453,11 +453,11 @@
+ 			dbh->data_source = dsn;
+ 		}
+ 
+-		rc = SQLDriverConnect(H->dbc, NULL, (char*)dbh->data_source, strlen(dbh->data_source),
+-				dsnbuf, sizeof(dsnbuf)-1, &dsnbuflen, SQL_DRIVER_NOPROMPT);
++		rc = SQLDriverConnect(H->dbc, NULL, (SQLCHAR *)dbh->data_source, strlen(dbh->data_source),
++				(SQLCHAR *)dsnbuf, sizeof(dsnbuf)-1, &dsnbuflen, SQL_DRIVER_NOPROMPT);
+ 	}
+ 	if (!use_direct) {
+-		rc = SQLConnect(H->dbc, (char*)dbh->data_source, SQL_NTS, dbh->username, SQL_NTS, dbh->password, SQL_NTS);
++		rc = SQLConnect(H->dbc, (SQLCHAR *)dbh->data_source, SQL_NTS, (SQLCHAR *)dbh->username, SQL_NTS, (SQLCHAR *)dbh->password, SQL_NTS);
+ 	}
+ 
+ 	if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
+--- a/ext/pdo_odbc/odbc_stmt.c
++++ b/ext/pdo_odbc/odbc_stmt.c
+@@ -554,7 +554,7 @@
+ 	SDWORD	colsize;
+ 	SQLLEN displaysize;
+ 
+-	rc = SQLDescribeCol(S->stmt, colno+1, S->cols[colno].colname,
++	rc = SQLDescribeCol(S->stmt, colno+1, (SQLCHAR *)S->cols[colno].colname,
+ 			sizeof(S->cols[colno].colname)-1, &colnamelen,
+ 			&S->cols[colno].coltype, &colsize, NULL, NULL);
+ 
+@@ -747,7 +747,7 @@
+ 	switch (attr) {
+ 		case PDO_ATTR_CURSOR_NAME:
+ 			convert_to_string(val);
+-			rc = SQLSetCursorName(S->stmt, Z_STRVAL_P(val), Z_STRLEN_P(val));
++			rc = SQLSetCursorName(S->stmt, (SQLCHAR *)Z_STRVAL_P(val), Z_STRLEN_P(val));
+ 
+ 			if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
+ 				return 1;
+@@ -776,7 +776,7 @@
+ 		{
+ 			char buf[256];
+ 			SQLSMALLINT len = 0;
+-			rc = SQLGetCursorName(S->stmt, buf, sizeof(buf), &len);
++			rc = SQLGetCursorName(S->stmt, (SQLCHAR *)buf, sizeof(buf), &len);
+ 
+ 			if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
+ 				ZVAL_STRINGL(val, buf, len, 1);
+--- a/sapi/apache2handler/sapi_apache2.c
++++ b/sapi/apache2handler/sapi_apache2.c
+@@ -341,7 +341,7 @@
+ 	php_struct *ctx = SG(server_context);
+ 	const apr_array_header_t *arr = apr_table_elts(ctx->r->subprocess_env);
+ 	char *key, *val;
+-	int new_val_len;
++	unsigned int new_val_len;
+ 
+ 	APR_ARRAY_FOREACH_OPEN(arr, key, val)
+ 		if (!val) {
+--- a/ext/imap/php_imap.c
++++ b/ext/imap/php_imap.c
+@@ -1497,7 +1497,7 @@
+ 
+ 	ZEND_FETCH_RESOURCE(imap_le_struct, pils *, &streamind, -1, "imap", le_imap);
+ 
+-	limits.text.data = "STORAGE";
++	limits.text.data = (unsigned char *)"STORAGE";
+ 	limits.text.size = mailbox_size;
+ 	limits.next = NIL;
+ 
+@@ -1879,7 +1879,7 @@
+ 	array_init(return_value);
+ 	cur=IMAPG(imap_folders);
+ 	while (cur != NIL) {
+-		add_next_index_string(return_value, cur->LTEXT, 1);
++		add_next_index_string(return_value, (char *)cur->LTEXT, 1);
+ 		cur=cur->next;
+ 	}
+ 	mail_free_stringlist (&IMAPG(imap_folders));
+@@ -1921,7 +1921,7 @@
+ 	while (cur != NIL) {
+ 		MAKE_STD_ZVAL(mboxob);
+ 		object_init(mboxob);
+-		add_property_string(mboxob, "name", cur->LTEXT, 1);
++		add_property_string(mboxob, "name", (char *)cur->LTEXT, 1);
+ 		add_property_long(mboxob, "attributes", cur->attributes);
+ #ifdef IMAP41
+ 		delim[0] = (char)cur->delimiter;
+@@ -1964,7 +1964,7 @@
+ 	array_init(return_value);
+ 	cur=IMAPG(imap_folders);
+ 	while (cur != NIL) {
+-		add_next_index_string(return_value, cur->LTEXT, 1);
++		add_next_index_string(return_value, (char *)cur->LTEXT, 1);
+ 		cur=cur->next;
+ 	}
+ 	mail_free_stringlist (&IMAPG(imap_folders));
+@@ -2186,7 +2186,7 @@
+ 	array_init(return_value);
+ 	cur=IMAPG(imap_sfolders);
+ 	while (cur != NIL) {
+-		add_next_index_string(return_value, cur->LTEXT, 1);
++		add_next_index_string(return_value, (char *)cur->LTEXT, 1);
+ 		cur=cur->next;
+ 	}
+ 	mail_free_stringlist (&IMAPG(imap_sfolders));
+@@ -2227,7 +2227,7 @@
+ 	while (cur != NIL) {
+ 		MAKE_STD_ZVAL(mboxob);
+ 		object_init(mboxob);
+-		add_property_string(mboxob, "name", cur->LTEXT, 1);
++		add_property_string(mboxob, "name", (char *)cur->LTEXT, 1);
+ 		add_property_long(mboxob, "attributes", cur->attributes);
+ #ifdef IMAP41
+ 		delim[0] = (char)cur->delimiter;
+@@ -2552,7 +2552,7 @@
+ 		return;
+ 	}
+ 
+-	decode = rfc822_binary(text, text_len, &newlength);
++	decode = (char *)rfc822_binary(text, text_len, &newlength);
+ 
+ 	if (decode == NULL) {
+ 		RETURN_FALSE;
+@@ -2721,7 +2721,7 @@
+ #else
+ 	utf8_mime2text(&src, &dest, U8T_DECOMPOSE);
+ #endif
+-	RETVAL_STRINGL(dest.data, dest.size, 1);
++	RETVAL_STRINGL((char *)dest.data, dest.size, 1);
+ 	if (dest.data) {
+ 		free(dest.data);
+ 	}
+@@ -2886,7 +2886,7 @@
+ 	}
+ #endif
+ 
+-	RETURN_STRINGL(out, outlen, 0);
++	RETURN_STRINGL((char *)out, outlen, 0);
+ }
+ /* }}} */
+ 
+@@ -3003,7 +3003,7 @@
+ 	}
+ #endif
+ 
+-	RETURN_STRINGL(out, outlen, 0);
++	RETURN_STRINGL((char *)out, outlen, 0);
+ }
+ /* }}} */
+ 
+@@ -3306,7 +3306,7 @@
+ 
+ 	object_init(return_value);
+ 
+-	body=mail_body(imap_le_struct->imap_stream, msg, section);
++	body=mail_body(imap_le_struct->imap_stream, msg, (unsigned char *)section);
+ 	if (body == NULL) {
+ 		zval_dtor(return_value);
+ 		RETURN_FALSE;
+@@ -3424,8 +3424,8 @@
+ 	array_init(return_value);
+ 
+ 	status = (flags & FT_UID)
+-		? mail_uid_sequence(imap_le_struct->imap_stream, sequence)
+-		: mail_sequence(imap_le_struct->imap_stream, sequence);
++		? mail_uid_sequence(imap_le_struct->imap_stream, (unsigned char *)sequence)
++		: mail_sequence(imap_le_struct->imap_stream, (unsigned char *)sequence);
+ 
+ 	if (status) {
+ 		MESSAGECACHE *elt;
+@@ -3455,7 +3455,7 @@
+ 					}
+ 				}
+ 				if (env->date) {
+-					add_property_string(myoverview, "date", env->date, 1);
++					add_property_string(myoverview, "date", (char *)env->date, 1);
+ 				}
+ 				if (env->message_id) {
+ 					add_property_string(myoverview, "message_id", env->message_id, 1);
+@@ -3519,7 +3519,7 @@
+ 	}
+ 	if (zend_hash_find(Z_ARRVAL_P(envelope), "date", sizeof("date"), (void **) &pvalue)== SUCCESS) {
+ 		convert_to_string_ex(pvalue);
+-		env->date = cpystr(Z_STRVAL_PP(pvalue));
++		env->date = (unsigned char *)cpystr(Z_STRVAL_PP(pvalue));
+ 	}
+ 	if (zend_hash_find(Z_ARRVAL_P(envelope), "from", sizeof("from"), (void **) &pvalue)== SUCCESS) {
+ 		convert_to_string_ex(pvalue);
+@@ -3649,11 +3649,11 @@
+ 		}
+ 		if (zend_hash_find(Z_ARRVAL_PP(data), "contents.data", sizeof("contents.data"), (void **) &pvalue)== SUCCESS) {
+ 			convert_to_string_ex(pvalue);
+-			bod->contents.text.data = (char *) fs_get(Z_STRLEN_PP(pvalue) + 1);
++			bod->contents.text.data = (unsigned char *) fs_get(Z_STRLEN_PP(pvalue) + 1);
+ 			memcpy(bod->contents.text.data, Z_STRVAL_PP(pvalue), Z_STRLEN_PP(pvalue)+1);
+ 			bod->contents.text.size = Z_STRLEN_PP(pvalue);
+ 		} else {
+-			bod->contents.text.data = (char *) fs_get(1);
++			bod->contents.text.data = (unsigned char *) fs_get(1);
+ 			memcpy(bod->contents.text.data, "", 1);
+ 			bod->contents.text.size = 0;
+ 		}
+@@ -3762,11 +3762,11 @@
+ 			}
+ 			if (zend_hash_find(Z_ARRVAL_PP(data), "contents.data", sizeof("contents.data"), (void **) &pvalue)== SUCCESS) {
+ 				convert_to_string_ex(pvalue);
+-				bod->contents.text.data = (char *) fs_get(Z_STRLEN_PP(pvalue) + 1);
++				bod->contents.text.data = (unsigned char *) fs_get(Z_STRLEN_PP(pvalue) + 1);
+ 				memcpy(bod->contents.text.data, Z_STRVAL_PP(pvalue), Z_STRLEN_PP(pvalue) + 1);
+ 				bod->contents.text.size = Z_STRLEN_PP(pvalue);
+ 			} else {
+-				bod->contents.text.data = (char *) fs_get(1);
++				bod->contents.text.data = (unsigned char *) fs_get(1);
+ 				memcpy(bod->contents.text.data, "", 1);
+ 				bod->contents.text.size = 0;
+ 			}
+@@ -4163,7 +4163,7 @@
+ 
+ 	cur = IMAPG(imap_alertstack);
+ 	while (cur != NIL) {
+-		add_next_index_string(return_value, cur->LTEXT, 1);
++		add_next_index_string(return_value, (char *)cur->LTEXT, 1);
+ 		cur = cur->next;
+ 	}
+ 	mail_free_stringlist(&IMAPG(imap_alertstack));
+@@ -4190,7 +4190,7 @@
+ 
+ 	cur = IMAPG(imap_errorstack);
+ 	while (cur != NIL) {
+-		add_next_index_string(return_value, cur->LTEXT, 1);
++		add_next_index_string(return_value, (char *)cur->LTEXT, 1);
+ 		cur = cur->next;
+ 	}
+ 	mail_free_errorlist(&IMAPG(imap_errorstack));
+@@ -4216,7 +4216,7 @@
+ 	cur = IMAPG(imap_errorstack);
+ 	while (cur != NIL) {
+ 		if (cur->next == NIL) {
+-			RETURN_STRING(cur->LTEXT, 1);
++			RETURN_STRING((char *)cur->LTEXT, 1);
+ 		}
+ 		cur = cur->next;
+ 	}
+@@ -4468,8 +4468,8 @@
+ 	object_init(myzvalue);
+ 
+ 	if (en->remail) add_property_string(myzvalue, "remail", en->remail, 1);
+-	if (en->date) add_property_string(myzvalue, "date", en->date, 1);
+-	if (en->date) add_property_string(myzvalue, "Date", en->date, 1);
++	if (en->date) add_property_string(myzvalue, "date", (char *)en->date, 1);
++	if (en->date) add_property_string(myzvalue, "Date", (char *)en->date, 1);
+ 	if (en->subject) add_property_string(myzvalue, "subject", en->subject, 1);
+ 	if (en->subject) add_property_string(myzvalue, "Subject", en->subject, 1);
+ 	if (en->in_reply_to) add_property_string(myzvalue, "in_reply_to", en->in_reply_to, 1);
+@@ -4904,7 +4904,7 @@
+ 	if (strncmp(str, "[ALERT] ", 8) == 0) {
+ 		if (IMAPG(imap_alertstack) == NIL) {
+ 			IMAPG(imap_alertstack) = mail_newstringlist();
+-			IMAPG(imap_alertstack)->LSIZE = strlen(IMAPG(imap_alertstack)->LTEXT = cpystr(str));
++			IMAPG(imap_alertstack)->LTEXT = (unsigned char *)cpystr(str); IMAPG(imap_alertstack)->LSIZE = strlen((char *)IMAPG(imap_alertstack)->LTEXT);
+ 			IMAPG(imap_alertstack)->next = NIL;
+ 		} else {
+ 			cur = IMAPG(imap_alertstack);
+@@ -4913,7 +4913,7 @@
+ 			}
+ 			cur->next = mail_newstringlist ();
+ 			cur = cur->next;
+-			cur->LSIZE = strlen(cur->LTEXT = cpystr(str));
++			cur->LTEXT = (unsigned char *)cpystr(str); cur->LSIZE = strlen((char *)cur->LTEXT);
+ 			cur->next = NIL;
+ 		}
+ 	}
+@@ -4930,7 +4930,7 @@
+ 		/* Author: CJH */
+ 		if (IMAPG(imap_folder_objects) == NIL) {
+ 			IMAPG(imap_folder_objects) = mail_newfolderobjectlist();
+-			IMAPG(imap_folder_objects)->LSIZE=strlen(IMAPG(imap_folder_objects)->LTEXT=cpystr(mailbox));
++			IMAPG(imap_folder_objects)->LTEXT=(unsigned char *)cpystr(mailbox); IMAPG(imap_folder_objects)->LSIZE=strlen((char *)IMAPG(imap_folder_objects)->LTEXT);
+ 			IMAPG(imap_folder_objects)->delimiter = delimiter;
+ 			IMAPG(imap_folder_objects)->attributes = attributes;
+ 			IMAPG(imap_folder_objects)->next = NIL;
+@@ -4939,7 +4939,7 @@
+ 			ocur=IMAPG(imap_folder_objects_tail);
+ 			ocur->next=mail_newfolderobjectlist();
+ 			ocur=ocur->next;
+-			ocur->LSIZE = strlen(ocur->LTEXT = cpystr(mailbox));
++			ocur->LTEXT = (unsigned char *)cpystr(mailbox); ocur->LSIZE = strlen((char *)ocur->LTEXT);
+ 			ocur->delimiter = delimiter;
+ 			ocur->attributes = attributes;
+ 			ocur->next = NIL;
+@@ -4951,14 +4951,14 @@
+ 		if (!(attributes & LATT_NOSELECT)) {
+ 			if (IMAPG(imap_folders) == NIL) {
+ 				IMAPG(imap_folders)=mail_newstringlist();
+-				IMAPG(imap_folders)->LSIZE=strlen(IMAPG(imap_folders)->LTEXT=cpystr(mailbox));
++				IMAPG(imap_folders)->LTEXT=(unsigned char *)cpystr(mailbox); IMAPG(imap_folders)->LSIZE=strlen((char *)IMAPG(imap_folders)->LTEXT);
+ 				IMAPG(imap_folders)->next=NIL;
+ 				IMAPG(imap_folders_tail) = IMAPG(imap_folders);
+ 			} else {
+ 				cur=IMAPG(imap_folders_tail);
+ 				cur->next=mail_newstringlist ();
+ 				cur=cur->next;
+-				cur->LSIZE = strlen (cur->LTEXT = cpystr (mailbox));
++				cur->LTEXT = (unsigned char *)cpystr (mailbox); cur->LSIZE = strlen ((char *)cur->LTEXT);
+ 				cur->next = NIL;
+ 				IMAPG(imap_folders_tail) = cur;
+ 			}
+@@ -4977,7 +4977,7 @@
+ 		/* Author: CJH */
+ 		if (IMAPG(imap_sfolder_objects) == NIL) {
+ 			IMAPG(imap_sfolder_objects) = mail_newfolderobjectlist();
+-			IMAPG(imap_sfolder_objects)->LSIZE=strlen(IMAPG(imap_sfolder_objects)->LTEXT=cpystr(mailbox));
++			IMAPG(imap_sfolder_objects)->LTEXT=(unsigned char *)cpystr(mailbox); IMAPG(imap_sfolder_objects)->LSIZE=strlen((char *)IMAPG(imap_sfolder_objects)->LTEXT);
+ 			IMAPG(imap_sfolder_objects)->delimiter = delimiter;
+ 			IMAPG(imap_sfolder_objects)->attributes = attributes;
+ 			IMAPG(imap_sfolder_objects)->next = NIL;
+@@ -4986,7 +4986,7 @@
+ 			ocur=IMAPG(imap_sfolder_objects_tail);
+ 			ocur->next=mail_newfolderobjectlist();
+ 			ocur=ocur->next;
+-			ocur->LSIZE=strlen(ocur->LTEXT = cpystr(mailbox));
++			ocur->LTEXT = (unsigned char *)cpystr(mailbox); ocur->LSIZE=strlen((char *)ocur->LTEXT);
+ 			ocur->delimiter = delimiter;
+ 			ocur->attributes = attributes;
+ 			ocur->next = NIL;
+@@ -4996,14 +4996,14 @@
+ 		/* build the old simple array for imap_listsubscribed() */
+ 		if (IMAPG(imap_sfolders) == NIL) {
+ 			IMAPG(imap_sfolders)=mail_newstringlist();
+-			IMAPG(imap_sfolders)->LSIZE=strlen(IMAPG(imap_sfolders)->LTEXT=cpystr(mailbox));
++			IMAPG(imap_sfolders)->LTEXT=(unsigned char *)cpystr(mailbox); IMAPG(imap_sfolders)->LSIZE=strlen((char *)IMAPG(imap_sfolders)->LTEXT);
+ 			IMAPG(imap_sfolders)->next=NIL;
+ 			IMAPG(imap_sfolders_tail) = IMAPG(imap_sfolders);
+ 		} else {
+ 			cur=IMAPG(imap_sfolders_tail);
+ 			cur->next=mail_newstringlist ();
+ 			cur=cur->next;
+-			cur->LSIZE = strlen (cur->LTEXT = cpystr (mailbox));
++			cur->LTEXT = (unsigned char *)cpystr (mailbox); cur->LSIZE = strlen ((char *)cur->LTEXT);
+ 			cur->next = NIL;
+ 			IMAPG(imap_sfolders_tail) = cur;
+ 		}
+@@ -5041,7 +5041,7 @@
+ 	if (errflg != NIL) { /* CJH: maybe put these into a more comprehensive log for debugging purposes? */
+ 		if (IMAPG(imap_errorstack) == NIL) {
+ 			IMAPG(imap_errorstack) = mail_newerrorlist();
+-			IMAPG(imap_errorstack)->LSIZE = strlen(IMAPG(imap_errorstack)->LTEXT = cpystr(str));
++			IMAPG(imap_errorstack)->LTEXT = (unsigned char *)cpystr(str); IMAPG(imap_errorstack)->LSIZE = strlen((char *)IMAPG(imap_errorstack)->LTEXT);
+ 			IMAPG(imap_errorstack)->errflg = errflg;
+ 			IMAPG(imap_errorstack)->next = NIL;
+ 		} else {
+@@ -5051,7 +5051,7 @@
+ 			}
+ 			cur->next = mail_newerrorlist();
+ 			cur = cur->next;
+-			cur->LSIZE = strlen(cur->LTEXT = cpystr(str));
++			cur->LTEXT = (unsigned char *)cpystr(str); cur->LSIZE = strlen((char *)cur->LTEXT);
+ 			cur->errflg = errflg;
+ 			cur->next = NIL;
+ 		}
+--- a/ext/odbc/php_odbc.c
++++ b/ext/odbc/php_odbc.c
+@@ -888,7 +888,7 @@
+ 	   while(henv != SQL_NULL_HENV){
+ 		do {
+ 	 */
+-	rc = SQLError(henv, conn, stmt, state, &error, errormsg, sizeof(errormsg)-1, &errormsgsize);
++	rc = SQLError(henv, conn, stmt, (SQLCHAR *)state, &error, (SQLCHAR *)errormsg, sizeof(errormsg)-1, &errormsgsize);
+ 	if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
+ 		snprintf(state, sizeof(state), "HY000");
+ 		snprintf(errormsg, sizeof(errormsg), "Failed to fetch error message");
+@@ -1225,7 +1225,7 @@
+ 	}
+ #endif
+ 
+-	rc = SQLPrepare(result->stmt, query, SQL_NTS);
++	rc = SQLPrepare(result->stmt, (SQLCHAR *)query, SQL_NTS);
+ 	switch (rc) {
+ 		case SQL_SUCCESS:
+ 			break;
+@@ -1523,7 +1523,7 @@
+ 	
+ 	if (max_len > 0) {
+ 		cursorname = emalloc(max_len + 1);
+-		rc = SQLGetCursorName(result->stmt,cursorname,(SQLSMALLINT)max_len,&len);
++		rc = SQLGetCursorName(result->stmt,(SQLCHAR *)cursorname,(SQLSMALLINT)max_len,&len);
+ 		if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
+ 			char        state[6];     /* Not used */
+ 	 		SQLINTEGER  error;        /* Not used */
+@@ -1531,11 +1531,11 @@
+ 			SQLSMALLINT errormsgsize; /* Not used */
+ 
+ 			SQLError( result->conn_ptr->henv, result->conn_ptr->hdbc,
+-						result->stmt, state, &error, errormsg,
++						result->stmt, (SQLCHAR *)state, &error, (SQLCHAR *)errormsg,
+ 						sizeof(errormsg)-1, &errormsgsize);
+ 			if (!strncmp(state,"S1015",5)) {
+ 				snprintf(cursorname, max_len+1, "php_curs_%d", (int)(zend_intptr_t)result->stmt);
+-				if (SQLSetCursorName(result->stmt,cursorname,SQL_NTS) != SQL_SUCCESS) {
++				if (SQLSetCursorName(result->stmt,(SQLCHAR *)cursorname,SQL_NTS) != SQL_SUCCESS) {
+ 					odbc_sql_error(result->conn_ptr, result->stmt, "SQLSetCursorName");
+ 					RETVAL_FALSE;
+ 				} else {
+@@ -1603,8 +1603,8 @@
+ 
+ 	array_init(return_value);
+ 
+-	add_assoc_string_ex(return_value, "server", sizeof("server"), server_name, 1);
+-	add_assoc_string_ex(return_value, "description", sizeof("description"), desc, 1);
++	add_assoc_string_ex(return_value, "server", sizeof("server"), (char *)server_name, 1);
++	add_assoc_string_ex(return_value, "description", sizeof("description"), (char *)desc, 1);
+ 
+ }
+ /* }}} */
+@@ -1663,7 +1663,7 @@
+ 	}
+ #endif
+ 
+-	rc = SQLExecDirect(result->stmt, query, SQL_NTS);
++	rc = SQLExecDirect(result->stmt, (SQLCHAR *)query, SQL_NTS);
+ 	if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO && rc != SQL_NO_DATA_FOUND) { 
+ 		/* XXX FIXME we should really check out SQLSTATE with SQLError
+ 		 * in case rc is SQL_SUCCESS_WITH_INFO here.
+@@ -2506,9 +2506,9 @@
+ 		}
+ 
+ 		if (direct) {
+-			rc = SQLDriverConnect((*conn)->hdbc, NULL, ldb, strlen(ldb), dsnbuf, sizeof(dsnbuf) - 1, &dsnbuflen, SQL_DRIVER_NOPROMPT);
++			rc = SQLDriverConnect((*conn)->hdbc, NULL, (SQLCHAR *)ldb, strlen(ldb), (SQLCHAR *)dsnbuf, sizeof(dsnbuf) - 1, &dsnbuflen, SQL_DRIVER_NOPROMPT);
+ 		} else {
+-			rc = SQLConnect((*conn)->hdbc, db, SQL_NTS, uid, SQL_NTS, pwd, SQL_NTS);
++			rc = SQLConnect((*conn)->hdbc, (SQLCHAR *)db, SQL_NTS, (SQLCHAR *)uid, SQL_NTS, (SQLCHAR *)pwd, SQL_NTS);
+ 		}
+ 
+ 		if (ldb) {
+@@ -2516,7 +2516,7 @@
+ 		}
+ 	}
+ #else
+-	rc = SQLConnect((*conn)->hdbc, db, SQL_NTS, uid, SQL_NTS, pwd, SQL_NTS);
++	rc = SQLConnect((*conn)->hdbc, (SQLCHAR *)db, SQL_NTS, (SQLCHAR *)uid, SQL_NTS, (SQLCHAR *)pwd, SQL_NTS);
+ #endif
+ #endif
+ #endif
+@@ -3154,10 +3154,10 @@
+ 	}
+ 
+ 	rc = SQLTables(result->stmt, 
+-			cat, SAFE_SQL_NTS(cat), 
+-			schema,	SAFE_SQL_NTS(schema), 
+-			table, SAFE_SQL_NTS(table),
+-			type, SAFE_SQL_NTS(type));
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat), 
++			(SQLCHAR *)schema,	SAFE_SQL_NTS(schema), 
++			(SQLCHAR *)table, SAFE_SQL_NTS(table),
++			(SQLCHAR *)type, SAFE_SQL_NTS(type));
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLTables");
+@@ -3223,10 +3223,10 @@
+ 	}
+ 
+ 	rc = SQLColumns(result->stmt, 
+-			cat, (SQLSMALLINT) cat_len,
+-			schema, (SQLSMALLINT) schema_len,
+-			table, (SQLSMALLINT) table_len,
+-			column, (SQLSMALLINT) column_len);
++			(SQLCHAR *)cat, (SQLSMALLINT) cat_len,
++			(SQLCHAR *)schema, (SQLSMALLINT) schema_len,
++			(SQLCHAR *)table, (SQLSMALLINT) table_len,
++			(SQLCHAR *)column, (SQLSMALLINT) column_len);
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLColumns");
+@@ -3286,10 +3286,10 @@
+ 	}
+ 
+ 	rc = SQLColumnPrivileges(result->stmt, 
+-			cat, SAFE_SQL_NTS(cat),
+-			schema, SAFE_SQL_NTS(schema),
+-			table, SAFE_SQL_NTS(table),
+-			column, SAFE_SQL_NTS(column));
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat),
++			(SQLCHAR *)schema, SAFE_SQL_NTS(schema),
++			(SQLCHAR *)table, SAFE_SQL_NTS(table),
++			(SQLCHAR *)column, SAFE_SQL_NTS(column));
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLColumnPrivileges");
+@@ -3362,12 +3362,12 @@
+ 	}
+ 
+ 	rc = SQLForeignKeys(result->stmt, 
+-			pcat, SAFE_SQL_NTS(pcat), 
+-			pschema, SAFE_SQL_NTS(pschema), 
+-			ptable, SAFE_SQL_NTS(ptable), 
+-			fcat, SAFE_SQL_NTS(fcat), 
+-			fschema, SAFE_SQL_NTS(fschema), 
+-			ftable, SAFE_SQL_NTS(ftable) );
++			(SQLCHAR *)pcat, SAFE_SQL_NTS(pcat), 
++			(SQLCHAR *)pschema, SAFE_SQL_NTS(pschema), 
++			(SQLCHAR *)ptable, SAFE_SQL_NTS(ptable), 
++			(SQLCHAR *)fcat, SAFE_SQL_NTS(fcat), 
++			(SQLCHAR *)fschema, SAFE_SQL_NTS(fschema), 
++			(SQLCHAR *)ftable, SAFE_SQL_NTS(ftable) );
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLForeignKeys");
+@@ -3485,9 +3485,9 @@
+ 	}
+ 
+ 	rc = SQLPrimaryKeys(result->stmt, 
+-			cat, SAFE_SQL_NTS(cat), 
+-			schema, SAFE_SQL_NTS(schema), 
+-			table, SAFE_SQL_NTS(table) );
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat), 
++			(SQLCHAR *)schema, SAFE_SQL_NTS(schema), 
++			(SQLCHAR *)table, SAFE_SQL_NTS(table) );
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLPrimaryKeys");
+@@ -3551,10 +3551,10 @@
+ 	}
+ 
+ 	rc = SQLProcedureColumns(result->stmt, 
+-			cat, SAFE_SQL_NTS(cat), 
+-			schema, SAFE_SQL_NTS(schema), 
+-			proc, SAFE_SQL_NTS(proc), 
+-			col, SAFE_SQL_NTS(col) );
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat), 
++			(SQLCHAR *)schema, SAFE_SQL_NTS(schema), 
++			(SQLCHAR *)proc, SAFE_SQL_NTS(proc), 
++			(SQLCHAR *)col, SAFE_SQL_NTS(col) );
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLProcedureColumns");
+@@ -3618,9 +3618,9 @@
+ 	}
+ 
+ 	rc = SQLProcedures(result->stmt, 
+-			cat, SAFE_SQL_NTS(cat), 
+-			schema, SAFE_SQL_NTS(schema), 
+-			proc, SAFE_SQL_NTS(proc) );
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat), 
++			(SQLCHAR *)schema, SAFE_SQL_NTS(schema), 
++			(SQLCHAR *)proc, SAFE_SQL_NTS(proc) );
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLProcedures");
+@@ -3687,9 +3687,9 @@
+ 
+ 	rc = SQLSpecialColumns(result->stmt, 
+ 			type,
+-			cat, SAFE_SQL_NTS(cat), 
+-			schema, SAFE_SQL_NTS(schema), 
+-			name, SAFE_SQL_NTS(name),
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat), 
++			(SQLCHAR *)schema, SAFE_SQL_NTS(schema), 
++			(SQLCHAR *)name, SAFE_SQL_NTS(name),
+ 			scope,
+ 			nullable);
+ 
+@@ -3755,9 +3755,9 @@
+ 	}
+ 
+ 	rc = SQLStatistics(result->stmt, 
+-			cat, SAFE_SQL_NTS(cat),
+-			schema, SAFE_SQL_NTS(schema), 
+-			name, SAFE_SQL_NTS(name),
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat),
++			(SQLCHAR *)schema, SAFE_SQL_NTS(schema), 
++			(SQLCHAR *)name, SAFE_SQL_NTS(name),
+ 			unique,
+ 			reserved);
+ 
+@@ -3818,9 +3818,9 @@
+ 	}
+ 
+ 	rc = SQLTablePrivileges(result->stmt, 
+-			cat, SAFE_SQL_NTS(cat), 
+-			schema, SAFE_SQL_NTS(schema), 
+-			table, SAFE_SQL_NTS(table));
++			(SQLCHAR *)cat, SAFE_SQL_NTS(cat), 
++			(SQLCHAR *)schema, SAFE_SQL_NTS(schema), 
++			(SQLCHAR *)table, SAFE_SQL_NTS(table));
+ 
+ 	if (rc == SQL_ERROR) {
+ 		odbc_sql_error(conn, SQL_NULL_HSTMT, "SQLTablePrivileges");
