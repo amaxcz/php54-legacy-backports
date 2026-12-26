@@ -469,3 +469,19 @@ Last-Update: 2026-12-26
  
  				if (first) {
  					first = 0;
+--- a/ext/pdo_dblib/php_pdo_dblib_int.h
++++ b/ext/pdo_dblib/php_pdo_dblib_int.h
+@@ -92,8 +92,13 @@
+ int error_handler(DBPROCESS *dbproc, int severity, int dberr,
+ 	int oserr, char *dberrstr, char *oserrstr);
+ 
++#if PHP_DBLIB_IS_MSSQL
+ int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
+ 	int severity, char *msgtext, char *srvname, char *procname, DBUSMALLINT line);
++#else
++int msg_handler(DBPROCESS *dbproc, DBINT msgno, int msgstate,
++	int severity, char *msgtext, char *srvname, char *procname, int line);
++#endif
+ 
+ extern pdo_driver_t pdo_dblib_driver;
+ extern struct pdo_stmt_methods dblib_stmt_methods;
