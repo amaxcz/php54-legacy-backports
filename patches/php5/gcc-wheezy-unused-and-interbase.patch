@@ -231,39 +231,15 @@ Last-Update: 2026-12-26
  	char *fname, *path_info, *mime_type = NULL, *entry, *pt;
  	const char *basename;
  	int fname_len, entry_len, code, index_php_len = 0, not_cgi;
-@@ -3353,9 +3353,9 @@
+@@ -886,7 +886,7 @@
+ 	if (!mime_type) {
+ 		code = phar_file_type(&PHAR_G(mime_types), entry, &mime_type TSRMLS_CC);
  	}
+-	ret = phar_file_action(phar, info, mime_type, code, entry, entry_len, fname, pt, ru, ru_len TSRMLS_CC);
++	(void)phar_file_action(phar, info, mime_type, code, entry, entry_len, fname, pt, ru, ru_len TSRMLS_CC);
+ }
+ /* }}} */
  
- 	if (phar_obj->arc.archive->is_tar) {
--		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, flags TSRMLS_CC);
-+		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, flags TSRMLS_CC);
- 	} else {
--		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, flags TSRMLS_CC);
-+		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, flags TSRMLS_CC);
- 	}
- 
- 	if (ret) {
-@@ -3393,9 +3393,9 @@
- 	}
- 
- 	if (phar_obj->arc.archive->is_tar) {
--		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
-+		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_TAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
- 	} else {
--		ret = phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
-+		(void)phar_convert_to_other(phar_obj->arc.archive, PHAR_FORMAT_PHAR, ext, PHAR_FILE_COMPRESSED_NONE TSRMLS_CC);
- 	}
- 
- 	if (ret) {
-@@ -4453,7 +4453,7 @@
- 	}
- 
- 	if (php_stream_stat_path(pathto, &ssb) < 0) {
--		ret = php_stream_mkdir(pathto, 0777,  PHP_STREAM_MKDIR_RECURSIVE, NULL);
-+		(void)php_stream_mkdir(pathto, 0777,  PHP_STREAM_MKDIR_RECURSIVE, NULL);
- 		if (!ret) {
- 			zend_throw_exception_ex(spl_ce_RuntimeException, 0 TSRMLS_CC,
- 				"Unable to create path \"%s\" for extraction", pathto);
 --- a/ext/phar/zip.c
 +++ b/ext/phar/zip.c
 @@ -412,10 +412,8 @@
@@ -277,7 +253,15 @@ Last-Update: 2026-12-26
  			pefree(entry.filename, entry.is_persistent);
  			sigfile = php_stream_fopen_tmpfile();
  			if (!sigfile) {
-@@ -1107,7 +1105,7 @@
+@@ -1100,14 +1098,14 @@
+ 		char *signature, sigbuf[8];
+ 		phar_entry_info entry = {0};
+ 		php_stream *newfile;
+-		off_t tell, st;
++		off_t tell;
+ 
+ 		newfile = php_stream_fopen_tmpfile();
+ 		if (newfile == NULL) {
  			spprintf(pass->error, 0, "phar error: unable to create temporary file for the signature file");
  			return FAILURE;
  		}
