@@ -418,11 +418,13 @@ Last-Update: 2026-12-26
  		char *default_file = NULL, *default_group = NULL;
 --- a/ext/pdo_mysql/mysql_statement.c
 +++ b/ext/pdo_mysql/mysql_statement.c
-@@ -348,7 +348,6 @@
+@@ -348,7 +348,8 @@
  {
  	pdo_mysql_stmt *S = (pdo_mysql_stmt*)stmt->driver_data;
  	pdo_mysql_db_handle *H = S->H;
 -	long row_count;
++	long row_count = 0;
++	(void)row_count;
  	PDO_DBG_ENTER("pdo_mysql_stmt_next_rowset");
  	PDO_DBG_INF_FMT("stmt=%p", S->stmt);
  
