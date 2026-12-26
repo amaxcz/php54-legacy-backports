@@ -73,9 +73,9 @@ Last-Update: 2026-12-26
  	id = emalloc(32);
 -	*len = dbconvert(NULL, (dbcoltype(H->link, 1)) , (dbdata(H->link, 1)) , (dbdatlen(H->link, 1)), SQLCHAR, id, 31);
 +	*len = dbconvert(NULL, (dbcoltype(H->link, 1)) , (dbdata(H->link, 1)) , (dbdatlen(H->link, 1)), SQLCHAR, (BYTE *)id, 31);
- 		
- 	dbcancel(H->link);
- 	return id;
+ 	if (*len >= 0 && *len < 32) {
+ 		id[*len] = '\0';
+ 	} else {
 --- a/ext/pdo_dblib/dblib_stmt.c
 +++ b/ext/pdo_dblib/dblib_stmt.c
 @@ -226,7 +226,7 @@
