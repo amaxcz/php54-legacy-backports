@@ -329,7 +329,17 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  		}
  
  		if (serialized_data) {
-@@ -1523,6 +1576,19 @@
+@@ -1497,6 +1550,9 @@
+ 	igsd->dtor_vars = NULL;
+ 	igsd->dtor_vars_count = 0;
+ 	igsd->dtor_vars_capacity = 0;
++	igsd->wakeup_vars = NULL;
++	igsd->wakeup_vars_count = 0;
++	igsd->wakeup_vars_capacity = 0;
+ 
+ 	igsd->references = NULL;
+ 	igsd->references_count = 0;
+@@ -1523,6 +1579,19 @@
  		efree(igsd->strings);
  	}
  
@@ -349,7 +359,7 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  	if (igsd->dtor_vars) {
  		size_t i;
  		for (i = 0; i < igsd->dtor_vars_count; i++) {
-@@ -1929,6 +1995,11 @@
+@@ -1929,6 +1998,11 @@
  	}
  
  	h = HASH_OF(*z);
@@ -361,7 +371,7 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  
  	for (i = 0; i < n; i++) {
  		key = NULL;
-@@ -1996,6 +2067,11 @@
+@@ -1996,6 +2070,11 @@
  			return 1;
  		}
  
@@ -373,7 +383,7 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  		if (key) {
  			/* Keys must include a terminating null. */
  			/* Ensure buffer starts at the beginning. */
-@@ -2004,7 +2080,10 @@
+@@ -2004,7 +2083,10 @@
  			smart_str_0(&igsd->string0_buf);
  			{
  				zval **old_v = NULL;
@@ -385,7 +395,7 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  					if (igsd->dtor_vars_count >= igsd->dtor_vars_capacity) {
  						size_t new_cap = igsd->dtor_vars_capacity ? igsd->dtor_vars_capacity * 2 : 16;
  						igsd->dtor_vars = (zval **)erealloc(igsd->dtor_vars, sizeof(zval *) * new_cap);
-@@ -2014,7 +2093,11 @@
+@@ -2014,7 +2096,11 @@
  					igsd->dtor_vars[igsd->dtor_vars_count++] = *old_v;
  				}
  			}
@@ -398,7 +408,7 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  		} else {
  			{
  				zval **old_v = NULL;
-@@ -2121,9 +2204,6 @@
+@@ -2121,9 +2207,6 @@
  	zend_class_entry *ce;
  	zend_class_entry **pce;
  
@@ -408,7 +418,7 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  	char *name = NULL;
  	size_t name_len = 0;
  
-@@ -2224,6 +2304,10 @@
+@@ -2224,6 +2307,10 @@
  		case igbinary_type_array8:
  		case igbinary_type_array16:
  		case igbinary_type_array32:
@@ -419,7 +429,7 @@ identified in audit 20261227-0310 (plus its reasoning notes):
  			if (object_init_ex(*z, ce) == FAILURE) {
  				return 1;
  			}
-@@ -2254,18 +2338,20 @@
+@@ -2254,18 +2341,20 @@
  		return r;
  	}
  
