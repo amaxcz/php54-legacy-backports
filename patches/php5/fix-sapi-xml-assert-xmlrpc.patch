@@ -1,0 +1,197 @@
+Description: Fix FPM poll slot tracking, FastCGI EINTR select, apache2filter read check, libxml/xml handler bugs, assert quiet_eval restore, and xmlrpc base64 races/OOB
+ - sapi/fpm/fpm/events/poll.c: in the fallback free-slot scan loop, record the
+   actual slot index i in ev->index and advance next_free_slot past i instead of
+   assigning an unrelated next_free_slot++ that breaks fpm_event_poll_wait().
+ - sapi/cgi/fastcgi.c: fix operator precedence in ret = select(...) >= 0 so
+   negative returns are preserved and EINTR retries work.
+ - sapi/apache2filter/sapi_apache2.c: check apr_bucket_read() return value and
+   initialize n before inspecting it in php_input_filter().
+ - sapi/apache2handler/php_functions.c: check tmp1.len > 0 instead of unsigned
+   (tmp1.len - 1) >= 0 in PHP_MINFO_FUNCTION(apache).
+ - ext/libxml/libxml.c: avoid passing zval* fci->function_name directly to %s
+   in php_libxml_ctx_error().
+ - ext/xml/xml.c: verify Z_TYPE_P(handler) == IS_ARRAY before Z_ARRVAL_P() in
+   xml_call_handler(), release non-NULL retval on FAILURE, and use
+   zval_ptr_dtor(&retval) instead of efree(retval) in
+   _xml_externalEntityRefHandler().
+ - ext/standard/assert.c: restore EG(error_reporting) when zend_eval_stringl()
+   fails under assert.quiet_eval before bailing out or returning FALSE.
+ - ext/xmlrpc/libxmlrpc/base64.c: make dtable local to encode/decode to avoid
+   shared mutable state in ZTS builds, initialize all 256 entries in decode, and
+   check offset >= length before dereferencing source in encode.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+--- a/sapi/fpm/fpm/events/poll.c
++++ b/sapi/fpm/fpm/events/poll.c
+@@ -213,7 +213,8 @@
+ 		pollfds[i].events = POLLIN;
+ 
+ 		/* remember the event place in the fd list and suppose next slot is free */
+-		ev->index = next_free_slot++;
++		ev->index = i;
++		next_free_slot = i + 1;
+ 		if (next_free_slot >= npollfds) {
+ 			next_free_slot = 0;
+ 		}
+--- a/sapi/cgi/fastcgi.c
++++ b/sapi/cgi/fastcgi.c
+@@ -1283,7 +1283,7 @@
+ 						FD_SET(req->fd, &set);
+ 						do {
+ 							errno = 0;
+-							ret = select(req->fd + 1, &set, NULL, NULL, &tv) >= 0;
++							ret = select(req->fd + 1, &set, NULL, NULL, &tv);
+ 						} while (ret < 0 && errno == EINTR);
+ 						if (ret > 0 && FD_ISSET(req->fd, &set)) {
+ 							break;
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -387,7 +387,10 @@
+ 	}
+ 
+ 	for (b = APR_BRIGADE_FIRST(bb); b != APR_BRIGADE_SENTINEL(bb); b = APR_BUCKET_NEXT(b)) {
+-		apr_bucket_read(b, &str, &n, APR_NONBLOCK_READ);
++		n = 0;
++		if (apr_bucket_read(b, &str, &n, APR_NONBLOCK_READ) != APR_SUCCESS) {
++			continue;
++		}
+ 		if (n > 0) {
+ 			char *new_post_data;
+ 			if (n > SIZE_MAX - 1 - (size_t)ctx->post_len || (size_t)ctx->post_len + n >= (size_t)INT_MAX) {
+--- a/sapi/apache2handler/php_functions.c
++++ b/sapi/apache2handler/php_functions.c
+@@ -414,7 +414,7 @@
+ 		}
+ 		smart_str_appendc(&tmp1, ' ');
+ 	}
+-	if ((tmp1.len - 1) >= 0) {
++	if (tmp1.len > 0) {
+ 		tmp1.c[tmp1.len - 1] = '\0';
+ 	}
+             
+--- a/ext/libxml/libxml.c
++++ b/ext/libxml/libxml.c
+@@ -687,14 +687,14 @@
+ 	if (retval != SUCCESS || fci->retval_ptr_ptr == NULL) {
+ 		php_libxml_ctx_error(context,
+ 				"Call to user entity loader callback '%s' has failed",
+-				fci->function_name);
++				(fci->function_name && Z_TYPE_P(fci->function_name) == IS_STRING) ? Z_STRVAL_P(fci->function_name) : "callable");
+ 	} else {
+ 		retval_ptr = *fci->retval_ptr_ptr;
+ 		if (retval_ptr == NULL) {
+ 			php_libxml_ctx_error(context,
+ 					"Call to user entity loader callback '%s' has failed; "
+ 					"probably it has thrown an exception",
+-					fci->function_name);
++					(fci->function_name && Z_TYPE_P(fci->function_name) == IS_STRING) ? Z_STRVAL_P(fci->function_name) : "callable");
+ 		} else if (Z_TYPE_P(retval_ptr) == IS_STRING) {
+ is_string:
+ 			resource = Z_STRVAL_P(retval_ptr);
+@@ -705,7 +705,7 @@
+ 				php_libxml_ctx_error(context,
+ 						"The user entity loader callback '%s' has returned a "
+ 						"resource, but it is not a stream",
+-						fci->function_name);
++						(fci->function_name && Z_TYPE_P(fci->function_name) == IS_STRING) ? Z_STRVAL_P(fci->function_name) : "callable");
+ 			} else {
+ 				/* TODO: allow storing the encoding in the stream context? */
+ 				xmlCharEncoding enc = XML_CHAR_ENCODING_NONE;
+--- a/ext/xml/xml.c
++++ b/ext/xml/xml.c
+@@ -537,7 +537,8 @@
+ 
+ 			if (Z_TYPE_P(handler) == IS_STRING) {
+ 				php_error_docref(NULL TSRMLS_CC, E_WARNING, "Unable to call handler %s()", Z_STRVAL_P(handler));
+-			} else if (zend_hash_index_find(Z_ARRVAL_P(handler), 0, (void **) &obj) == SUCCESS &&
++			} else if (Z_TYPE_P(handler) == IS_ARRAY &&
++					   zend_hash_index_find(Z_ARRVAL_P(handler), 0, (void **) &obj) == SUCCESS &&
+ 					   zend_hash_index_find(Z_ARRVAL_P(handler), 1, (void **) &method) == SUCCESS &&
+ 					   Z_TYPE_PP(obj) == IS_OBJECT &&
+ 					   Z_TYPE_PP(method) == IS_STRING) {
+@@ -551,10 +552,13 @@
+ 		}
+ 		efree(args);
+ 
+-		if (result == FAILURE) {
++		if (result == FAILURE || EG(exception)) {
++			if (retval) {
++				zval_ptr_dtor(&retval);
++			}
+ 			return NULL;
+ 		} else {
+-			return EG(exception) ? NULL : retval;
++			return retval;
+ 		}
+ 	} else {
+ 		for (i = 0; i < argc; i++) {
+@@ -1122,7 +1126,7 @@
+ 		if ((retval = xml_call_handler(parser, parser->externalEntityRefHandler, parser->externalEntityRefPtr, 5, args))) {
+ 			convert_to_long(retval);
+ 			ret = Z_LVAL_P(retval);
+-			efree(retval);
++			zval_ptr_dtor(&retval);
+ 		} else {
+ 			ret = 0;
+ 		}
+--- a/ext/standard/assert.c
++++ b/ext/standard/assert.c
+@@ -167,6 +167,9 @@
+ 		compiled_string_description = zend_make_compiled_string_description("assert code" TSRMLS_CC);
+ 		if (zend_eval_stringl(myeval, Z_STRLEN_PP(assertion), &retval, compiled_string_description TSRMLS_CC) == FAILURE) {
+ 			efree(compiled_string_description);
++			if (ASSERTG(quiet_eval)) {
++				EG(error_reporting) = old_error_reporting;
++			}
+ 			if (description_len == 0) {
+ 				php_error_docref(NULL TSRMLS_CC, E_RECOVERABLE_ERROR, "Failure evaluating code: %s%s", PHP_EOL, myeval);
+ 			} else {
+--- a/ext/xmlrpc/libxmlrpc/base64.c
++++ b/ext/xmlrpc/libxmlrpc/base64.c
+@@ -18,8 +18,6 @@
+ 
+ #include "base64.h"
+ 
+-static unsigned char dtable[512];
+-
+ void buffer_new(struct buffer_st *b)
+ {
+   b->length = 512;
+@@ -53,6 +51,7 @@
+ {
+   int i, hiteof = 0;
+   int offset = 0;
++  unsigned char dtable[64];
+   
+   buffer_new(b);
+   
+@@ -74,12 +73,12 @@
+     
+     igroup[0] = igroup[1] = igroup[2] = 0;
+     for (n = 0; n < 3; n++) {
+-      c = *(source++);
+-      offset++;
+-      if (offset > length) {
++      if (offset >= length) {
+ 	hiteof = 1;
+ 	break;
+       }
++      c = *(source++);
++      offset++;
+       igroup[n] = (unsigned char) c;
+     }
+     if (n > 0) {
+@@ -117,10 +116,11 @@
+     int offset = 0;
+     int endoffile;
+     int count;
++    unsigned char dtable[256];
+ 
+     buffer_new(bfr);
+ 
+-    for (i = 0; i < 255; i++) {
++    for (i = 0; i < 256; i++) {
+ 	dtable[i] = 0x80;
+     }
+     for (i = 'A'; i <= 'Z'; i++) {

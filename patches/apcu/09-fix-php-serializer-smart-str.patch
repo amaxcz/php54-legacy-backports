@@ -1,0 +1,22 @@
+Description: Avoid saving buffer pointer before smart_str_0() in APC PHP serializer
+ In APC_SERIALIZER_NAME(php), *buf and *buf_len were assigned before calling
+ smart_str_0(&strbuf). When strbuf.len equals strbuf.a, smart_str_0() reallocates
+ the buffer and frees the previous allocation, leaving *buf dangling for callers
+ that read from it and later pass it to smart_str_free(). Terminate strbuf before
+ capturing strbuf.c and strbuf.len.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+--- a/apc_cache.c
++++ b/apc_cache.c
+@@ -248,9 +248,9 @@
+         return 0;
+     }
+     if(strbuf.c) {
++        smart_str_0(&strbuf);
+         *buf = (unsigned char*)strbuf.c;
+         *buf_len = strbuf.len;
+-        smart_str_0(&strbuf);
+         return 1; 
+     }
+     return 0;

@@ -1,0 +1,40 @@
+Description: Guard igbinary_serialize_resize() against size_t overflow
+ Check size against SIZE_MAX - igsd->buffer_size before addition and ensure
+ buffer_capacity is non-zero and does not overflow SIZE_MAX / 2 when doubling,
+ preventing infinite loops and under-allocation on 32-bit targets or oversized
+ payloads.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -781,13 +781,25 @@
+ /* {{{ igbinary_serialize_resize */
+ /** Expands igbinary_serialize_data. */
+ inline static int igbinary_serialize_resize(struct igbinary_serialize_data *igsd, size_t size TSRMLS_DC) {
+-	if (igsd->buffer_size + size < igsd->buffer_capacity) {
++	size_t required;
++	size_t new_capacity;
++
++	if (UNEXPECTED(size > SIZE_MAX - igsd->buffer_size)) {
++		return 1;
++	}
++	required = igsd->buffer_size + size;
++	if (required < igsd->buffer_capacity) {
+ 		return 0;
+ 	}
+ 
+-	do {
+-		igsd->buffer_capacity *= 2;
+-	} while (igsd->buffer_size + size >= igsd->buffer_capacity);
++	new_capacity = igsd->buffer_capacity ? igsd->buffer_capacity : 16;
++	while (required >= new_capacity) {
++		if (new_capacity > SIZE_MAX / 2) {
++			return 1;
++		}
++		new_capacity *= 2;
++	}
++	igsd->buffer_capacity = new_capacity;
+ 
+ 	uint8_t *const old_buffer = igsd->buffer;
+ 	igsd->buffer = (uint8_t *)igsd->mm.realloc(old_buffer, igsd->buffer_capacity, igsd->mm.context);

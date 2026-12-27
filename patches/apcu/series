@@ -6,3 +6,4 @@
 06-audit-20261227-fixes.patch
 07-audit-20261227b-fixes.patch
 08-static-analysis-fixes.patch
+09-fix-php-serializer-smart-str.patch

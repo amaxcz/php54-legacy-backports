@@ -9,3 +9,4 @@
 09-audit-20261227-fixes.patch
 10-audit-20261227b-fixes.patch
 11-fix-test-030-expect.patch
+12-fix-serialize-resize-overflow.patch
