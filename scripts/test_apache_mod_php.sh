@@ -23,12 +23,15 @@ echo "==> Checking Apache 2.2 config and libphp5.so symbol resolution"
 
 TMP_HTML=$(mktemp -d /var/www/php54-smoke.XXXXXX)
 chmod 0755 "$TMP_HTML"
+mkdir -p "$TMP_HTML/upload-tmp"
+chmod 0777 "$TMP_HTML/upload-tmp"
 APACHE_CONF=/etc/apache2/conf.d/php54-openbasedir-smoke.conf
 trap 'rm -f "$APACHE_CONF"; rm -rf "$TMP_HTML"; service apache2 stop >/dev/null 2>&1 || true' EXIT
 
 cat > "$APACHE_CONF" <<EOF
 <Directory "$TMP_HTML">
     php_admin_value open_basedir "$TMP_HTML"
+    php_admin_value upload_tmp_dir "$TMP_HTML/upload-tmp"
 </Directory>
 <Directory "$TMP_HTML/engine-off">
     php_admin_flag engine off
@@ -41,6 +44,22 @@ apache2ctl -t
 
 cat > "$TMP_HTML/sub.php" <<'EOF'
 <?php echo "SUB:" . getmypid(); ?>
+EOF
+
+cat > "$TMP_HTML/upload.php" <<'EOF'
+<?php
+header('Content-Type: text/plain');
+if (!isset($_FILES['good']) || $_FILES['good']['error'] !== UPLOAD_ERR_OK || $_FILES['good']['name'] !== 'accepted.txt') {
+	echo "MULTIPART_FAIL missing valid upload\n";
+	exit;
+}
+$content = file_get_contents($_FILES['good']['tmp_name']);
+if ($content !== 'accepted') {
+	echo "MULTIPART_FAIL invalid upload content\n";
+	exit;
+}
+echo "MULTIPART_OK name=" . $_FILES['good']['name'] . " content=$content\n";
+?>
 EOF
 
 cat > "$TMP_HTML/index.php" <<'EOF'
@@ -107,6 +126,34 @@ PY
     }
   fi
 done
+
+UPLOAD_BODY=$(python - "http://127.0.0.1/$(basename "$TMP_HTML")/upload.php" <<'PY'
+import sys, urllib2
+
+url = sys.argv[1]
+boundary = '----php54-smoke-boundary'
+body = (
+    '--%s\r\n'
+    'Content-Disposition: form-data; name="bad["; filename="ignored.txt"\r\n'
+    'Content-Type: text/plain\r\n\r\n'
+    'ignored\r\n'
+    '--%s\r\n'
+    'Content-Disposition: form-data; name="good"; filename="accepted.txt"\r\n'
+    'Content-Type: text/plain\r\n\r\n'
+    'accepted\r\n'
+    '--%s--\r\n'
+) % (boundary, boundary, boundary)
+request = urllib2.Request(url, data=body)
+request.add_header('Content-Type', 'multipart/form-data; boundary=' + boundary)
+response = urllib2.urlopen(request, timeout=10)
+print(response.read().strip())
+PY
+)
+echo "UPLOAD regression: $UPLOAD_BODY"
+echo "$UPLOAD_BODY" | grep -q '^MULTIPART_OK name=accepted.txt content=accepted$' || {
+  echo "Invalid multipart regression response: $UPLOAD_BODY" >&2
+  exit 1
+}
 
 service apache2 stop
 if [ -f "$ERROR_LOG" ]; then
