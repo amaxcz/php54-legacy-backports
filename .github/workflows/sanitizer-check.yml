@@ -164,7 +164,7 @@ jobs:
 
       - name: Cache APT archives
         if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/apt-cache
           key: apt-ubuntu2604-sanitizers-v1
@@ -247,7 +247,7 @@ jobs:
       - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
         if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
         id: cache-openssl
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
           key: openssl-1.0.1t-deb7u9-amd64-v1
@@ -421,7 +421,7 @@ jobs:
 
       - name: Cache APT archives
         if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/apt-cache
           key: apt-ubuntu2604-sanitizers-v1
@@ -504,7 +504,7 @@ jobs:
       - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
         if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
         id: cache-openssl
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
           key: openssl-1.0.1t-deb7u9-amd64-v1
@@ -604,7 +604,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Cache APT archives
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/apt-cache
           key: apt-ubuntu2604-sanitizers-v1
@@ -682,7 +682,7 @@ jobs:
 
       - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
         id: cache-openssl
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
           key: openssl-1.0.1t-deb7u9-amd64-v1
@@ -815,7 +815,7 @@ jobs:
           fi
       - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
         id: cache-openssl
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
           key: openssl-1.0.1t-deb7u9-amd64-v1
@@ -932,7 +932,7 @@ jobs:
           fi
       - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
         id: cache-openssl
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
           key: openssl-1.0.1t-deb7u9-amd64-v1
@@ -1048,7 +1048,7 @@ jobs:
           fi
       - name: Cache Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (/opt/openssl-1.0)
         id: cache-openssl
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
           key: openssl-1.0.1t-deb7u9-amd64-v1
