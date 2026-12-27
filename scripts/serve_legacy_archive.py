@@ -30,21 +30,6 @@ ARCHIVES = {
              "D21169141CECD440F2EB8DDA9D6D8F6BC857C906"),
         ),
     ),
-    "precise": (
-        "ubuntu",
-        {"ubuntu": "https://old-releases.ubuntu.com/ubuntu"},
-        (
-            ("ubuntu", "precise",
-             "a4af9f32df50f306923e6191b26c46e8cd01b787506c51864795d0d8d6edda6f",
-             "630239CC130E1A7FD81A27B140976EAF437D05B5"),
-            ("ubuntu", "precise-updates",
-             "6f2a79215e2288131f2be08511acf47c16154b0444ee4788c787b759669fac5c",
-             "630239CC130E1A7FD81A27B140976EAF437D05B5"),
-            ("ubuntu", "precise-security",
-             "f1153e71eb37e59f7cec4509cee3d6754fead26f0617d5b12f0de53d13fc2d7c",
-             "630239CC130E1A7FD81A27B140976EAF437D05B5"),
-        ),
-    ),
 }
 
 

@@ -5,18 +5,18 @@
 
 [Project website and APT repository](https://php54-legacy-backports.dont-stop-me-now.com/)
 
-Security backports for **PHP 5.4.45** on **Debian 7 Wheezy** and **Ubuntu 12.04 Precise (`amd64`)**, built reproducibly from the pinned Debian 7 ELTS `5.4.45-0+deb7u30` baseline and designed to run alongside [`apache22-legacy-backports`](https://github.com/amaxcz/apache22-legacy-backports).
+Security backports for **PHP 5.4.45** on **Debian 7 Wheezy (`amd64`)**, built reproducibly from the pinned Debian 7 ELTS `5.4.45-0+deb7u30` baseline and designed to run alongside [`apache22-legacy-backports`](https://github.com/amaxcz/apache22-legacy-backports).
 
 ## Current Status
 
-- **`php5` `5.4.45-0+deb7u30+amaxcz.*`** — Debian 7 Wheezy (`wheezy`) and Ubuntu 12.04 Precise (`precise`) builds using the default system OpenSSL (`--with-openssl=/usr`).
+- **`php5` `5.4.45-0+deb7u30+amaxcz.*`** — Debian 7 Wheezy (`wheezy`) builds using the default system OpenSSL (`--with-openssl=/usr`).
 - **Zero-fuzz patch series** — `patches/php5/` contains **177 patches** layered cleanly on top of the 186 stock Debian 7 ELTS patches (`upstream-tarballs.sha` → `patched-source.sha`).
 - **Isolated PHPT test runner** — `scripts/run_phpt_tests.sh` runs PHP's built-in `run-tests.php` with `-n` and an empty `PHPRC` so system `/etc/php5/cli/php.ini` modules never collide with build-tree modules.
-- **APT & VEX Security Portal** — multi-suite signed APT repository (`wheezy` + `precise`) with monthly `Valid-Until` refresh and [`security.csv`](security.csv) published via `gh-pages`.
+- **APT & VEX Security Portal** — signed APT repository (`wheezy`) with monthly `Valid-Until` refresh and [`security.csv`](security.csv) published via `gh-pages`.
 
 ## Security Coverage (`php2shell` and More)
 
-This build includes backports protecting against the **`php2shell`** vulnerability family on PHP 5.4 (Debian 7 Wheezy and Ubuntu 12.04 Precise):
+This build includes backports protecting against the **`php2shell`** vulnerability family on PHP 5.4 (Debian 7 Wheezy):
 
 - `CVE-2026-109618` / `CVE-2026-109619` (`session.upload_progress` & `unserialize`)
 - `CVE-2026-126714`, `CVE-2026-128064`, `CVE-2026-128988`, `CVE-2026-129496`
@@ -34,7 +34,7 @@ This build includes backports protecting against the **`php2shell`** vulnerabili
 
 ## APT Repository, Installation, and Upgrade
 
-APT `0.8`/`0.9` on Debian 7 Wheezy and Ubuntu 12.04 Precise does not support `signed-by=` or modern TLS 1.2+ endpoints out of the box. Download the archive keyring over plain HTTP, verify its pinned SHA-256 checksum, and rely on the RSA-4096 `Release` signature:
+APT `0.8`/`0.9` on Debian 7 Wheezy does not support `signed-by=` or modern TLS 1.2+ endpoints out of the box. Download the archive keyring over plain HTTP, verify its pinned SHA-256 checksum, and rely on the RSA-4096 `Release` signature:
 
 - **OpenPGP Fingerprint:** `8DDA A69F DE6C 2B8A 76D1 EEBC 6C97 03C9 87E8 BE47`
 - **SHA-256 (`key.gpg`):** `f48f48984ec7baafb4ca0156c9fe9f9b800e7ede809ec72acb6d19d3e33ebd02`
@@ -56,29 +56,6 @@ APT `0.8`/`0.9` on Debian 7 Wheezy and Ubuntu 12.04 Precise does not support `si
   }
 ) && \
 echo "deb http://php54-legacy-backports.dont-stop-me-now.com wheezy main" \
-  > /etc/apt/sources.list.d/php54-legacy-backports.list && \
-apt-get update && \
-apt-get upgrade
-```
-
-</details>
-
-<details>
-<summary>Ubuntu 12.04 Precise (<code>precise</code>)</summary>
-
-```bash
-(
-  KEY_SHA256="f48f48984ec7baafb4ca0156c9fe9f9b800e7ede809ec72acb6d19d3e33ebd02"
-  KEY_PATH="/etc/apt/trusted.gpg.d/dont-stop-me-now-archive-keyring.gpg"
-  [ -r "$KEY_PATH" ] && echo "$KEY_SHA256  $KEY_PATH" | sha256sum -c - >/dev/null 2>&1 || {
-    TEMP_KEYRING=$(mktemp) && \
-    wget -qO "$TEMP_KEYRING" http://php54-legacy-backports.dont-stop-me-now.com/key.gpg && \
-    echo "$KEY_SHA256  $TEMP_KEYRING" | sha256sum -c - && \
-    install -m 0644 "$TEMP_KEYRING" "$KEY_PATH"
-    rc=$?; rm -f "$TEMP_KEYRING"; [ "$rc" -eq 0 ]
-  }
-) && \
-echo "deb http://php54-legacy-backports.dont-stop-me-now.com precise main" \
   > /etc/apt/sources.list.d/php54-legacy-backports.list && \
 apt-get update && \
 apt-get upgrade

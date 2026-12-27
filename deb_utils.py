@@ -71,13 +71,13 @@ class AptConfig:
     """APT repository metadata and publishing settings."""
 
     suite: str = "wheezy"
-    suites: tuple[str, ...] = ("wheezy", "precise")
+    suites: tuple[str, ...] = ("wheezy",)
     component: str = "main"
     architectures: tuple[str, ...] = ("all", "amd64")
     origin: str = "php54-legacy-backports"
     label: str = "PHP 5.4 Legacy Backports"
     description: str = (
-        "Security-hardened PHP 5.4.45 packages for Debian 7 Wheezy and Ubuntu 12.04 Precise."
+        "Security-hardened PHP 5.4.45 packages for Debian 7 Wheezy."
     )
     base_url: str = "https://php54-legacy-backports.dont-stop-me-now.com"
     homepage: str = "https://github.com/amaxcz/php54-legacy-backports"
