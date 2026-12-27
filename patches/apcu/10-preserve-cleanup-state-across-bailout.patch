@@ -5,27 +5,27 @@ Last-Update: 2026-12-27
 
 --- a/apc_bin.c
 +++ b/apc_bin.c
-@@ -35,7 +35,7 @@
- #include "ext/standard/md5.h"
+@@ -36,6 +36,7 @@
  
  /* in apc_cache.c */
--extern zval* apc_copy_zval(zval* dst, const zval* src, apc_context_t* ctxt TSRMLS_DC);
+ extern zval* apc_copy_zval(zval* dst, const zval* src, apc_context_t* ctxt TSRMLS_DC);
 +extern zval* apc_cache_fetch_zval(apc_context_t* ctxt, zval* dst, const zval* src TSRMLS_DC);
  
  #define APC_BINDUMP_DEBUG 0
  
-@@ -465,8 +465,8 @@
+@@ -465,8 +466,9 @@
  PHP_APCU_API apc_bd_t* apc_bin_dump(apc_cache_t* cache, HashTable *user_vars TSRMLS_DC) {
      apc_cache_slot_t *sp;
      apc_bd_entry_t *ep;
 -    apc_dump_entry_t *items = NULL;
 -    int i, snap_count = 0, snap_cap = 0, count = 0;
 +    apc_dump_entry_t * volatile items = NULL;
-+    int i, volatile snap_count = 0, snap_cap = 0, count = 0;
++    volatile int snap_count = 0;
++    int i, snap_cap = 0, count = 0;
      apc_bd_t *bd = NULL;
      zend_llist ll;
      size_t size = 0;
-@@ -526,7 +526,7 @@
+@@ -526,7 +528,7 @@
                  apc_context_t tmp_ctxt = {0,};
                  zval *garbage = NULL;
                  if (apc_cache_make_context(cache, &tmp_ctxt, APC_CONTEXT_NOSHARE, APC_UNPOOL, APC_COPY_OUT, 0 TSRMLS_CC)) {
@@ -34,7 +34,6 @@ Last-Update: 2026-12-27
                      if (garbage && APC_SERIALIZER_NAME(php)(&items[i].ser_buf, &items[i].ser_len, garbage, NULL TSRMLS_CC)) {
                          items[i].has_ser = 1;
                      }
-
 --- a/apc_iterator.c
 +++ b/apc_iterator.c
 @@ -303,10 +303,11 @@
@@ -51,7 +50,6 @@ Last-Update: 2026-12-27
      time_t t;
  
      t = apc_time();
-
 --- a/apc_cache.c
 +++ b/apc_cache.c
 @@ -1265,6 +1265,7 @@
