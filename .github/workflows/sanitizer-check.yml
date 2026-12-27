@@ -169,7 +169,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/apt-cache
-          key: apt-ubuntu2604-sanitizers-v1
+          key: apt-${{ runner.os }}-${{ matrix.id || github.job }}-${{ hashFiles('.github/workflows/sanitizer-check.yml') }}
 
       - name: Install toolchain and PHP extension dev libraries
         if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
@@ -252,7 +252,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
-          key: openssl-1.0.1t-deb7u9-amd64-v1
+          key: openssl-1.0-${{ runner.os }}-${{ steps.upstream.outputs.sha }}
 
       - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
         if: (inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id) && steps.cache-openssl.outputs.cache-hit != 'true'
@@ -408,7 +408,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/apt-cache
-          key: apt-ubuntu2604-sanitizers-v1
+          key: apt-${{ runner.os }}-${{ matrix.id || github.job }}-${{ hashFiles('.github/workflows/sanitizer-check.yml') }}
 
       - name: Install toolchain and Valgrind
         if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
@@ -491,7 +491,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
-          key: openssl-1.0.1t-deb7u9-amd64-v1
+          key: openssl-1.0-${{ runner.os }}-${{ steps.upstream.outputs.sha }}
 
       - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
         if: (inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id) && steps.cache-openssl.outputs.cache-hit != 'true'
@@ -550,19 +550,26 @@ jobs:
             PHPT_OPCACHE_SO="$MOD_DIR/opcache.so" PHPT_OPCACHE_PROTECT_MEMORY=1 \
               repo/scripts/run_phpt_tests.sh "$SRC_DIR" "$PHP_BIN" "$MOD_DIR" "$OUT/phpt-opcache.txt" $FAST_PHPT_TARGETS || true
           else
-            valgrind --tool=memcheck --error-exitcode=0 --track-origins=yes --leak-check=full --show-leak-kinds=definite \
-              --log-file="$OUT/valgrind-opcache.log" \
-              "$PHP_BIN" -n -d zend_extension="$MOD_DIR/opcache.so" -d opcache.enable_cli=1 -d opcache.protect_memory=1 \
-              -d extension="$MOD_DIR/apcu.so" -d apc.enabled=1 -d apc.enable_cli=1 \
-              -d extension="$MOD_DIR/igbinary.so" \
-              -d extension="$MOD_DIR/soap.so" \
-              -r '
-                apcu_store("vg", array("a"=>1,"b"=>array(2,3)));
-                var_dump(strlen(igbinary_serialize(apcu_fetch("vg"))));
-                $s = new SoapClient(null, array("uri"=>"urn:test","location"=>"http://127.0.0.1/"));
-                var_dump(strlen(json_encode(array("a"=>1,"b"=>array(2,3)))));
-              '
-            cat "$OUT/valgrind-opcache.log"
+            run_vg_suite() {
+              local label="$1"
+              local dir="$2"
+              local ini_args="$3"
+              echo "==> Valgrind memcheck suite: $label"
+              (
+                cd "$dir"
+                NO_INTERACTION=1 REPORT_EXIT_STATUS=0 TEST_PHP_EXECUTABLE="$PHP_BIN" \
+                  TEST_PHP_ARGS="-n $ini_args" \
+                  USE_ZEND_ALLOC=0 ZEND_DONT_UNLOAD_MODULES=1 \
+                  "$PHP_BIN" -n $ini_args run-tests.php -q -m --show-mem --show-diff tests || true
+                find tests -name '*.mem' -type f | sort | while read -r mf; do
+                  echo "--- $mf ---"
+                  cat "$mf"
+                done
+              ) 2>&1 | tee "$OUT/valgrind-${label}.log"
+            }
+            run_vg_suite opcache "$PWD/build/pecl/zendopcache-7.0.5" "-d zend_extension=$MOD_DIR/opcache.so -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.protect_memory=1"
+            run_vg_suite apcu "$PWD/build/pecl/apcu-4.0.11" "-d zend_extension=$MOD_DIR/opcache.so -d opcache.enable_cli=1 -d extension=$MOD_DIR/apcu.so -d apc.enabled=1 -d apc.enable_cli=1"
+            run_vg_suite igbinary "$PWD/build/pecl/igbinary-2.0.8" "-d zend_extension=$MOD_DIR/opcache.so -d opcache.enable_cli=1 -d extension=$MOD_DIR/igbinary.so"
           fi
           rc=0
           python3 repo/scripts/summarize_sanitizer_log.py \
@@ -591,7 +598,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/apt-cache
-          key: apt-ubuntu2604-sanitizers-v1
+          key: apt-${{ runner.os }}-${{ matrix.id || github.job }}-${{ hashFiles('.github/workflows/sanitizer-check.yml') }}
 
       - name: Install toolchain and static analyzers
         run: |
@@ -669,7 +676,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
-          key: openssl-1.0.1t-deb7u9-amd64-v1
+          key: openssl-1.0-${{ runner.os }}-${{ steps.upstream.outputs.sha }}
 
       - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
         if: steps.cache-openssl.outputs.cache-hit != 'true'
@@ -802,7 +809,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
-          key: openssl-1.0.1t-deb7u9-amd64-v1
+          key: openssl-1.0-${{ runner.os }}-${{ steps.upstream.outputs.sha }}
       - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
         if: steps.cache-openssl.outputs.cache-hit != 'true'
         run: |
@@ -919,7 +926,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
-          key: openssl-1.0.1t-deb7u9-amd64-v1
+          key: openssl-1.0-${{ runner.os }}-${{ steps.upstream.outputs.sha }}
       - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
         if: steps.cache-openssl.outputs.cache-hit != 'true'
         run: |
@@ -1035,7 +1042,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /opt/openssl-1.0
-          key: openssl-1.0.1t-deb7u9-amd64-v1
+          key: openssl-1.0-${{ runner.os }}-${{ steps.upstream.outputs.sha }}
       - name: Unpack Debian Wheezy ELTS OpenSSL 1.0.1t-1+deb7u9 (.deb)
         if: steps.cache-openssl.outputs.cache-hit != 'true'
         run: |

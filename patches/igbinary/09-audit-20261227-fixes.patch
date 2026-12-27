@@ -1,0 +1,439 @@
+Description: Fix 8 confirmed audit defects in igbinary-2.0.8 (src/php5)
+ - P0-1: PS_SERIALIZER_DECODE_FUNC uses zval_ptr_dtor(&z) instead of
+   unconditional zval_dtor/FREE_ZVAL on failure (prevents UAF/double-free).
+ - P0-2: Hold refcount (Z_ADDREF_P) for every zval stored in igsd->references
+   and release via zval_ptr_dtor in igbinary_unserialize_data_deinit()
+   (prevents UAF during __wakeup()).
+ - P0-3: Zero igsd in igbinary_serialize_data_init(), treat Z_ISREF_P(z)
+   scalars as non-scalar, and guard igbinary_serialize_array_ref with !scalar.
+ - P1-1: Bounds-check 8 bytes before igbinary_unserialize64() on 32-bit builds
+   and replace buffer_offset + n with subtraction in object_ser.
+ - P1-2: Reserve reference slot before inner dispatch and move object_init_ex()
+   into array branch to avoid double-init leak for Serializable classes.
+ - P1-3: Use emalloc/efree in hash_si_ptr.c and check init return values.
+ - P1-4: Add hash_si_ptr_find() and avoid inserting Serializable objects into
+   igsd->objects before ce->serialize() succeeds.
+ - P2-6: Cap unserialize recursion depth at 1024, verify IS_OBJECT before
+   objref is_ref clearing, and sync Win64 _atoi64 handling in apc_serializer.h.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/src/php5/apc_serializer.h
++++ b/src/php5/apc_serializer.h
+@@ -61,7 +61,11 @@
+     INIT_ZVAL(apc_magic_constant);
+ 
+     if (zend_get_constant(APC_SERIALIZER_CONSTANT, sizeof(APC_SERIALIZER_CONSTANT) - 1, &apc_magic_constant TSRMLS_CC)) {
++#if defined(PHP_WIN32) && defined(_WIN64)
++        apc_register_serializer_t register_func = (apc_register_serializer_t)_atoi64(Z_STRVAL(apc_magic_constant));
++#else
+         apc_register_serializer_t register_func = (apc_register_serializer_t)(Z_LVAL(apc_magic_constant));
++#endif
+         zval_dtor(&apc_magic_constant);
+         if (register_func) {
+             return register_func(name, serialize, unserialize, NULL TSRMLS_CC);
+@@ -69,8 +73,6 @@
+         return 0;
+     }
+ 
+-    zval_dtor(&apc_magic_constant);
+-
+     return 0;
+ }
+ 
+--- a/src/php5/hash_ptr.h
++++ b/src/php5/hash_ptr.h
+@@ -78,9 +78,7 @@
+  * @param[out] value Found value.
+  * @return 0 if found, 1 if not.
+  */
+-/*
+ int hash_si_ptr_find (struct hash_si_ptr *h, const zend_uintptr_t key, uint32_t * value);
+-*/
+ 
+ /** Returns size of hash_si_ptr.
+  * @param h Pointer to hash_si_ptr struct.
+--- a/src/php5/hash_si_ptr.c
++++ b/src/php5/hash_si_ptr.c
+@@ -23,6 +23,7 @@
+ 
+ #include "hash_ptr.h"
+ #include "zend.h"
++#include "zend_alloc.h"
+ 
+ /* Function similar to zend_inline_hash_func. This is not identical. */
+ inline static uint32_t inline_hash_of_address(zend_uintptr_t ptr) {
+@@ -61,7 +62,7 @@
+ 
+ 	h->size = size;
+ 	h->used = 0;
+-	h->data = (struct hash_si_ptr_pair *)malloc(sizeof(struct hash_si_ptr_pair) * size);
++	h->data = (struct hash_si_ptr_pair *)emalloc(sizeof(struct hash_si_ptr_pair) * size);
+ 	if (h->data == NULL) {
+ 		return 1;
+ 	}
+@@ -73,7 +74,9 @@
+ /* }}} */
+ /* {{{ hash_si_ptr_deinit */
+ void hash_si_ptr_deinit(struct hash_si_ptr *h) {
+-	free(h->data);
++	if (h->data) {
++		efree(h->data);
++	}
+ 	h->data = NULL;
+ 
+ 	h->size = 0;
+@@ -118,7 +121,9 @@
+ 
+ 	assert(h != NULL);
+ 
+-	hash_si_ptr_init(&newh, h->size * 2);
++	if (hash_si_ptr_init(&newh, h->size * 2) != 0) {
++		return;
++	}
+ 
+ 	for (i = 0; i < h->size; i++) {
+ 		if (h->data[i].key != HASH_PTR_KEY_INVALID) {
+@@ -128,11 +133,30 @@
+ 		}
+ 	}
+ 
+-	free(h->data);
++	efree(h->data);
+ 	h->data = newh.data;
+-	h->size *= 2;
++	h->size = newh.size;
+ }
+ /* }}} */
++/* {{{ hash_si_ptr_find */
++int hash_si_ptr_find(struct hash_si_ptr *h, const zend_uintptr_t key, uint32_t *value) {
++	uint32_t hv;
++
++	assert(h != NULL);
++	if (h->data == NULL || h->size == 0) {
++		return 1;
++	}
++
++	hv = _hash_si_ptr_find(h, key);
++	if (h->data[hv].key == key) {
++		if (value) {
++			*value = h->data[hv].value;
++		}
++		return 0;
++	}
++	return 1;
++}
++/* }}} */
+ /* {{{ hash_si_ptr_find_or_insert */
+ size_t hash_si_ptr_find_or_insert(struct hash_si_ptr *h, const zend_uintptr_t key, uint32_t value) {
+ 	uint32_t hv;
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -180,6 +180,7 @@
+ 	size_t dtor_vars_count;			/**< Deferred dtors count. */
+ 	size_t dtor_vars_capacity;		/**< Deferred dtors capacity. */
+ 
++	size_t depth;					/**< Current unserialize nesting depth. */
+ 	int error;						/**< Error number. Not used. */
+ 	smart_str string0_buf;			/**< Temporary buffer for strings */
+ };
+@@ -411,7 +412,7 @@
+ 	struct igbinary_serialize_data igsd;
+ 	uint8_t *tmpbuf;
+ 
+-	if (igbinary_serialize_data_init(&igsd, Z_TYPE_P(z) != IS_OBJECT && Z_TYPE_P(z) != IS_ARRAY, memory_manager TSRMLS_CC)) {
++	if (igbinary_serialize_data_init(&igsd, !Z_ISREF_P(z) && Z_TYPE_P(z) != IS_OBJECT && Z_TYPE_P(z) != IS_ARRAY, memory_manager TSRMLS_CC)) {
+ 		zend_error(E_WARNING, "igbinary_serialize: cannot init igsd");
+ 		return 1;
+ 	}
+@@ -604,8 +605,7 @@
+ 	ALLOC_INIT_ZVAL(z);
+ 	if (igbinary_unserialize_zval(&igsd, &z TSRMLS_CC)) {
+ 		igbinary_unserialize_data_deinit(&igsd TSRMLS_CC);
+-		zval_dtor(z);
+-		FREE_ZVAL(z);
++		zval_ptr_dtor(&z);
+ 		return FAILURE;
+ 	}
+ 
+@@ -671,6 +671,8 @@
+ inline static int igbinary_serialize_data_init(struct igbinary_serialize_data *igsd, bool scalar, struct igbinary_memory_manager *memory_manager TSRMLS_DC) {
+ 	int r = 0;
+ 
++	memset(igsd, 0, sizeof(*igsd));
++
+ 	if (memory_manager == NULL) {
+ 		igsd->mm.alloc = igbinary_mm_wrapper_malloc;
+ 		igsd->mm.realloc = igbinary_mm_wrapper_realloc;
+@@ -693,8 +695,17 @@
+ 
+ 	igsd->scalar = scalar;
+ 	if (!igsd->scalar) {
+-		hash_si_init(&igsd->strings, 16);
+-		hash_si_ptr_init(&igsd->objects, 16);
++		if (hash_si_init(&igsd->strings, 16) != 0) {
++			igsd->mm.free(igsd->buffer, igsd->mm.context);
++			igsd->buffer = NULL;
++			return 1;
++		}
++		if (hash_si_ptr_init(&igsd->objects, 16) != 0) {
++			hash_si_deinit(&igsd->strings);
++			igsd->mm.free(igsd->buffer, igsd->mm.context);
++			igsd->buffer = NULL;
++			return 1;
++		}
+ 	}
+ 
+ 	igsd->compact_strings = (bool)IGBINARY_G(compact_strings);
+@@ -1256,16 +1267,40 @@
+ 	zend_uint serialized_len;
+ 
+ 	PHP_CLASS_ATTRIBUTES;
+-
+-	if (igbinary_serialize_array_ref(igsd, z, true TSRMLS_CC) == 0) {
+-		return r;
+-	}
+ 
+ 	ce = Z_OBJCE_P(z);
+ 
+ 	/* custom serializer */
+ 	if (ce && ce->serialize != NULL) {
++		zend_uintptr_t obj_key;
++		uint32_t existing_id = 0;
++
++		if (Z_TYPE_P(z) == IS_OBJECT && Z_OBJ_HT_P(z)->get_class_entry) {
++			obj_key = (zend_uintptr_t)zend_objects_get_address(z TSRMLS_CC);
++		} else {
++			obj_key = (zend_uintptr_t)z;
++		}
++		if (hash_si_ptr_find(&igsd->objects, obj_key, &existing_id) == 0) {
++			if (existing_id <= 0xff) {
++				RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, (uint8_t)igbinary_type_objref8 TSRMLS_CC));
++				RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, (uint8_t)existing_id TSRMLS_CC));
++			} else if (existing_id <= 0xffff) {
++				RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, (uint8_t)igbinary_type_objref16 TSRMLS_CC));
++				RETURN_1_IF_NON_ZERO(igbinary_serialize16(igsd, (uint16_t)existing_id TSRMLS_CC));
++			} else {
++				RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, (uint8_t)igbinary_type_objref32 TSRMLS_CC));
++				RETURN_1_IF_NON_ZERO(igbinary_serialize32(igsd, (uint32_t)existing_id TSRMLS_CC));
++			}
++			return 0;
++		}
++
+ 		if (ce->serialize(z, &serialized_data, &serialized_len, (zend_serialize_data *)NULL TSRMLS_CC) == SUCCESS && !EG(exception)) {
++			if (igbinary_serialize_array_ref(igsd, z, true TSRMLS_CC) == 0) {
++				if (serialized_data) {
++					efree(serialized_data);
++				}
++				return 0;
++			}
+ 			if (igbinary_serialize_object_name(igsd, ce->name, ce->name_length TSRMLS_CC) != 0) {
+ 				if (serialized_data) {
+ 					efree(serialized_data);
+@@ -1342,6 +1377,10 @@
+ 		return r;
+ 	}
+ 
++	if (igbinary_serialize_array_ref(igsd, z, true TSRMLS_CC) == 0) {
++		return r;
++	}
++
+ 	/* serialize class name */
+ 	PHP_SET_CLASS_ATTRIBUTES(z);
+ 	if (igbinary_serialize_object_name(igsd, class_name, name_len TSRMLS_CC) != 0) {
+@@ -1407,7 +1446,7 @@
+ 			case IS_BOOL:
+ 			case IS_DOUBLE:
+ 				/* Serialize a reference if zval already added */
+-				if (igbinary_serialize_array_ref(igsd, z, false TSRMLS_CC) == 0) {
++				if (!igsd->scalar && igbinary_serialize_array_ref(igsd, z, false TSRMLS_CC) == 0) {
+ 					return 0;
+ 				}
+ 				/* otherwise fall through */
+@@ -1453,6 +1492,7 @@
+ 	igsd->strings_capacity = 4;
+ 	igsd->string0_buf = empty_str;
+ 
++	igsd->depth = 0;
+ 	igsd->error = 0;
+ 	igsd->dtor_vars = NULL;
+ 	igsd->dtor_vars_count = 0;
+@@ -1495,7 +1535,17 @@
+ 	}
+ 
+ 	if (igsd->references) {
++		size_t i;
++		for (i = 0; i < igsd->references_count; i++) {
++			zval *ref_zv = (zval *)igsd->references[i];
++			if (ref_zv) {
++				zval_ptr_dtor(&ref_zv);
++			}
++		}
+ 		efree(igsd->references);
++		igsd->references = NULL;
++		igsd->references_count = 0;
++		igsd->references_capacity = 0;
+ 	}
+ 
+ 	smart_str_free(&igsd->string0_buf);
+@@ -1655,6 +1705,10 @@
+ 
+ 		*ret = (long)(t == igbinary_type_long64n ? -1 : 1) * tmp64;
+ #elif SIZEOF_LONG == 4
++		if (igsd->buffer_size - igsd->buffer_offset < 8) {
++			zend_error(E_WARNING, "igbinary_unserialize_long: end-of-data");
++			return 1;
++		}
+ 		/* can't put 64bit long into 32bit one, placeholder zero */
+ 		*ret = 0;
+ 		igbinary_unserialize64(igsd TSRMLS_CC);
+@@ -1862,6 +1916,7 @@
+ 		}
+ 
+ 		igsd->references[igsd->references_count++] = (void *)*z;
++		Z_ADDREF_P(*z);
+ 	}
+ 
+ 	/* empty array */
+@@ -2030,7 +2085,7 @@
+ 		return 1;
+ 	}
+ 
+-	if (igsd->buffer_offset + n > igsd->buffer_size) {
++	if (n > igsd->buffer_size - igsd->buffer_offset) {
+ 		zend_error(E_WARNING, "igbinary_unserialize_object_ser: end-of-data");
+ 		return 1;
+ 	}
+@@ -2069,6 +2124,7 @@
+ 	size_t name_len = 0;
+ 
+ 	int r;
++	size_t ref_idx;
+ 
+ 	bool incomplete_class = false;
+ 	bool is_from_serialized_data = false;
+@@ -2141,11 +2197,12 @@
+ 		return 1;
+ 	}
+ 
+-	if (object_init_ex(*z, ce) == FAILURE) {
++	if (igsd->buffer_offset + 1 > igsd->buffer_size) {
++		zend_error(E_WARNING, "igbinary_unserialize_long: end-of-data");
+ 		return 1;
+ 	}
+ 
+-	/* reference */
++	/* reference slot reserved before inner dispatch so object_ser keeps indices aligned */
+ 	if (igsd->references_count + 1 >= igsd->references_capacity) {
+ 		while (igsd->references_count + 1 >= igsd->references_capacity) {
+ 			igsd->references_capacity *= 2;
+@@ -2155,23 +2212,23 @@
+ 		if (igsd->references == NULL)
+ 			return 1;
+ 	}
+-
+-	igsd->references[igsd->references_count++] = (void *)*z;
+-
+-	/* store incomplete class name */
+-	if (incomplete_class) {
+-		php_store_class_name(*z, name, name_len);
+-	}
++	ref_idx = igsd->references_count++;
++	igsd->references[ref_idx] = NULL;
+ 
+-	if (igsd->buffer_offset + 1 > igsd->buffer_size) {
+-		zend_error(E_WARNING, "igbinary_unserialize_long: end-of-data");
+-		return 1;
+-	}
+ 	t = (enum igbinary_type)igbinary_unserialize8(igsd TSRMLS_CC);
+ 	switch (t) {
+ 		case igbinary_type_array8:
+ 		case igbinary_type_array16:
+ 		case igbinary_type_array32:
++			if (object_init_ex(*z, ce) == FAILURE) {
++				return 1;
++			}
++			igsd->references[ref_idx] = (void *)*z;
++			Z_ADDREF_P(*z);
++			/* store incomplete class name */
++			if (incomplete_class) {
++				php_store_class_name(*z, name, name_len);
++			}
+ 			r = igbinary_unserialize_array(igsd, t, z, 1 TSRMLS_CC);
+ 			break;
+ 		case igbinary_type_object_ser8:
+@@ -2179,6 +2236,10 @@
+ 		case igbinary_type_object_ser32:
+ 			is_from_serialized_data = true;
+ 			r = igbinary_unserialize_object_ser(igsd, t, z, ce TSRMLS_CC);
++			if (!r && *z) {
++				igsd->references[ref_idx] = (void *)*z;
++				Z_ADDREF_P(*z);
++			}
+ 			break;
+ 		default:
+ 			zend_error(E_WARNING, "igbinary_unserialize_object: unknown object inner type '%02x', position %zu", t, igsd->buffer_offset);
+@@ -2234,11 +2295,18 @@
+ 		return 1;
+ 	}
+ 
+-	if (n >= igsd->references_count) {
++	if (n >= igsd->references_count || igsd->references[n] == NULL) {
+ 		zend_error(E_WARNING, "igbinary_unserialize_ref: invalid reference");
+ 		return 1;
+ 	}
+ 
++	if (t == igbinary_type_objref8 || t == igbinary_type_objref16 || t == igbinary_type_objref32) {
++		if (Z_TYPE_P((zval *)igsd->references[n]) != IS_OBJECT) {
++			zend_error(E_WARNING, "igbinary_unserialize_ref: objref does not point to an object");
++			return 1;
++		}
++	}
++
+ 	if (*z != NULL) {
+ 		zval_ptr_dtor(z);
+ 	}
+@@ -2247,7 +2315,9 @@
+ 	Z_ADDREF_PP(z);
+ 
+ 	if (t == igbinary_type_objref8 || t == igbinary_type_objref16 || t == igbinary_type_objref32) {
+-	Z_SET_ISREF_TO_PP(z, false);
++		if (!Z_ISREF_PP(z)) {
++			Z_SET_ISREF_TO_PP(z, false);
++		}
+ 	}
+ 
+ 	return 0;
+@@ -2255,7 +2325,23 @@
+ /* }}} */
+ /* {{{ igbinary_unserialize_zval */
+ /** Unserialize zval. */
++static int igbinary_unserialize_zval_inner(struct igbinary_unserialize_data *igsd, zval **z TSRMLS_DC);
++
+ static int igbinary_unserialize_zval(struct igbinary_unserialize_data *igsd, zval **z TSRMLS_DC) {
++	int ret;
++
++	if (igsd->depth >= 1024) {
++		zend_error(E_WARNING, "igbinary_unserialize_zval: maximum recursion depth exceeded");
++		return 1;
++	}
++
++	igsd->depth++;
++	ret = igbinary_unserialize_zval_inner(igsd, z TSRMLS_CC);
++	igsd->depth--;
++	return ret;
++}
++
++static int igbinary_unserialize_zval_inner(struct igbinary_unserialize_data *igsd, zval **z TSRMLS_DC) {
+ 	enum igbinary_type t;
+ 
+ 	long tmp_long;
+@@ -2304,6 +2390,7 @@
+ 						}
+ 
+ 					igsd->references[igsd->references_count++] = (void *)*z;
++					Z_ADDREF_P(*z);
+ 				}
+ 			}
+ 			Z_SET_ISREF_TO_PP(z, true);

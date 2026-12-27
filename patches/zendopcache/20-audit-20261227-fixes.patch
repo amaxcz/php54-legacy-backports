@@ -1,0 +1,133 @@
+Description: Fix P1-7 opcache_compile_file pollution and H3 bounds guard
+ - P1-7: Pass load_script into compile_and_cache_file() so early bailouts
+   (blacklist, timestamp, file_update_protection, max_file_size, stream filter)
+   do not compile into live CG(function_table)/CG(class_table) when called from
+   opcache_compile_file(); return FAILURE when !from_shared_memory.
+ - H3: Guard GET_AVAILABLE_T() against i >= T and check !valid_T[currT] in the
+   ZEND_ASSIGN_DIM + ZEND_OP_DATA block in optimize_temp_vars_5.c.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/ZendAccelerator.c
++++ b/ZendAccelerator.c
+@@ -1528,7 +1528,7 @@
+ 	}
+ }
+ 
+-static zend_persistent_script *compile_and_cache_file(zend_file_handle *file_handle, int type, char *key, unsigned int key_length, zend_op_array **op_array_p, int *from_shared_memory TSRMLS_DC)
++static zend_persistent_script *compile_and_cache_file(zend_file_handle *file_handle, int type, char *key, unsigned int key_length, zend_op_array **op_array_p, int *from_shared_memory, int load_script TSRMLS_DC)
+ {
+ 	zend_persistent_script *new_persistent_script;
+ 	zend_op_array *orig_active_op_array;
+@@ -1576,7 +1576,7 @@
+ 	/* check blacklist right after ensuring that file was opened */
+ 	if (file_handle->opened_path && zend_accel_blacklist_is_blacklisted(&accel_blacklist, file_handle->opened_path)) {
+ 		ZCSG(blacklist_misses)++;
+-		*op_array_p = accelerator_orig_compile_file(file_handle, type TSRMLS_CC);
++		*op_array_p = load_script ? accelerator_orig_compile_file(file_handle, type TSRMLS_CC) : NULL;
+ 		return NULL;
+ 	}
+ 
+@@ -1594,7 +1594,7 @@
+ 		 *  we won't cache it
+ 		 */
+ 		if (timestamp == 0) {
+-			*op_array_p = accelerator_orig_compile_file(file_handle, type TSRMLS_CC);
++			*op_array_p = load_script ? accelerator_orig_compile_file(file_handle, type TSRMLS_CC) : NULL;
+ 			return NULL;
+ 		}
+ 
+@@ -1602,19 +1602,19 @@
+ 		if (ZCG(accel_directives).file_update_protection &&
+ 		    (timestamp > ZCG(request_time) ||
+ 		     (timestamp > 0 && (unsigned long)(ZCG(request_time) - timestamp) < (unsigned long)ZCG(accel_directives).file_update_protection))) {
+-			*op_array_p = accelerator_orig_compile_file(file_handle, type TSRMLS_CC);
++			*op_array_p = load_script ? accelerator_orig_compile_file(file_handle, type TSRMLS_CC) : NULL;
+ 			return NULL;
+ 		}
+ 
+ 		if (ZCG(accel_directives).max_file_size > 0 && size > (size_t)ZCG(accel_directives).max_file_size) {
+ 			ZCSG(blacklist_misses)++;
+-			*op_array_p = accelerator_orig_compile_file(file_handle, type TSRMLS_CC);
++			*op_array_p = load_script ? accelerator_orig_compile_file(file_handle, type TSRMLS_CC) : NULL;
+ 			return NULL;
+ 		}
+ 	}
+ 
+ 	if (CG(function_table) == &ZCG(function_table)) {
+-		*op_array_p = accelerator_orig_compile_file(file_handle, type TSRMLS_CC);
++		*op_array_p = load_script ? accelerator_orig_compile_file(file_handle, type TSRMLS_CC) : NULL;
+ 		return NULL;
+ 	}
+ 	if (file_handle->type == ZEND_HANDLE_STREAM) {
+@@ -1622,7 +1622,7 @@
+ 		if (stream && (stream->readfilters.head != NULL ||
+ 		    (stream->wrapper && stream->wrapper != &php_plain_files_wrapper &&
+ 		     strncmp(file_handle->filename, "phar://", sizeof("phar://") - 1) != 0))) {
+-			*op_array_p = accelerator_orig_compile_file(file_handle, type TSRMLS_CC);
++			*op_array_p = load_script ? accelerator_orig_compile_file(file_handle, type TSRMLS_CC) : NULL;
+ 			return NULL;
+ 		}
+ 	}
+@@ -1997,7 +1997,7 @@
+ 				check_path = estrdup(file_handle->opened_path);
+ 				had_included = zend_hash_exists(&EG(included_files), check_path, strlen(check_path) + 1);
+ 			}
+-			persistent_script = compile_and_cache_file(file_handle, type, key, key_length, &op_array, &from_shared_memory TSRMLS_CC);
++			persistent_script = compile_and_cache_file(file_handle, type, key, key_length, &op_array, &from_shared_memory, load_script TSRMLS_CC);
+ 			if (!load_script && !had_included) {
+ 				const char *rm_path = file_handle->opened_path ? file_handle->opened_path : check_path;
+ 				if (rm_path) {
+@@ -2108,7 +2108,7 @@
+ 			destroy_op_array(&persistent_script->main_op_array TSRMLS_CC);
+ 			free_persistent_script(persistent_script, 1);
+ 		}
+-		return SUCCESS;
++		return from_shared_memory ? SUCCESS : FAILURE;
+ 	}
+ 
+     /* Fetch jit auto globals used in the script before execution */
+--- a/Optimizer/optimize_temp_vars_5.c
++++ b/Optimizer/optimize_temp_vars_5.c
+@@ -65,6 +65,9 @@
+ 			break;				\
+ 		}						\
+ 	}							\
++	if (i >= T) {				\
++		goto cleanup_abort;		\
++	}							\
+ 	taken_T[i] = 1;				\
+ 	if (i > max) {				\
+ 		max = i;				\
+@@ -169,11 +172,13 @@
+ 		    (opline + 1)->opcode == ZEND_OP_DATA &&
+ 		    ZEND_OP2_TYPE(opline + 1) & (IS_VAR | IS_TMP_VAR)) {
+ 			currT = VAR_NUM(ZEND_OP2(opline + 1).var);
+-			GET_AVAILABLE_T();
+-			map_T[currT] = i;
+-			valid_T[currT] = 1;
+-			ZEND_OP2(opline + 1).var = NUM_VAR(i);
+-			var_to_free = i;
++			if (!valid_T[currT]) {
++				GET_AVAILABLE_T();
++				map_T[currT] = i;
++				valid_T[currT] = 1;
++				var_to_free = i;
++			}
++			ZEND_OP2(opline + 1).var = NUM_VAR(map_T[currT]);
+ 		}
+ 
+ #if ZEND_EXTENSION_API_NO < PHP_5_3_X_API_NO
+@@ -213,9 +218,10 @@
+ 		opline--;
+ 	}
+ 
++	op_array->T = max + 1;
++cleanup_abort:
+ 	efree(taken_T);
+ 	efree(start_of_T);
+ 	efree(valid_T);
+ 	efree(map_T);
+-	op_array->T = max + 1;
+ }

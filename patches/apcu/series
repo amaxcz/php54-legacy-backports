@@ -3,3 +3,4 @@
 03-bd-alloc-alignment.patch
 04-tsan-races.patch
 05-audit-deadlock-and-bin-fixes.patch
+06-audit-20261227-fixes.patch

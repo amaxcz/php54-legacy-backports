@@ -1,0 +1,179 @@
+Description: Fix 5 confirmed SAPI/core audit defects in PHP 5.4.45
+ - P1-8: Fix FCGI_HASH_FUNC threshold from 3 to 4 (and unsigned char cast) so
+   3-byte FastCGI variable names do not read past key end.
+ - P2-1: Skip interrupted subrequest includes cleanly, add deferred output
+   filter only once, and fall back to default handler when deferred returns
+   DECLINED in sapi/apache2handler/sapi_apache2.c.
+ - P2-2: Require _SERVER IS_ARRAY and HTTP_USER_AGENT IS_STRING in
+   get_browser() (ext/standard/browscap.c).
+ - P2-3: Fix content_type_len-1 OOB read, check realloc overflow/NULL and
+   NUL-terminate post_data, and free post_data in request_dtor in
+   sapi/apache2filter/sapi_apache2.c.
+ - P2-5: Fix select() >= 0 precedence bug in FPM fastcgi.c, NUL-init php_self
+   and check malloc NULL in sapi/fpm/fpm/fpm_main.c.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/cgi/fastcgi.h
++++ b/sapi/cgi/fastcgi.h
+@@ -31,11 +31,11 @@
+  */
+ 
+ #define FCGI_HASH_FUNC(var, var_len) \
+-	(UNEXPECTED(var_len < 3) ? var_len : \
+-		(((unsigned int)var[3]) << 2) + \
+-		(((unsigned int)var[var_len-2]) << 4) + \
+-		(((unsigned int)var[var_len-1]) << 2) + \
+-		var_len)
++	(UNEXPECTED((var_len) < 4) ? (var_len) : \
++		(((unsigned int)(unsigned char)(var)[3]) << 2) + \
++		(((unsigned int)(unsigned char)(var)[(var_len)-2]) << 4) + \
++		(((unsigned int)(unsigned char)(var)[(var_len)-1]) << 2) + \
++		(var_len))
+ 
+ #define FCGI_GETENV(request, name) \
+ 	fcgi_quick_getenv(request, name, sizeof(name)-1, FCGI_HASH_FUNC(name, sizeof(name)-1))
+--- a/sapi/apache2handler/sapi_apache2.c
++++ b/sapi/apache2handler/sapi_apache2.c
+@@ -662,16 +662,16 @@
+ 
+ static int php_apache_defer_request(request_rec *r, php_struct *ctx)
+ {
+-	ap_filter_t *filter;
++	ap_filter_t *filter = NULL;
+ 
+ 	if (r->pool != ctx->request->pool || !r->prev) {
+ 		ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
+ 			"Nested PHP request cannot run inside the active PHP request");
+ 		return HTTP_INTERNAL_SERVER_ERROR;
+ 	}
+-	filter = ap_add_output_filter_handle(
+-		php_deferred_request_filter_handle, ctx, r, r->connection);
+-	if (!ctx->deferred_request) {
++	if (!ctx->deferred_request) {
++		filter = ap_add_output_filter_handle(
++			php_deferred_request_filter_handle, ctx, r, r->connection);
+ 		ctx->deferred_request = r;
+ 		ctx->deferred_handler = r->handler;
+ 		ctx->deferred_filter = filter;
+@@ -703,6 +703,9 @@
+ 					|| !(r->finfo.protection & APR_UEXECUTE))) {
+ 			return DECLINED;
+ 		}
++		if (php_apache_is_include(r, ctx) && php_apache_request_interrupted(ctx)) {
++			return OK;
++		}
+ 		if (php_apache_request_interrupted(ctx)
+ 				|| ctx->state == PHP_APACHE_STARTING || !EG(active)
+ 				|| !php_apache_is_include(r, ctx)) {
+@@ -865,6 +868,10 @@
+ 			/* Filters are already inserted and initialized on this request. */
+ 			deferred->handler = ctx->deferred_handler;
+ 			status = ap_run_handler(deferred);
++			if (status == DECLINED) {
++				deferred->handler = NULL;
++				status = ap_run_handler(deferred);
++			}
+ 			deferred->handler = handler;
+ 			if (status == OK || status == DONE) {
+ 				ap_finalize_request_protocol(deferred);
+--- a/ext/standard/browscap.c
++++ b/ext/standard/browscap.c
+@@ -499,7 +499,9 @@
+ 	if (agent_name == NULL) {
+ 		zend_is_auto_global("_SERVER", sizeof("_SERVER") - 1 TSRMLS_CC);
+ 		if (!PG(http_globals)[TRACK_VARS_SERVER] ||
+-			zend_hash_find(HASH_OF(PG(http_globals)[TRACK_VARS_SERVER]), "HTTP_USER_AGENT", sizeof("HTTP_USER_AGENT"), (void **) &http_user_agent) == FAILURE
++			Z_TYPE_P(PG(http_globals)[TRACK_VARS_SERVER]) != IS_ARRAY ||
++			zend_hash_find(Z_ARRVAL_P(PG(http_globals)[TRACK_VARS_SERVER]), "HTTP_USER_AGENT", sizeof("HTTP_USER_AGENT"), (void **) &http_user_agent) == FAILURE ||
++			Z_TYPE_PP(http_user_agent) != IS_STRING
+ 		) {
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "HTTP_USER_AGENT variable is not set, cannot determine user agent name");
+ 			RETURN_FALSE;
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -1,3 +1,7 @@
++#include <limits.h>
++#ifdef HAVE_STDINT_H
++#include <stdint.h>
++#endif
+ /*
+    +----------------------------------------------------------------------+
+    | PHP Version 5                                                        |
+@@ -386,10 +390,19 @@
+ 	for (b = APR_BRIGADE_FIRST(bb); b != APR_BRIGADE_SENTINEL(bb); b = APR_BUCKET_NEXT(b)) {
+ 		apr_bucket_read(b, &str, &n, APR_NONBLOCK_READ);
+ 		if (n > 0) {
++			char *new_post_data;
++			if (n > SIZE_MAX - 1 - (size_t)ctx->post_len || (size_t)ctx->post_len + n >= (size_t)INT_MAX) {
++				return HTTP_REQUEST_ENTITY_TOO_LARGE;
++			}
+ 			old_index = ctx->post_len;
+-			ctx->post_len += n;
+-			ctx->post_data = realloc(ctx->post_data, ctx->post_len + 1);
++			new_post_data = realloc(ctx->post_data, (size_t)old_index + n + 1);
++			if (!new_post_data) {
++				return HTTP_INTERNAL_SERVER_ERROR;
++			}
++			ctx->post_data = new_post_data;
++			ctx->post_len = old_index + (long)n;
+ 			memcpy(ctx->post_data + old_index, str, n);
++			ctx->post_data[ctx->post_len] = '\0';
+ 		}
+ 	}
+ 	return APR_SUCCESS;
+@@ -453,6 +466,13 @@
+ 	}
+ 	if (SG(request_info).path_translated) {
+ 		free(SG(request_info).path_translated);
++	}
++	if (SG(server_context)) {
++		php_struct *ctx = SG(server_context);
++		if (ctx->post_data) {
++			free(ctx->post_data);
++			ctx->post_data = NULL;
++		}
+ 	}
+ 	
+ 	apr_brigade_destroy(pbb->bb);
+@@ -666,7 +686,7 @@
+ {
+ 	int content_type_len = strlen("application/x-httpd-php");
+ 
+-	if (r->content_type && !strncmp(r->content_type, "application/x-httpd-php", content_type_len-1)) {
++	if (r->content_type && !strncmp(r->content_type, "application/x-httpd-php", content_type_len)) {
+ 		if (r->content_type[content_type_len] == '\0' || !strncmp(r->content_type+content_type_len, "-source", sizeof("-source"))) { 
+ 			php_add_filter(r, r->output_filters);
+ 			php_add_filter(r, r->input_filters);
+--- a/sapi/fpm/fpm/fastcgi.c
++++ b/sapi/fpm/fpm/fastcgi.c
+@@ -887,7 +887,7 @@
+ 						FD_SET(req->fd, &set);
+ 						do {
+ 							errno = 0;
+-							ret = select(req->fd + 1, &set, NULL, NULL, &tv) >= 0;
++							ret = select(req->fd + 1, &set, NULL, NULL, &tv);
+ 						} while (ret < 0 && errno == EINTR);
+ 						if (ret > 0 && FD_ISSET(req->fd, &set)) {
+ 							break;
+--- a/sapi/fpm/fpm/fpm_main.c
++++ b/sapi/fpm/fpm/fpm_main.c
+@@ -635,6 +635,7 @@
+ 
+ 		php_self_len = script_name_len + path_info_len;
+ 		php_self = emalloc(php_self_len + 1);
++		php_self[0] = '\0';
+ 
+ 		/* Concat script_name and path_info into php_self */
+ 		if (script_name) {
+@@ -675,6 +676,9 @@
+ 	 */
+ 	if (CGIG(fcgi_logging) && request && message && len > 0) {
+ 		char *buf = malloc(len + 2);
++		if (!buf) {
++			return;
++		}
+ 		memcpy(buf, message, len);
+ 		memcpy(buf + len, "\n", sizeof("\n"));
+ 		fcgi_write(request, FCGI_STDERR, buf, len+1);
