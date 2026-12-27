@@ -573,6 +573,11 @@ jobs:
               sed -i 's/(\$i++ < 30)/($i++ < 300)/; s/usleep(10000);/usleep(50000);/' \
                 "$PWD/build/pecl/zendopcache-7.0.5/tests/php_cli_server.inc"
             fi
+            # APCu server_test.inc waits only 1.0s (10 * 100ms), too short under Valgrind.
+            if [ -f "$PWD/build/pecl/apcu-4.0.11/tests/server_test.inc" ]; then
+              sed -i 's/(\$i++ < 10)/($i++ < 150)/' \
+                "$PWD/build/pecl/apcu-4.0.11/tests/server_test.inc"
+            fi
             run_vg_suite opcache "$PWD/build/pecl/zendopcache-7.0.5" "-d zend_extension=$MOD_DIR/opcache.so -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.protect_memory=1"
             run_vg_suite apcu "$PWD/build/pecl/apcu-4.0.11" "-d zend_extension=$MOD_DIR/opcache.so -d opcache.enable_cli=1 -d extension=$MOD_DIR/apcu.so -d apc.enabled=1 -d apc.enable_cli=1"
             run_vg_suite igbinary "$PWD/build/pecl/igbinary-2.0.8" "-d zend_extension=$MOD_DIR/opcache.so -d opcache.enable_cli=1 -d extension=$MOD_DIR/igbinary.so"
