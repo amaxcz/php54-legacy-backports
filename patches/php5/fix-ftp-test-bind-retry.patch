@@ -1,16 +1,32 @@
-Description: Avoid leaking transient FTP test bind failures
+Description: Avoid transient port collisions in the FTP test server
+ The FTP test server selected a control port randomly from a shared range and
+ retried a fixed number of times. Parallel tests or sockets left in TIME_WAIT
+ could occupy each candidate, making an otherwise healthy test fail. Bind to
+ port zero and read back the port assigned by the operating system instead.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
 
 --- a/ext/ftp/tests/server.inc
 +++ b/ext/ftp/tests/server.inc
-@@ -7,7 +7,7 @@
- for ($i=0; $i<10 && !$socket; ++$i) {
- 	$port = rand(50000, 65535);
- 	
+@@ -1,13 +1,15 @@
+ <?php
+ 
+-$socket = null;
+ $errno = 0;
+ $context = stream_context_create(array('ssl' => array('local_cert' => dirname(__FILE__).'/cert.pem', 'passphrase' => 'pass')));
+ 
+-for ($i=0; $i<10 && !$socket; ++$i) {
+-	$port = rand(50000, 65535);
+-	
 -	$socket = stream_socket_server("tcp://127.0.0.1:$port", $errno, $errstr, STREAM_SERVER_BIND|STREAM_SERVER_LISTEN, $context);
-+	$socket = @stream_socket_server("tcp://127.0.0.1:$port", $errno, $errstr, STREAM_SERVER_BIND|STREAM_SERVER_LISTEN, $context);
++/* Let the OS choose an unused port instead of racing other test servers. */
++$socket = @stream_socket_server("tcp://127.0.0.1:0", $errno, $errstr, STREAM_SERVER_BIND|STREAM_SERVER_LISTEN, $context);
++if ($socket) {
++	$address = stream_socket_get_name($socket, FALSE);
++	$port = (int)substr($address, strrpos($address, ':') + 1);
++} else {
++	$port = 0;
  }
  //set anther random port that is not the same as $port
  do{
