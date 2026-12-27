@@ -174,3 +174,4 @@ audit-20261227b-ext-soap-wddx-phar-misc.patch
 static-analysis-20261227-core-sapi.patch
 static-analysis-20261227-ext.patch
 static-analysis-20261227-deadstores-audit.patch
+fix-phar-makefile-parallel-race.patch
