@@ -116,52 +116,54 @@ env:
     sapi/cli/tests
 
 jobs:
+  plan-matrix:
+    name: Plan sanitizer matrix
+    runs-on: ubuntu-24.04
+    outputs:
+      sanitizers_matrix: ${{ steps.plan.outputs.sanitizers_matrix }}
+      deep_checks_matrix: ${{ steps.plan.outputs.deep_checks_matrix }}
+    steps:
+      - id: plan
+        env:
+          SAN_LANE: ${{ inputs.sanitizer_lane }}
+          DEEP_LANE: ${{ inputs.deep_check_lane }}
+        run: |
+          python3 - <<'EOF'
+          import json, os
+
+          san_all = [
+              {"id": "gcc-asan-ubsan", "name": "gcc-asan-ubsan", "cc": "gcc", "opt": "-O1", "san_flags": "-fsanitize=address,undefined", "extra_configure": "", "build_embed": "0", "extra_make_args": "", "check_mode": "asan"},
+              {"id": "clang-asan-ubsan", "name": "clang-asan-ubsan", "cc": "clang", "opt": "-O1", "san_flags": "-fsanitize=address,undefined -fno-sanitize=function", "extra_configure": "", "build_embed": "0", "extra_make_args": "", "check_mode": "asan"},
+              {"id": "clang-tsan-zts", "name": "clang-tsan-zts", "cc": "clang", "opt": "-O1", "san_flags": "-fsanitize=thread", "extra_configure": "--enable-maintainer-zts", "build_embed": "1", "extra_make_args": "EXTRA_CFLAGS=-fsanitize=thread EXTRA_LDFLAGS=-fsanitize=thread", "check_mode": "tsan"},
+          ]
+          deep_all = [
+              {"id": "gcc-o0-asan-ubsan", "name": "gcc-o0-asan-ubsan", "opt": "-O0", "san_flags": "-fsanitize=address,undefined", "mode": "asan"},
+              {"id": "gcc-o2-asan-ubsan", "name": "gcc-o2-asan-ubsan", "opt": "-O2", "san_flags": "-fsanitize=address,undefined", "mode": "asan"},
+              {"id": "gcc-o0-valgrind", "name": "gcc-o0-valgrind", "opt": "-O0", "san_flags": "", "mode": "valgrind"},
+          ]
+
+          san_lane = os.environ.get("SAN_LANE") or "all"
+          deep_lane = os.environ.get("DEEP_LANE") or "all"
+
+          san_sel = san_all if san_lane == "all" else [x for x in san_all if x["id"] == san_lane]
+          deep_sel = deep_all if deep_lane == "all" else [x for x in deep_all if x["id"] == deep_lane]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write("sanitizers_matrix=" + json.dumps(san_sel) + "\n")
+              f.write("deep_checks_matrix=" + json.dumps(deep_sel) + "\n")
+          EOF
+
   sanitizers:
     name: sanitizers (${{ matrix.name }})
-    if: inputs.sanitizer_lane != 'none'
+    needs: plan-matrix
+    if: inputs.sanitizer_lane != 'none' && needs.plan-matrix.outputs.sanitizers_matrix != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - id: gcc-asan-ubsan
-            name: gcc-asan-ubsan
-            cc: gcc
-            opt: -O1
-            san_flags: -fsanitize=address,undefined
-            extra_configure: ""
-            build_embed: "0"
-            extra_make_args: ""
-            check_mode: asan
-          - id: clang-asan-ubsan
-            name: clang-asan-ubsan
-            cc: clang
-            opt: -O1
-            # PHP 5.4 uses generic C89 callback pointers (e.g. dtor_func_t = void(*)(void*),
-            # compare_func_t) invoked with concrete pointer types like _zval_ptr_dtor(zval**).
-            # Clang 18's -fsanitize=function flags every HashTable call as a type-hash mismatch
-            # (125+ MB stderr noise and false PHPT failures) despite identical x86-64 SysV ABI.
-            # Keep all real UBSan checks (overflow, alignment, shift, nonnull, bounds) enabled.
-            san_flags: -fsanitize=address,undefined -fno-sanitize=function
-            extra_configure: ""
-            build_embed: "0"
-            extra_make_args: ""
-            check_mode: asan
-          - id: clang-tsan-zts
-            name: clang-tsan-zts
-            cc: clang
-            opt: -O1
-            san_flags: -fsanitize=thread
-            extra_configure: --enable-maintainer-zts
-            build_embed: "1"
-            extra_make_args: EXTRA_CFLAGS=-fsanitize=thread EXTRA_LDFLAGS=-fsanitize=thread
-            check_mode: tsan
+        include: ${{ fromJSON(needs.plan-matrix.outputs.sanitizers_matrix) }}
     steps:
-      - name: Skip unselected sanitizer lane
-        if: inputs.sanitizer_lane != 'all' && inputs.sanitizer_lane != '' && inputs.sanitizer_lane != matrix.id
-        run: echo "Skipping ${{ matrix.id }} (sanitizer_lane=${{ inputs.sanitizer_lane }})"
-
       - name: Cache APT archives
         if: inputs.sanitizer_lane == 'all' || inputs.sanitizer_lane == '' || inputs.sanitizer_lane == matrix.id
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -391,34 +393,16 @@ jobs:
           if-no-files-found: warn
 
   deep-checks:
-    name: Deep checks (Valgrind / ASan O0)
-    if: inputs.deep_checks == true
+    name: Deep checks (${{ matrix.name }})
+    needs: plan-matrix
+    if: inputs.deep_checks == true && needs.plan-matrix.outputs.deep_checks_matrix != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - id: gcc-o0-asan-ubsan
-            name: gcc-o0-asan-ubsan
-            opt: -O0
-            san_flags: -fsanitize=address,undefined
-            mode: asan
-          - id: gcc-o2-asan-ubsan
-            name: gcc-o2-asan-ubsan
-            opt: -O2
-            san_flags: -fsanitize=address,undefined
-            mode: asan
-          - id: gcc-o0-valgrind
-            name: gcc-o0-valgrind
-            opt: -O0
-            san_flags: ""
-            mode: valgrind
+        include: ${{ fromJSON(needs.plan-matrix.outputs.deep_checks_matrix) }}
     steps:
-      - name: Skip unselected deep-check lane
-        if: inputs.deep_check_lane != 'all' && inputs.deep_check_lane != '' && inputs.deep_check_lane != matrix.id
-        run: echo "Skipping ${{ matrix.id }} (deep_check_lane=${{ inputs.deep_check_lane }})"
-
       - name: Cache APT archives
         if: inputs.deep_check_lane == 'all' || inputs.deep_check_lane == '' || inputs.deep_check_lane == matrix.id
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
