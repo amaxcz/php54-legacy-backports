@@ -247,7 +247,7 @@ Last-Update: 2026-12-27
 -				ep->key.str = apc_pmemcpy(sp->key.str, sp->key.len, ctxt.pool TSRMLS_CC);
 -				ep->key.len = sp->key.len;
 +        size += header_size + 1;  /* +1 for null termination */
-+        bd = emalloc(size);
++        bd = ecalloc(1, size);
 +        if (header_size > sizeof(apc_bd_t)) {
 +            memset((unsigned char *)bd + sizeof(apc_bd_t), 0, header_size - sizeof(apc_bd_t));
 +        }

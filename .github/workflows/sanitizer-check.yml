@@ -558,9 +558,9 @@ jobs:
               (
                 cd "$dir"
                 NO_INTERACTION=1 REPORT_EXIT_STATUS=0 TEST_PHP_EXECUTABLE="$PHP_BIN" \
-                  TEST_PHP_ARGS="-n $ini_args" \
+                  TEST_PHP_ARGS="-n -d session.save_path=/tmp $ini_args" \
                   USE_ZEND_ALLOC=0 ZEND_DONT_UNLOAD_MODULES=1 \
-                  "$PHP_BIN" -n $ini_args run-tests.php -q -m --show-diff tests || true
+                  "$PHP_BIN" -n -d session.save_path=/tmp $ini_args run-tests.php -q -m --show-diff tests || true
                 find tests -name '*.mem' -type f | sort | while read -r mf; do
                   echo "--- $mf ---"
                   cat "$mf"
