@@ -1,4 +1,4 @@
-Description: Fix 5 confirmed SAPI/core audit defects in PHP 5.4.45
+Description: Fix 5 confirmed SAPI/core audit defects + H2 input_filter guards in PHP 5.4.45
  - P1-8: Fix FCGI_HASH_FUNC threshold from 3 to 4 (and unsigned char cast) so
    3-byte FastCGI variable names do not read past key end.
  - P2-1: Skip interrupted subrequest includes cleanly, add deferred output
@@ -11,6 +11,8 @@ Description: Fix 5 confirmed SAPI/core audit defects in PHP 5.4.45
    sapi/apache2filter/sapi_apache2.c.
  - P2-5: Fix select() >= 0 precedence bug in FPM fastcgi.c, NUL-init php_self
    and check malloc NULL in sapi/fpm/fpm/fpm_main.c.
+ - H2: Pass local char* copies instead of &ctx->r->uri and request->env slot
+   directly into sapi_module.input_filter() in apache2handler and FPM.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
@@ -36,7 +38,21 @@ Last-Update: 2026-12-27
  	fcgi_quick_getenv(request, name, sizeof(name)-1, FCGI_HASH_FUNC(name, sizeof(name)-1))
 --- a/sapi/apache2handler/sapi_apache2.c
 +++ b/sapi/apache2handler/sapi_apache2.c
-@@ -662,16 +662,16 @@
+@@ -352,8 +352,11 @@
+ 		}
+ 	APR_ARRAY_FOREACH_CLOSE()
+ 
+-	if (sapi_module.input_filter(PARSE_SERVER, "PHP_SELF", &ctx->r->uri, strlen(ctx->r->uri), &new_val_len TSRMLS_CC)) {
+-		php_register_variable_safe("PHP_SELF", ctx->r->uri, new_val_len, track_vars_array TSRMLS_CC);
++	{
++		char *uri = ctx->r->uri;
++		if (sapi_module.input_filter(PARSE_SERVER, "PHP_SELF", &uri, strlen(uri), &new_val_len TSRMLS_CC)) {
++			php_register_variable_safe("PHP_SELF", uri, new_val_len, track_vars_array TSRMLS_CC);
++		}
+ 	}
+ }
+ 
+@@ -662,16 +665,16 @@
  
  static int php_apache_defer_request(request_rec *r, php_struct *ctx)
  {
@@ -57,17 +73,17 @@ Last-Update: 2026-12-27
  		ctx->deferred_request = r;
  		ctx->deferred_handler = r->handler;
  		ctx->deferred_filter = filter;
-@@ -703,6 +703,9 @@
+@@ -702,6 +705,9 @@
+ 				&& (!AP2(xbithack) || !r->handler || strcmp(r->handler, "text/html")
  					|| !(r->finfo.protection & APR_UEXECUTE))) {
  			return DECLINED;
- 		}
++		}
 +		if (php_apache_is_include(r, ctx) && php_apache_request_interrupted(ctx)) {
 +			return OK;
-+		}
+ 		}
  		if (php_apache_request_interrupted(ctx)
  				|| ctx->state == PHP_APACHE_STARTING || !EG(active)
- 				|| !php_apache_is_include(r, ctx)) {
-@@ -865,6 +868,10 @@
+@@ -865,6 +871,10 @@
  			/* Filters are already inserted and initialized on this request. */
  			deferred->handler = ctx->deferred_handler;
  			status = ap_run_handler(deferred);
@@ -159,7 +175,21 @@ Last-Update: 2026-12-27
  							break;
 --- a/sapi/fpm/fpm/fpm_main.c
 +++ b/sapi/fpm/fpm/fpm_main.c
-@@ -635,6 +635,7 @@
+@@ -611,8 +611,11 @@
+ 	) {
+ 		unsigned int new_val_len;
+ 
+-		if (sapi_module.input_filter(filter_arg, var, val, strlen(*val), &new_val_len TSRMLS_CC)) {
+-			php_register_variable_safe(var, *val, new_val_len, array_ptr TSRMLS_CC);
++		{
++			char *tmp_val = *val;
++			if (sapi_module.input_filter(filter_arg, var, &tmp_val, strlen(tmp_val), &new_val_len TSRMLS_CC)) {
++				php_register_variable_safe(var, tmp_val, new_val_len, array_ptr TSRMLS_CC);
++			}
+ 		}
+ 	}
+ }
+@@ -635,6 +638,7 @@
  
  		php_self_len = script_name_len + path_info_len;
  		php_self = emalloc(php_self_len + 1);
@@ -167,7 +197,7 @@ Last-Update: 2026-12-27
  
  		/* Concat script_name and path_info into php_self */
  		if (script_name) {
-@@ -675,6 +676,9 @@
+@@ -675,6 +679,9 @@
  	 */
  	if (CGIG(fcgi_logging) && request && message && len > 0) {
  		char *buf = malloc(len + 2);
