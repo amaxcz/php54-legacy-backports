@@ -7,3 +7,4 @@
 07-audit-20261227b-fixes.patch
 08-static-analysis-fixes.patch
 09-fix-php-serializer-smart-str.patch
+10-preserve-cleanup-state-across-bailout.patch

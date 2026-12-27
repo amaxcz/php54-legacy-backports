@@ -1,0 +1,43 @@
+Description: Preserve stream seek positions and guard memory stream writes
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/main/streams/cast.c
++++ b/main/streams/cast.c
+@@ -113,9 +113,11 @@
+ {
+ 	TSRMLS_FETCH();
+ 
+-	*position = php_stream_seek((php_stream *)cookie, (off_t)*position, whence);
+-
+-	if (*position == -1) {
++	if (php_stream_seek((php_stream *)cookie, (off_t)*position, whence) < 0) {
++		return -1;
++	}
++	*position = php_stream_tell((php_stream *)cookie);
++	if (*position < 0) {
+ 		return -1;
+ 	}
+ 	return 0;
+--- a/main/streams/memory.c
++++ b/main/streams/memory.c
+@@ -53,6 +53,9 @@
+ 	if (ms->mode & TEMP_STREAM_READONLY) {
+ 		return 0;
+ 	}
++	if (count > (size_t)-1 - ms->fpos) {
++		return 0;
++	}
+ 	if (ms->fpos + count > ms->fsize) {
+ 		char *tmp;
+ 
+@@ -62,7 +65,7 @@
+ 			tmp = erealloc(ms->data, ms->fpos + count);
+ 		}
+ 		if (!tmp) {
+-			count = ms->fsize - ms->fpos + 1;
++			count = ms->fpos < ms->fsize ? ms->fsize - ms->fpos : 0;
+ 		} else {
+ 			ms->data = tmp;
+ 			ms->fsize = ms->fpos + count;

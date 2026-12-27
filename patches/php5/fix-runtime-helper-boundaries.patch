@@ -1,0 +1,160 @@
+Description: Correct bounded runtime handling in embed SAPI, streams, and core helpers
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/embed/php_embed.c
++++ b/sapi/embed/php_embed.c
+@@ -71,6 +71,7 @@
+ 		ret = php_embed_single_write(ptr, remaining);
+ 		if (!ret) {
+ 			php_handle_aborted_connection();
++			return str_length - remaining;
+ 		}
+ 		ptr += ret;
+ 		remaining -= ret;
+@@ -186,6 +187,10 @@
+ #endif
+ 
+   php_embed_module.ini_entries = malloc(sizeof(HARDCODED_INI));
++  if (!php_embed_module.ini_entries) {
++	  sapi_shutdown();
++	  return FAILURE;
++  }
+   memcpy(php_embed_module.ini_entries, HARDCODED_INI, sizeof(HARDCODED_INI));
+ 
+   php_embed_module.additional_functions = additional_functions;
+@@ -195,6 +200,9 @@
+   }
+ 
+   if (php_embed_module.startup(&php_embed_module)==FAILURE) {
++	  free(php_embed_module.ini_entries);
++	  php_embed_module.ini_entries = NULL;
++	  sapi_shutdown();
+ 	  return FAILURE;
+   }
+  
+
+--- a/main/output.c
++++ b/main/output.c
+@@ -174,7 +174,7 @@
+ 
+ 	php_output_header(TSRMLS_C);
+ 
+-	OG(flags) ^= PHP_OUTPUT_ACTIVATED;
++	OG(flags) &= ~PHP_OUTPUT_ACTIVATED;
+ 	OG(active) = NULL;
+ 	OG(running) = NULL;
+ 
+
+--- a/main/snprintf.c
++++ b/main/snprintf.c
+@@ -953,7 +953,7 @@
+ 					}
+ 					s = ap_php_conv_p2(ui_num, 4, *fmt, &num_buf[NUM_BUF_SIZE], &s_len);
+ 					FIX_PRECISION(adjust_precision, precision, s, s_len);
+-					if (alternate_form && i_num != 0) {
++					if (alternate_form && ui_num != 0) {
+ 						*--s = *fmt;	/* 'x' or 'X' */
+ 						*--s = '0';
+ 						s_len += 2;
+
+--- a/main/streams/streams.c
++++ b/main/streams/streams.c
+@@ -1407,6 +1407,7 @@
+ 			do {
+ 				/* output functions return int, so pass in int max */
+ 				if (0 < (b = PHPWRITE(p, MIN(mapped - bcount, INT_MAX)))) {
++					p += b;
+ 					bcount += b;
+ 				}
+ 			} while (b > 0 && mapped > bcount);
+
+--- a/main/php_ticks.c
++++ b/main/php_ticks.c
+@@ -57,7 +57,7 @@
+ {
+ 	TSRMLS_FETCH();
+ 
+-	zend_llist_del_element(&PG(tick_functions), (void *)func,
++	zend_llist_del_element(&PG(tick_functions), (void *)&func,
+ 						   (int(*)(void*, void*))php_compare_tick_functions);
+ }
+ 
+
+--- a/main/rfc1867.c
++++ b/main/rfc1867.c
+@@ -352,7 +352,7 @@
+ 		}
+ 		/* return entire buffer as a partial line */
+ 		line[self->bufsize] = 0;
+-		self->buf_begin = ptr;
++		self->buf_begin = self->buffer;
+ 		self->bytes_in_buffer = 0;
+ 	}
+ 
+@@ -713,6 +713,7 @@
+ 	unsigned int llen = 0;
+ 	int upload_cnt = INI_INT("max_file_uploads");
+ 	int body_parts_cnt = INI_INT("max_multipart_body_parts");
++	int body_parts_limit;
+ 	const zend_encoding *internal_encoding = zend_multibyte_get_internal_encoding(TSRMLS_C);
+ 	php_rfc1867_getword_t getword;
+ 	php_rfc1867_getword_conf_t getword_conf;
+@@ -737,7 +738,7 @@
+ 	if (body_parts_cnt < 0) {
+ 		body_parts_cnt = PG(max_input_vars) + upload_cnt;
+ 	}
+-	int body_parts_limit = body_parts_cnt;
++	body_parts_limit = body_parts_cnt;
+ 
+ 	/* Get the boundary */
+ 	boundary = strstr(content_type_dup, "boundary");
+
+--- a/main/php_ini.c
++++ b/main/php_ini.c
+@@ -760,8 +760,9 @@
+ 		zend_hash_get_current_key_ex(source_hash, &str, &str_len, &num_index, 0, NULL) == HASH_KEY_IS_STRING;
+ 		zend_hash_move_forward(source_hash)
+ 	) {
+-		zend_hash_get_current_data(source_hash, (void **) &data);
+-		zend_alter_ini_entry_ex(str, str_len, Z_STRVAL_P(data), Z_STRLEN_P(data), modify_type, stage, 0 TSRMLS_CC);
++		if (zend_hash_get_current_data(source_hash, (void **) &data) == SUCCESS && data && Z_TYPE_P(data) == IS_STRING) {
++			zend_alter_ini_entry_ex(str, str_len, Z_STRVAL_P(data), Z_STRLEN_P(data), modify_type, stage, 0 TSRMLS_CC);
++		}
+ 	}
+ }
+ /* }}} */
+
+--- a/main/php_content_types.c
++++ b/main/php_content_types.c
+@@ -41,7 +41,7 @@
+ 	int length;
+ 
+ 	/* $HTTP_RAW_POST_DATA registration */
+-	if (!strcmp(SG(request_info).request_method, "POST")) {
++	if (SG(request_info).request_method && !strcmp(SG(request_info).request_method, "POST")) {
+ 		if (NULL == SG(request_info).post_entry) {
+ 			/* no post handler registered, so we just swallow the data */
+ 			sapi_read_standard_form_data(TSRMLS_C);
+
+--- a/ext/spl/spl_iterators.c
++++ b/ext/spl/spl_iterators.c
+@@ -2517,7 +2517,7 @@
+ 	SPL_FETCH_AND_CHECK_DUAL_IT(intern, getThis());
+ 
+ /*	RETURN_BOOL(spl_limit_it_valid(intern TSRMLS_CC) == SUCCESS);*/
+-	RETURN_BOOL((intern->u.limit.count == -1 || intern->current.pos < intern->u.limit.offset + intern->u.limit.count) && intern->current.data);
++	RETURN_BOOL((intern->u.limit.count == -1 || (intern->current.pos < intern->u.limit.offset || intern->current.pos - intern->u.limit.offset < intern->u.limit.count)) && intern->current.data);
+ } /* }}} */
+ 
+ /* {{{ proto void LimitIterator::next()
+@@ -2529,7 +2529,7 @@
+ 	SPL_FETCH_AND_CHECK_DUAL_IT(intern, getThis());
+ 
+ 	spl_dual_it_next(intern, 1 TSRMLS_CC);
+-	if (intern->u.limit.count == -1 || intern->current.pos < intern->u.limit.offset + intern->u.limit.count) {
++	if (intern->u.limit.count == -1 || (intern->current.pos < intern->u.limit.offset || intern->current.pos - intern->u.limit.offset < intern->u.limit.count)) {
+ 		spl_dual_it_fetch(intern, 1 TSRMLS_CC);
+ 	}
+ } /* }}} */

@@ -1,0 +1,67 @@
+Description: Propagate shared memory read lock acquisition failures
+ A failed nonblocking fcntl read lock must not be reported as a successful
+ accelerator read lock. Return the failure before a caller inspects shared
+ memory, and undo the per-process ZTS usage count when the first lock request
+ fails.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/ZendAccelerator.c
++++ b/ZendAccelerator.c
+@@ -616,10 +616,11 @@
+ }
+ 
+ /* Creates a read lock for SHM access */
+-static inline void accel_activate_add(TSRMLS_D)
++static inline int accel_activate_add(TSRMLS_D)
+ {
+ #ifdef ZEND_WIN32
+ 	INCREMENT(mem_usage);
++	return SUCCESS;
+ #else
+ 	static const FLOCK_STRUCTURE(mem_usage_lock, F_RDLCK, SEEK_SET, 1, 1);
+ 
+@@ -629,18 +630,29 @@
+ 		zts_mem_usage++;
+ 		if (zts_mem_usage > 1) {
+ 			tsrm_mutex_unlock(zts_mem_usage_lock);
+-			return;
++			return SUCCESS;
+ 		}
+ 	}
+ # endif
+ 	if (fcntl(lock_file, F_SETLK, &mem_usage_lock) == -1) {
+-		zend_accel_error(ACCEL_LOG_DEBUG, "UpdateC(+1):  %s (%d)", strerror(errno), errno);
++		int err = errno;
++# ifdef ZTS
++		if (zts_mem_usage_lock) {
++			if (zts_mem_usage > 0) {
++				zts_mem_usage--;
++			}
++			tsrm_mutex_unlock(zts_mem_usage_lock);
++		}
++# endif
++		zend_accel_error(ACCEL_LOG_DEBUG, "UpdateC(+1):  %s (%d)", strerror(err), err);
++		return FAILURE;
+ 	}
+ # ifdef ZTS
+ 	if (zts_mem_usage_lock) {
+ 		tsrm_mutex_unlock(zts_mem_usage_lock);
+ 	}
+ # endif
++	return SUCCESS;
+ #endif
+ }
+ 
+@@ -3347,7 +3359,9 @@
+ 	}
+ 	/* here accelerator is active but we do not hold SHM lock. This means restart was scheduled
+ 		or is in progress now */
+-	accel_activate_add(TSRMLS_C); /* acquire usage lock */
++	if (accel_activate_add(TSRMLS_C) != SUCCESS) {
++		return FAILURE;
++	}
+ #if defined(__GNUC__)
+ 	__sync_synchronize();
+ #endif

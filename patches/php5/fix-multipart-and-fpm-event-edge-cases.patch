@@ -1,0 +1,61 @@
+Description: Reset multipart upload state and validate FPM event descriptors
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/fpm/fpm/events/select.c
++++ b/sapi/fpm/fpm/events/select.c
+@@ -144,7 +144,7 @@
+ static int fpm_event_select_add(struct fpm_event_s *ev) /* {{{ */
+ {
+ 	/* check size limitation */
+-	if (ev->fd >= FD_SETSIZE) {
++	if (ev->fd < 0 || ev->fd >= FD_SETSIZE) {
+ 		zlog(ZLOG_ERROR, "select: not enough space in the select fd list (max = %d). Please consider using another event mechanism.", FD_SETSIZE);
+ 		return -1;
+ 	}
+@@ -164,6 +164,10 @@
+  */
+ static int fpm_event_select_remove(struct fpm_event_s *ev) /* {{{ */
+ {
++	if (ev->fd < 0 || ev->fd >= FD_SETSIZE) {
++		return -1;
++	}
++
+ 	/* remove the fd if it's in */
+ 	if (FD_ISSET(ev->fd, &fds)) {
+ 		FD_CLR(ev->fd, &fds);
+
+--- a/sapi/fpm/fpm/events/kqueue.c
++++ b/sapi/fpm/fpm/events/kqueue.c
+@@ -49,7 +49,7 @@
+ 
+ static struct kevent *kevents = NULL;
+ static int nkevents = 0;
+-static int kfd = 0;
++static int kfd = -1;
+ 
+ #endif /* HAVE_KQUEUE */
+ 
+@@ -85,7 +85,9 @@
+ 
+ 	kevents = malloc(sizeof(struct kevent) * max);
+ 	if (!kevents) {
+-		zlog(ZLOG_ERROR, "epoll: unable to allocate %d events", max);
++		zlog(ZLOG_ERROR, "kqueue: unable to allocate %d events", max);
++		close(kfd);
++		kfd = -1;
+ 		return -1;
+ 	}
+ 
+@@ -106,6 +108,10 @@
+ 		free(kevents);
+ 		kevents = NULL;
+ 	}
++	if (kfd >= 0) {
++		close(kfd);
++		kfd = -1;
++	}
+ 
+ 	nkevents = 0;
+ 

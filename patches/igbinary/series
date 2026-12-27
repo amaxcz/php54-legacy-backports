@@ -10,3 +10,4 @@
 10-audit-20261227b-fixes.patch
 11-fix-test-030-expect.patch
 12-fix-serialize-resize-overflow.patch
+13-harden-incomplete-class-name-handling.patch

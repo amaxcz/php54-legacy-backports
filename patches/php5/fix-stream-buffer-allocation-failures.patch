@@ -1,0 +1,93 @@
+Description: Preserve stream buffers and release filter buckets on allocation failure
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/main/streams/streams.c
++++ b/main/streams/streams.c
+@@ -636,9 +636,20 @@
+ 						/* grow buffer to hold this bucket
+ 						 * TODO: this can fail for persistent streams */
+ 						if (stream->readbuflen - stream->writepos < bucket->buflen) {
+-							stream->readbuflen += bucket->buflen;
+-							stream->readbuf = perealloc(stream->readbuf, stream->readbuflen,
+-									stream->is_persistent);
++							size_t newlen;
++							char *newbuf;
++							if (bucket->buflen > SIZE_MAX - stream->readbuflen) {
++								err_flag = 1;
++								break;
++							}
++							newlen = stream->readbuflen + bucket->buflen;
++							newbuf = perealloc(stream->readbuf, newlen, stream->is_persistent);
++							if (!newbuf) {
++								err_flag = 1;
++								break;
++							}
++							stream->readbuf = newbuf;
++							stream->readbuflen = newlen;
+ 						}
+ 						memcpy(stream->readbuf + stream->writepos, bucket->buf, bucket->buflen);
+ 						stream->writepos += bucket->buflen;
+@@ -663,9 +674,31 @@
+ 					/* some fatal error. Theoretically, the stream is borked, so all
+ 					 * further reads should fail. */
+ 					err_flag = 1;
++					while (brig_inp->head) {
++						bucket = brig_inp->head;
++						php_stream_bucket_unlink(bucket TSRMLS_CC);
++						php_stream_bucket_delref(bucket TSRMLS_CC);
++					}
++					while (brig_outp->head) {
++						bucket = brig_outp->head;
++						php_stream_bucket_unlink(bucket TSRMLS_CC);
++						php_stream_bucket_delref(bucket TSRMLS_CC);
++					}
+ 					break;
+ 			}
+ 
++			if (err_flag) {
++				while (brig_inp->head) {
++					bucket = brig_inp->head;
++					php_stream_bucket_unlink(bucket TSRMLS_CC);
++					php_stream_bucket_delref(bucket TSRMLS_CC);
++				}
++				while (brig_outp->head) {
++					bucket = brig_outp->head;
++					php_stream_bucket_unlink(bucket TSRMLS_CC);
++					php_stream_bucket_delref(bucket TSRMLS_CC);
++				}
++			}
+ 			if (justread == 0 || justread == (size_t)-1) {
+ 				break;
+ 			}
+@@ -688,9 +721,18 @@
+ 			/* grow the buffer if required
+ 			 * TODO: this can fail for persistent streams */
+ 			if (stream->readbuflen - stream->writepos < stream->chunk_size) {
+-				stream->readbuflen += stream->chunk_size;
+-				stream->readbuf = perealloc(stream->readbuf, stream->readbuflen,
+-						stream->is_persistent);
++				size_t newlen;
++				char *newbuf;
++				if (stream->chunk_size > SIZE_MAX - stream->readbuflen) {
++					return;
++				}
++				newlen = stream->readbuflen + stream->chunk_size;
++				newbuf = perealloc(stream->readbuf, newlen, stream->is_persistent);
++				if (!newbuf) {
++					return;
++				}
++				stream->readbuf = newbuf;
++				stream->readbuflen = newlen;
+ 			}
+ 
+ 			justread = stream->ops->read(stream, (char *) (stream->readbuf + stream->writepos),
+@@ -2123,6 +2165,7 @@
+ 				return newstream;
+ 			default:
+ 				php_stream_close(stream);
++				copy_of_path = NULL;
+ 				stream = NULL;
+ 				if (options & REPORT_ERRORS) {
+ 					char *tmp = estrdup(path);

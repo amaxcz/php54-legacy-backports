@@ -1,0 +1,46 @@
+Description: Harden incomplete-class name handling in igbinary
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -1056,7 +1056,7 @@
+ 		}
+ 
+ 		/* skip magic member in incomplete classes */
+-		if (incomplete_class && key_type == HASH_KEY_IS_STRING && strcmp(key, MAGIC_MEMBER) == 0) {
++		if (incomplete_class && key_type == HASH_KEY_IS_STRING && key_len == sizeof(MAGIC_MEMBER) && memcmp(key, MAGIC_MEMBER, sizeof(MAGIC_MEMBER)) == 0) {
+ 			continue;
+ 		}
+ 
+@@ -1133,7 +1133,7 @@
+ /** Serializes object's properties array with __sleep -function. */
+ inline static int igbinary_serialize_array_sleep(struct igbinary_serialize_data *igsd, zval *z, HashTable *h, zend_class_entry *ce, bool incomplete_class TSRMLS_DC) {
+ 	HashPosition pos;
+-	size_t n = zend_hash_num_elements(h);
++	size_t n;
+ 	zval **d;
+ 	zval **v;
+ 
+@@ -1142,6 +1142,11 @@
+ 	int key_type;
+ 	ulong key_index;
+ 
++	if (!h) {
++		return 1;
++	}
++	n = zend_hash_num_elements(h);
++
+ 	/* Decrease array size by one, because of magic member (with class name) */
+ 	if (n > 0 && incomplete_class && zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))) {
+ 		--n;
+@@ -1177,7 +1182,7 @@
+ 		}
+ 
+ 		/* skip magic member in incomplete classes */
+-		if (incomplete_class && key_type == HASH_KEY_IS_STRING && strcmp(key, MAGIC_MEMBER) == 0) {
++		if (incomplete_class && key_type == HASH_KEY_IS_STRING && key_len == sizeof(MAGIC_MEMBER) && memcmp(key, MAGIC_MEMBER, sizeof(MAGIC_MEMBER)) == 0) {
+ 			continue;
+ 		}
+ 

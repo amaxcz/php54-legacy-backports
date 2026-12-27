@@ -1,0 +1,101 @@
+Description: Guard FPM, socket, milter, and COM edge cases
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/fpm/fpm/fpm_shm.c
++++ b/sapi/fpm/fpm/fpm_shm.c
+@@ -53,7 +53,7 @@
+ 		return 0;
+ 	}
+ 
+-	if (fpm_shm_size - size > 0) {
++	if (fpm_shm_size > size) {
+ 		fpm_shm_size -= size;
+ 	} else {
+ 		fpm_shm_size = 0;
+
+--- a/sapi/fpm/fpm/fpm_php.c
++++ b/sapi/fpm/fpm/fpm_php.c
+@@ -33,6 +33,9 @@
+ 	}
+ 
+ 	duplicate = strdup(new_value);
++	if (!duplicate) {
++		return FAILURE;
++	}
+ 
+ 	if (!ini_entry->on_modify
+ 			|| ini_entry->on_modify(ini_entry, duplicate, new_value_length,
+@@ -42,6 +45,7 @@
+ 		ini_entry->modifiable = mode;
+ 	} else {
+ 		free(duplicate);
++		return FAILURE;
+ 	}
+ 
+ 	return SUCCESS;
+
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -397,6 +397,10 @@
+ 				case STREAM_XPORT_OP_SHUTDOWN: {
+ 					static const int shutdown_how[] = {SHUT_RD, SHUT_WR, SHUT_RDWR};
+ 
++					if (xparam->how < 0 || xparam->how >= sizeof(shutdown_how) / sizeof(shutdown_how[0])) {
++						xparam->outputs.returncode = -1;
++						return PHP_STREAM_OPTION_RETURN_ERR;
++					}
+ 					xparam->outputs.returncode = shutdown(sock->socket, shutdown_how[xparam->how]);
+ 					return PHP_STREAM_OPTION_RETURN_OK;
+ 				}
+
+--- a/sapi/milter/php_milter.c
++++ b/sapi/milter/php_milter.c
+@@ -231,8 +231,11 @@
+ 
+ 	MG(state) = MLFI_NONE;
+ 	zval_ptr_dtor(param);
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		return Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			return Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 	
+ 	return SMFIS_CONTINUE;
+
+--- a/ext/standard/cyr_convert.c
++++ b/ext/standard/cyr_convert.c
+@@ -282,7 +282,7 @@
+ 	str = (unsigned char*) estrndup(input, input_len);
+ 
+ 	php_convert_cyr_string(str, input_len, fr_cs[0], to_cs[0] TSRMLS_CC);
+-	RETVAL_STRING((char *)str, 0);
++	RETVAL_STRINGL((char *)str, input_len, 0);
+ }
+ /* }}} */
+ 
+
+--- a/ext/com_dotnet/com_saproxy.c
++++ b/ext/com_dotnet/com_saproxy.c
+@@ -483,7 +483,7 @@
+ {
+ 	php_com_saproxy_iter *I = (php_com_saproxy_iter*)iter->data;
+ 
+-	return (I->key < I->imax) ? SUCCESS : FAILURE;
++	return (I->key <= I->imax) ? SUCCESS : FAILURE;
+ }
+ 
+ static void saproxy_iter_get_data(zend_object_iterator *iter, zval ***data TSRMLS_DC)
+@@ -535,7 +535,7 @@
+ {
+ 	php_com_saproxy_iter *I = (php_com_saproxy_iter*)iter->data;
+ 
+-	if (++I->key >= I->imax) {
++	if (++I->key > I->imax) {
+ 		I->key = -1;
+ 		return FAILURE;
+ 	}

@@ -1,0 +1,371 @@
+Description: Validate request and runtime buffers in legacy SAPIs and streams
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/litespeed/lsapilib.c
++++ b/sapi/litespeed/lsapilib.c
+@@ -470,8 +470,14 @@
+ {
+     struct LSAPI_key_value_pair * pEnvEnd;
+         int keyLen = 0, valLen = 0;
+-    if ( count > 8192 )
++    if ( count < 0 || count > 8192 )
++        return -1;
++    if (count == 0) {
++        return 0;
++    }
++    if (!pEnvList) {
+         return -1;
++    }
+     pEnvEnd = pEnvList + count;
+     while( pEnvList != pEnvEnd )
+     {
+@@ -974,14 +980,34 @@
+ static int parseRequest( LSAPI_Request * pReq, int totalLen )
+ {
+     int shouldFixEndian;
+-    char * pBegin = pReq->m_pReqBuf + sizeof( struct lsapi_req_header );
+-    char * pEnd = pReq->m_pReqBuf + totalLen;
++    char * pBegin;
++    char * pEnd;
++    if (!pReq || !pReq->m_pReqBuf || !pReq->m_pHeader ||
++        totalLen < (int)sizeof(struct lsapi_req_header))
++        return -1;
++    pBegin = pReq->m_pReqBuf + sizeof(struct lsapi_req_header);
++    pEnd = pReq->m_pReqBuf + totalLen;
+     shouldFixEndian = ( LSAPI_ENDIAN != (
+                 pReq->m_pHeader->m_pktHeader.m_flag & LSAPI_ENDIAN_BIT ) );
+     if ( shouldFixEndian )
+     {
+         fixEndian( pReq );
+     }
++    if (pReq->m_pHeader->m_cntSpecialEnv < 0 ||
++        pReq->m_pHeader->m_cntEnv < 0 ||
++        pReq->m_pHeader->m_cntUnknownHeaders < 0 ||
++        pReq->m_pHeader->m_httpHeaderLen < 0 ||
++        pReq->m_pHeader->m_httpHeaderLen > totalLen)
++        return -1;
++    if (pReq->m_pHeader->m_scriptFileOff < (int)sizeof(struct lsapi_req_header) ||
++        pReq->m_pHeader->m_scriptFileOff >= totalLen ||
++        pReq->m_pHeader->m_scriptNameOff < (int)sizeof(struct lsapi_req_header) ||
++        pReq->m_pHeader->m_scriptNameOff >= totalLen ||
++        pReq->m_pHeader->m_queryStringOff < (int)sizeof(struct lsapi_req_header) ||
++        pReq->m_pHeader->m_queryStringOff >= totalLen ||
++        pReq->m_pHeader->m_requestMethodOff < (int)sizeof(struct lsapi_req_header) ||
++        pReq->m_pHeader->m_requestMethodOff >= totalLen)
++        return -1;
+     if ( (pReq->m_specialEnvListSize < pReq->m_pHeader->m_cntSpecialEnv )&&
+             allocateEnvList( &pReq->m_pSpecialEnvList,
+                 &pReq->m_specialEnvListSize,
+@@ -1006,13 +1032,20 @@
+     pReq->m_pRequestMethod  = pReq->m_pReqBuf + pReq->m_pHeader->m_requestMethodOff;
+     
+     pBegin = pReq->m_pReqBuf + (( pBegin - pReq->m_pReqBuf + 7 ) & (~0x7));
++    if (pBegin > pEnd || (size_t)(pEnd - pBegin) < sizeof(struct lsapi_http_header_index))
++        return -1;
+     pReq->m_pHeaderIndex = ( struct lsapi_http_header_index * )pBegin;
+     pBegin += sizeof( struct lsapi_http_header_index );
+ 
++    if ((size_t)(pEnd - pBegin) <
++        (size_t)pReq->m_pHeader->m_cntUnknownHeaders * sizeof(struct lsapi_header_offset))
++        return -1;
+     pReq->m_pUnknownHeader = (struct lsapi_header_offset *)pBegin;
+     pBegin += sizeof( struct lsapi_header_offset) *
+                     pReq->m_pHeader->m_cntUnknownHeaders;
+ 
++    if ((size_t)(pEnd - pBegin) < (size_t)pReq->m_pHeader->m_httpHeaderLen)
++        return -1;
+     pReq->m_pHttpHeader = pBegin;
+     pBegin += pReq->m_pHeader->m_httpHeaderLen;
+     if ( pBegin != pEnd )
+@@ -1024,6 +1057,25 @@
+     if ( shouldFixEndian )
+     {
+         fixHeaderIndexEndian( pReq );
++    }
++    {
++        int i;
++        for (i = 0; i < H_TRANSFER_ENCODING; ++i) {
++            int off = pReq->m_pHeaderIndex->m_headerOff[i];
++            int len = pReq->m_pHeaderIndex->m_headerLen[i];
++            if (off < 0 || len < 0 || off >= pReq->m_pHeader->m_httpHeaderLen ||
++                len >= pReq->m_pHeader->m_httpHeaderLen - off)
++                return -1;
++        }
++        for (i = 0; i < pReq->m_pHeader->m_cntUnknownHeaders; ++i) {
++            struct lsapi_header_offset *h = &pReq->m_pUnknownHeader[i];
++            if (h->nameOff < 0 || h->nameLen < 0 || h->valueOff < 0 || h->valueLen < 0 ||
++                h->nameOff >= pReq->m_pHeader->m_httpHeaderLen ||
++                h->nameLen >= pReq->m_pHeader->m_httpHeaderLen - h->nameOff ||
++                h->valueOff >= pReq->m_pHeader->m_httpHeaderLen ||
++                h->valueLen >= pReq->m_pHeader->m_httpHeaderLen - h->valueOff)
++                return -1;
++        }
+     }
+     pReq->m_reqBodyLen = pReq->m_pHeader->m_reqBodyLen;
+     if ( pReq->m_reqBodyLen == -2 )
+@@ -1942,6 +1994,8 @@
+     {
+         if ( pReq->m_pHeaderIndex->m_headerOff[i] )
+         {
++            if (count >= sizeof(headers) / sizeof(headers[0]))
++                break;
+             len = pReq->m_pHeaderIndex->m_headerLen[i];
+             pValue = pReq->m_pHttpHeader + pReq->m_pHeaderIndex->m_headerOff[i];
+             *(pValue + len ) = 0;
+@@ -1966,6 +2020,8 @@
+         pEnd = pCur + pReq->m_pHeader->m_cntUnknownHeaders;
+         while( pCur < pEnd )
+         {
++            if (count >= sizeof(headers) / sizeof(headers[0]))
++                break;
+             pKey = pReq->m_pHttpHeader + pCur->nameOff;
+             keyLen = pCur->nameLen;
+             *(pKey + keyLen ) = 0;
+
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -1345,7 +1345,7 @@
+ 			break;
+ 		case PHP_STREAM_META_GROUP:
+ 		case PHP_STREAM_META_GROUP_NAME:
+-			if(option == PHP_STREAM_META_OWNER_NAME) {
++			if(option == PHP_STREAM_META_GROUP_NAME) {
+ 				if(php_get_gid_by_name((char *)value, &gid TSRMLS_CC) != SUCCESS) {
+ 					php_error_docref1(NULL TSRMLS_CC, url, E_WARNING, "Unable to find gid for %s", (char *)value);
+ 					return 0;
+
+--- a/ext/intl/formatter/formatter_format.c
++++ b/ext/intl/formatter/formatter_format.c
+@@ -91,7 +91,11 @@
+ 
+ 		case FORMAT_TYPE_INT64:
+ 		{
+-			int64_t value = (Z_TYPE_PP(number) == IS_DOUBLE)?(int64_t)Z_DVAL_PP(number):Z_LVAL_PP(number);
++			int64_t value;
++			if (Z_TYPE_PP(number) != IS_DOUBLE && Z_TYPE_PP(number) != IS_LONG) {
++				convert_to_long_ex(number);
++			}
++			value = (Z_TYPE_PP(number) == IS_DOUBLE)?(int64_t)Z_DVAL_PP(number):Z_LVAL_PP(number);
+ 			formatted_len = unum_formatInt64(FORMATTER_OBJECT(nfo), value, formatted, formatted_len, NULL, &INTL_DATA_ERROR_CODE(nfo));
+ 			if (INTL_DATA_ERROR_CODE(nfo) == U_BUFFER_OVERFLOW_ERROR) {
+ 				intl_error_reset(INTL_DATA_ERROR_P(nfo) TSRMLS_CC); 
+
+--- a/main/php_variables.c
++++ b/main/php_variables.c
+@@ -196,7 +196,7 @@
+ 					return;
+ 				}
+ 			} else {
+-				if (php_is_forbidden_variable_name(index, index_len, var_name)) {
++				if (index == var && php_is_forbidden_variable_name(index, index_len, var_name)) {
+ 					zval_dtor(val);
+ 					free_alloca(var_orig, use_heap);
+ 					return;
+@@ -223,7 +223,7 @@
+ 		}
+ 	} else {
+ plain_var:
+-		if (index && php_is_forbidden_variable_name(index, index_len, var_name)) {
++		if (index == var && php_is_forbidden_variable_name(index, index_len, var_name)) {
+ 			zval_dtor(val);
+ 			free_alloca(var_orig, use_heap);
+ 			return;
+
+--- a/sapi/fpm/fpm/fpm_main.c
++++ b/sapi/fpm/fpm/fpm_main.c
+@@ -431,6 +431,11 @@
+ 				strncasecmp(SG(sapi_headers).http_status_line, "HTTP/", 5) == 0
+ 			) {
+ 				len = slprintf(buf, sizeof(buf), "Status:%s\r\n", s);
++				if (len >= sizeof(buf) - 1) {
++					len = sizeof(buf) - 1;
++					buf[len - 2] = '\r';
++					buf[len - 1] = '\n';
++				}
+ 				response_status = atoi((s + 1));
+ 			} else {
+ 				h = (sapi_header_struct*)zend_llist_get_first_ex(&sapi_headers->headers, &pos);
+
+--- a/sapi/litespeed/lsapi_main.c
++++ b/sapi/litespeed/lsapi_main.c
+@@ -390,9 +390,14 @@
+             char    headerBuf[SAPI_LSAPI_MAX_HEADER_LENGTH];
+ 
+             hd = sapi_get_default_content_type(TSRMLS_C);
+-            len = snprintf( headerBuf, SAPI_LSAPI_MAX_HEADER_LENGTH - 1,
++            len = snprintf( headerBuf, sizeof(headerBuf),
+                             "Content-type: %s", hd );
+             efree(hd);
++            if (len < 0) {
++                len = 0;
++            } else if (len >= sizeof(headerBuf)) {
++                len = sizeof(headerBuf) - 1;
++            }
+ 
+             LSAPI_AppendRespHeader( headerBuf, len );
+         }
+
+--- a/main/reentrancy.c
++++ b/main/reentrancy.c
+@@ -161,7 +161,7 @@
+ 	if (ptr)
+ 		memcpy(entry, ptr, sizeof(*ptr));
+ 
+-	*result = ptr;
++	*result = ptr ? entry : NULL;
+ 
+ 	local_unlock(READDIR_R);
+ 
+@@ -201,11 +201,13 @@
+ 	local_lock(CTIME_R);
+ 
+ 	tmp = ctime(clock);
+-	strcpy(buf, tmp);
++	if (tmp) {
++		strcpy(buf, tmp);
++	}
+ 
+ 	local_unlock(CTIME_R);
+ 	
+-	return buf;
++	return tmp ? buf : NULL;
+ }
+ 
+ #endif
+@@ -219,11 +221,13 @@
+ 	local_lock(ASCTIME_R);
+ 
+ 	tmp = asctime(tm);
+-	strcpy(buf, tmp);
++	if (tmp) {
++		strcpy(buf, tmp);
++	}
+ 
+ 	local_unlock(ASCTIME_R);
+ 
+-	return buf;
++	return tmp ? buf : NULL;
+ }
+ 
+ #endif
+
+--- a/main/php_scandir.c
++++ b/main/php_scandir.c
+@@ -92,7 +92,7 @@
+ 
+ 			newv = (struct dirent **) realloc (vector, vector_size * sizeof (struct dirent *));
+ 			if (!newv) {
+-				return -1;
++				goto fail;
+ 			}
+ 			vector = newv;
+ 		}
+@@ -118,6 +118,9 @@
+ 	return nfiles;
+ 
+ fail:
++	if (dirp) {
++		closedir(dirp);
++	}
+ 	while (nfiles-- > 0) {
+ 		free(vector[nfiles]);
+ 	}
+
+--- a/main/streams/glob_wrapper.c
++++ b/main/streams/glob_wrapper.c
+@@ -41,6 +41,7 @@
+ 	glob_t   glob;
+ 	size_t   index;
+ 	int      flags;
++	int      check_open_basedir;
+ 	char     *path;
+ 	size_t   path_len;
+ 	char     *pattern;
+@@ -145,10 +146,13 @@
+ 
+ 	/* avoid problems if someone mis-uses the stream */
+ 	if (count == sizeof(php_stream_dirent) && pglob) {
+-		if (pglob->index < (size_t)pglob->glob.gl_pathc) {
+-			php_glob_stream_path_split(pglob, pglob->glob.gl_pathv[pglob->index++], pglob->flags & GLOB_APPEND, &path TSRMLS_CC);
+-			PHP_STRLCPY(ent->d_name, path, sizeof(ent->d_name), strlen(path));
+-			return sizeof(php_stream_dirent);
++		while (pglob->index < (size_t)pglob->glob.gl_pathc) {
++			char *entry_path = pglob->glob.gl_pathv[pglob->index++];
++			if (!pglob->check_open_basedir || !PG(open_basedir) || !php_check_open_basedir_ex(entry_path, 0 TSRMLS_CC)) {
++				php_glob_stream_path_split(pglob, entry_path, pglob->flags & GLOB_APPEND, &path TSRMLS_CC);
++				PHP_STRLCPY(ent->d_name, path, sizeof(ent->d_name), strlen(path));
++				return sizeof(php_stream_dirent);
++			}
+ 		}
+ 		pglob->index = pglob->glob.gl_pathc;
+ 		if (pglob->path) {
+@@ -213,29 +217,32 @@
+ 	int ret;
+ 	char *tmp, *pos;
+ 
+-	if (((options & STREAM_DISABLE_OPEN_BASEDIR) == 0) && php_check_open_basedir(path TSRMLS_CC)) {
+-		return NULL;
+-	}
+-
+ 	if (!strncmp(path, "glob://", sizeof("glob://")-1)) {
+ 		path += sizeof("glob://")-1;
+-		if (opened_path) {
+-			*opened_path = estrdup(path);
+-		}
+ 	}
+ 
++	if (((options & STREAM_DISABLE_OPEN_BASEDIR) == 0) && php_check_open_basedir(path TSRMLS_CC)) {
++		return NULL;
++	}
++
+ 	pglob = ecalloc(sizeof(*pglob), 1);
++	pglob->check_open_basedir = (options & STREAM_DISABLE_OPEN_BASEDIR) == 0;
+ 	
+ 	if (0 != (ret = glob(path, pglob->flags & GLOB_FLAGMASK, NULL, &pglob->glob))) {
+ #ifdef GLOB_NOMATCH
+ 		if (GLOB_NOMATCH != ret)
+ #endif
+ 		{
++			globfree(&pglob->glob);
+ 			efree(pglob);
+ 			return NULL;
+ 		}
+ 	}
+ 
++	if (opened_path) {
++		*opened_path = estrdup(path);
++	}
++
+ 	pos = path;
+ 	if ((tmp = strrchr(pos, '/')) != NULL) {
+ 		pos = tmp+1;
+
+--- a/sapi/fpm/fpm/fpm_conf.c
++++ b/sapi/fpm/fpm/fpm_conf.c
+@@ -1273,6 +1273,7 @@
+ 			if (0 > fpm_conf_load_ini_file(g.gl_pathv[i] TSRMLS_CC)) {
+ 				zlog(ZLOG_ERROR, "Unable to include %s from %s at line %d", g.gl_pathv[i], filename, ini_lineno);
+ 				*error = 1;
++				globfree(&g);
+ 				efree(filename);
+ 				return;
+ 			}
+@@ -1472,7 +1473,7 @@
+ int fpm_conf_load_ini_file(char *filename TSRMLS_DC) /* {{{ */
+ {
+ 	int error = 0;
+-	char buf[1024+1];
++	char buf[1024+2];
+ 	int fd, n;
+ 	int nb_read = 1;
+ 	char c = '*';
+@@ -1504,6 +1505,7 @@
+ 			buf[n] = c;
+ 		}
+ 		buf[n++] = '\n';
++		buf[n] = '\0';
+ 		ini_lineno++;
+ 		ini_filename = filename;
+ 		tmp = zend_parse_ini_string(buf, 1, ZEND_INI_SCANNER_NORMAL, (zend_ini_parser_cb_t)fpm_conf_ini_parser, &error TSRMLS_CC);

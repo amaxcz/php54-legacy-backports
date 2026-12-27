@@ -1,0 +1,31 @@
+Description: Release FPM tracing state when slowlog setup fails
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/fpm/fpm/fpm_php_trace.c
++++ b/sapi/fpm/fpm/fpm_php_trace.c
+@@ -140,6 +140,7 @@
+ 	TSRMLS_FETCH();
+ 	fpm_scoreboard_update(0, 0, 0, 0, 0, 0, 1, FPM_SCOREBOARD_ACTION_SET, child->wp->scoreboard);
+ 	FILE *slowlog;
++	int trace_closed = 0;
+ 
+ 	zlog(ZLOG_NOTICE, "about to trace %d", (int) child->pid);
+ 
+@@ -161,11 +162,15 @@
+ 	if (0 > fpm_trace_close(child->pid)) {
+ 		goto done1;
+ 	}
++	trace_closed = 1;
+ 
+ done1:
+ 	fclose(slowlog);
+ 
+ done0:
++	if (!trace_closed) {
++		fpm_trace_close(child->pid);
++	}
+ 	fpm_pctl_kill(child->pid, FPM_PCTL_CONT);
+ 	child->tracer = 0;
+ 

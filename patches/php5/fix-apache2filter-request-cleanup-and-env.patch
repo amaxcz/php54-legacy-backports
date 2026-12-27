@@ -1,0 +1,113 @@
+Description: Release Apache filter request buffers and preserve subrequest state
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -242,9 +242,11 @@
+ 		}
+ 	APR_ARRAY_FOREACH_CLOSE()
+ 		
+-	php_register_variable("PHP_SELF", ctx->r->uri, track_vars_array TSRMLS_CC);
+-	if (sapi_module.input_filter(PARSE_SERVER, "PHP_SELF", &ctx->r->uri, strlen(ctx->r->uri), &new_val_len TSRMLS_CC)) {
+-		php_register_variable_safe("PHP_SELF", ctx->r->uri, new_val_len, track_vars_array TSRMLS_CC);
++	{
++		char *uri = ctx->r->uri;
++		if (sapi_module.input_filter(PARSE_SERVER, "PHP_SELF", &uri, strlen(uri), &new_val_len TSRMLS_CC)) {
++			php_register_variable_safe("PHP_SELF", uri, new_val_len, track_vars_array TSRMLS_CC);
++		}
+ 	}
+ }
+ 
+@@ -360,6 +362,17 @@
+ 	STANDARD_SAPI_MODULE_PROPERTIES
+ };
+ 
++static apr_status_t php_apache_post_data_cleanup(void *data)
++{
++	php_struct *ctx = (php_struct *)data;
++	if (ctx && ctx->post_data) {
++		free(ctx->post_data);
++		ctx->post_data = NULL;
++		ctx->post_len = 0;
++	}
++	return APR_SUCCESS;
++}
++
+ static int php_input_filter(ap_filter_t *f, apr_bucket_brigade *bb, 
+ 		ap_input_mode_t mode, apr_read_type_e block, apr_off_t readbytes)
+ {
+@@ -381,6 +394,8 @@
+ 					 "php failed to get server context");
+ 		return HTTP_INTERNAL_SERVER_ERROR;
+ 	}
++
++	apr_pool_cleanup_register(f->r->pool, ctx, php_apache_post_data_cleanup, apr_pool_cleanup_null);
+ 
+ 	if ((rv = ap_get_brigade(f->next, bb, mode, block, readbytes)) != APR_SUCCESS) {
+ 		return rv;
+
+--- a/sapi/apache2filter/php_functions.c
++++ b/sapi/apache2filter/php_functions.c
+@@ -227,20 +227,22 @@
+ 	int variable_len, string_val_len;
+ 	zend_bool walk_to_top = 0;
+ 	int arg_count = ZEND_NUM_ARGS();
++	request_rec *r;
+ 
+ 	if (zend_parse_parameters(arg_count TSRMLS_CC, "ss|b", &variable, &variable_len, &string_val, &string_val_len, &walk_to_top) == FAILURE) {
+ 		return;
+ 	}
+ 
+ 	ctx = SG(server_context);
++	r = ctx->r;
+ 
+ 	if (arg_count == 3 && walk_to_top) {
+-		while(ctx->f->r->prev) {
+-			ctx->f->r = ctx->f->r->prev;
++		while (r->prev) {
++			r = r->prev;
+ 		}
+ 	}
+ 
+-	apr_table_set(ctx->r->subprocess_env, variable, string_val);
++	apr_table_set(r->subprocess_env, variable, string_val);
+ 
+ 	RETURN_TRUE;
+ }
+@@ -256,20 +258,22 @@
+ 	zend_bool walk_to_top = 0;
+ 	int arg_count = ZEND_NUM_ARGS();
+ 	char *env_val=NULL;
++	request_rec *r;
+ 
+ 	if (zend_parse_parameters(arg_count TSRMLS_CC, "s|b", &variable, &variable_len, &walk_to_top) == FAILURE) {
+ 		return;
+ 	}
+ 
+ 	ctx = SG(server_context);
++	r = ctx->r;
+ 
+ 	if (arg_count == 2 && walk_to_top) {
+-		while(ctx->f->r->prev) {
+-			ctx->f->r = ctx->f->r->prev;
++		while (r->prev) {
++			r = r->prev;
+ 		}
+ 	}
+ 
+-	env_val = (char*) apr_table_get(ctx->r->subprocess_env, variable);
++	env_val = (char*) apr_table_get(r->subprocess_env, variable);
+ 	if (env_val != NULL) {
+ 		RETURN_STRING(env_val, 1);
+ 	}
+@@ -337,7 +341,7 @@
+ 		}
+ 		smart_str_appendc(&tmp1, ' ');
+ 	}
+-	if ((tmp1.len - 1) >= 0) {
++	if (tmp1.len > 0) {
+ 		tmp1.c[tmp1.len - 1] = '\0';
+ 	}
+             

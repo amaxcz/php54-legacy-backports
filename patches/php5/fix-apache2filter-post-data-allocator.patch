@@ -1,0 +1,22 @@
+Description: Give the SAPI its own request-body buffer in apache2filter
+ The input filter accumulates the body with realloc() and keeps it in its
+ context until input is consumed. The SAPI frees request_info.post_data with
+ efree(), including during POST handling before request shutdown. Copy the
+ body into Zend-managed memory before assigning that field so both owners
+ release their buffers with the matching allocator.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -429,7 +429,8 @@
+ 	f->r->no_local_copy = 1;
+ 	content_type = sapi_get_default_content_type(TSRMLS_C);
+ 	f->r->content_type = apr_pstrdup(f->r->pool, content_type);
+-	SG(request_info).post_data = ctx->post_data;
++	/* SAPI frees post_data with efree; the input filter owns its malloc buffer. */
++	SG(request_info).post_data = ctx->post_data ? estrndup(ctx->post_data, ctx->post_len) : NULL;
+ 	SG(request_info).post_data_length = ctx->post_len;
+ 
+ 	efree(content_type);

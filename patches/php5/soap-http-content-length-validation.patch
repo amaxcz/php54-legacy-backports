@@ -1,0 +1,36 @@
+Description: Validate SOAP HTTP Content-Length before reading response bodies
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/ext/soap/php_http.c
++++ b/ext/soap/php_http.c
+@@ -23,6 +23,8 @@
+ #include "ext/standard/base64.h"
+ #include "ext/standard/md5.h"
+ #include "ext/standard/php_rand.h"
++#include <errno.h>
++#include <ctype.h>
+ 
+ static char *get_http_header_value(char *headers, char *type);
+ static int get_http_body(php_stream *socketd, int close, char *headers,  char **response, int *out_size TSRMLS_DC);
+@@ -1341,7 +1343,18 @@
+ 	}
+ 	header = get_http_header_value(headers, "Content-Length: ");
+ 	if (header) {
+-		header_length = atoi(header);
++		char *endptr;
++		long parsed_length;
++		errno = 0;
++		parsed_length = strtol(header, &endptr, 10);
++		while (*endptr && isspace((unsigned char)*endptr)) {
++			endptr++;
++		}
++		if (errno || endptr == header || *endptr || parsed_length < 0 || parsed_length >= INT_MAX) {
++			efree(header);
++			return FALSE;
++		}
++		header_length = (int)parsed_length;
+ 		efree(header);
+ 		if (!header_length && !header_chunked) {
+ 			/* Empty response */

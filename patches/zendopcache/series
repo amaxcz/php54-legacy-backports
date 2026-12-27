@@ -20,3 +20,4 @@
 20-audit-20261227-fixes.patch
 21-audit-20261227b-fixes.patch
 22-static-analysis-fixes.patch
+23-handle-shm-read-lock-failure.patch

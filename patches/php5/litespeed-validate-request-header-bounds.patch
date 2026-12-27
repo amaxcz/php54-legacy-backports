@@ -1,0 +1,33 @@
+Description: Bound LiteSpeed request counts and terminate request strings
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/litespeed/lsapilib.c
++++ b/sapi/litespeed/lsapilib.c
+@@ -993,9 +993,9 @@
+     {
+         fixEndian( pReq );
+     }
+-    if (pReq->m_pHeader->m_cntSpecialEnv < 0 ||
+-        pReq->m_pHeader->m_cntEnv < 0 ||
+-        pReq->m_pHeader->m_cntUnknownHeaders < 0 ||
++    if (pReq->m_pHeader->m_cntSpecialEnv < 0 || pReq->m_pHeader->m_cntSpecialEnv > 8192 ||
++        pReq->m_pHeader->m_cntEnv < 0 || pReq->m_pHeader->m_cntEnv > 8192 ||
++        pReq->m_pHeader->m_cntUnknownHeaders < 0 || pReq->m_pHeader->m_cntUnknownHeaders > 8192 ||
+         pReq->m_pHeader->m_httpHeaderLen < 0 ||
+         pReq->m_pHeader->m_httpHeaderLen > totalLen)
+         return -1;
+@@ -1006,7 +1006,11 @@
+         pReq->m_pHeader->m_queryStringOff < (int)sizeof(struct lsapi_req_header) ||
+         pReq->m_pHeader->m_queryStringOff >= totalLen ||
+         pReq->m_pHeader->m_requestMethodOff < (int)sizeof(struct lsapi_req_header) ||
+-        pReq->m_pHeader->m_requestMethodOff >= totalLen)
++        pReq->m_pHeader->m_requestMethodOff >= totalLen ||
++        !memchr(pReq->m_pReqBuf + pReq->m_pHeader->m_scriptFileOff, '\0', totalLen - pReq->m_pHeader->m_scriptFileOff) ||
++        !memchr(pReq->m_pReqBuf + pReq->m_pHeader->m_scriptNameOff, '\0', totalLen - pReq->m_pHeader->m_scriptNameOff) ||
++        !memchr(pReq->m_pReqBuf + pReq->m_pHeader->m_queryStringOff, '\0', totalLen - pReq->m_pHeader->m_queryStringOff) ||
++        !memchr(pReq->m_pReqBuf + pReq->m_pHeader->m_requestMethodOff, '\0', totalLen - pReq->m_pHeader->m_requestMethodOff))
+         return -1;
+     if ( (pReq->m_specialEnvListSize < pReq->m_pHeader->m_cntSpecialEnv )&&
+             allocateEnvList( &pReq->m_pSpecialEnvList,

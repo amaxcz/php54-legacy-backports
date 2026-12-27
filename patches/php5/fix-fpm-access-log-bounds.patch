@@ -1,0 +1,56 @@
+Description: Bound FPM access log output and handle missing time and header data
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/fpm/fpm/fpm_log.c
++++ b/sapi/fpm/fpm/fpm_log.c
+@@ -193,7 +193,8 @@
+ 
+ 					format[0] = '\0';
+ 					if (!test) {
+-						len2 = snprintf(b, FPM_LOG_BUFFER - len, "%.2f", tms_total / fpm_scoreboard_get_tick() / (proc.cpu_duration.tv_sec + proc.cpu_duration.tv_usec / 1000000.) * 100.);
++						double duration = proc.cpu_duration.tv_sec + proc.cpu_duration.tv_usec / 1000000.;
++						len2 = snprintf(b, FPM_LOG_BUFFER - len, "%.2f", duration > 0 ? tms_total / fpm_scoreboard_get_tick() / duration * 100. : 0.);
+ 					}
+ 					break;
+ #endif
+@@ -382,15 +383,20 @@
+ 				case 't': /* time */
+ 					if (!test) {
+ 						time_t *t;
++						struct tm *tm;
+ 						if (*s == 't') {
+ 							t = &proc.accepted_epoch;
+ 						} else {
+ 							t = &now_epoch;
+ 						}
+-						if (format[0] == '\0') {
+-							strftime(tmp, sizeof(tmp) - 1, "%d/%b/%Y:%H:%M:%S %z", localtime(t));
+-						} else {
+-							strftime(tmp, sizeof(tmp) - 1, format, localtime(t));
++						tm = localtime(t);
++						tmp[0] = '\0';
++						if (tm) {
++							if (format[0] == '\0') {
++								strftime(tmp, sizeof(tmp), "%d/%b/%Y:%H:%M:%S %z", tm);
++							} else {
++								strftime(tmp, sizeof(tmp), format, tm);
++							}
+ 						}
+ 						len2 = snprintf(b, FPM_LOG_BUFFER - len, "%s", tmp);
+ 					}
+@@ -443,6 +449,13 @@
+ 			}
+ 			s++;
+ 			if (!test) {
++				if (len >= FPM_LOG_BUFFER) {
++					len = FPM_LOG_BUFFER;
++					break;
++				}
++				if (len2 >= FPM_LOG_BUFFER - len) {
++					len2 = FPM_LOG_BUFFER - len - 1;
++				}
+ 				b += len2;
+ 				len += len2;
+ 			}
