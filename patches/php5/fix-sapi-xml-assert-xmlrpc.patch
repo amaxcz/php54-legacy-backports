@@ -137,16 +137,16 @@ Last-Update: 2026-12-27
  		}
 --- a/ext/standard/assert.c
 +++ b/ext/standard/assert.c
-@@ -167,6 +167,9 @@
- 		compiled_string_description = zend_make_compiled_string_description("assert code" TSRMLS_CC);
- 		if (zend_eval_stringl(myeval, Z_STRLEN_PP(assertion), &retval, compiled_string_description TSRMLS_CC) == FAILURE) {
- 			efree(compiled_string_description);
+@@ -172,6 +172,9 @@
+ 			} else {
+ 				php_error_docref(NULL TSRMLS_CC, E_RECOVERABLE_ERROR, "Failure evaluating code: %s%s:\"%s\"", PHP_EOL, description, myeval);
+ 			}
 +			if (ASSERTG(quiet_eval)) {
 +				EG(error_reporting) = old_error_reporting;
 +			}
- 			if (description_len == 0) {
- 				php_error_docref(NULL TSRMLS_CC, E_RECOVERABLE_ERROR, "Failure evaluating code: %s%s", PHP_EOL, myeval);
- 			} else {
+ 			if (ASSERTG(bail)) {
+ 				zend_bailout();
+ 			}
 --- a/ext/xmlrpc/libxmlrpc/base64.c
 +++ b/ext/xmlrpc/libxmlrpc/base64.c
 @@ -18,8 +18,6 @@
