@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the core PHP 5.4 packages alongside Apache 2.2 inside the chroot and
-# runs basic ABI, CLI, mod_php keep-alive, and virtual() subrequest smoke tests.
+# runs basic ABI, CLI, sequential mod_php request, and virtual() subrequest smoke tests.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -20,11 +20,24 @@ php -v
 php -m | head -n 40
 
 echo "==> Checking Apache 2.2 config and libphp5.so symbol resolution"
-apache2ctl -t
 
 TMP_HTML=$(mktemp -d /var/www/php54-smoke.XXXXXX)
 chmod 0755 "$TMP_HTML"
-trap 'rm -rf "$TMP_HTML"; service apache2 stop >/dev/null 2>&1 || true' EXIT
+APACHE_CONF=/etc/apache2/conf.d/php54-openbasedir-smoke.conf
+trap 'rm -f "$APACHE_CONF"; rm -rf "$TMP_HTML"; service apache2 stop >/dev/null 2>&1 || true' EXIT
+
+cat > "$APACHE_CONF" <<EOF
+<Directory "$TMP_HTML">
+    php_admin_value open_basedir "$TMP_HTML"
+</Directory>
+<Directory "$TMP_HTML/engine-off">
+    php_admin_flag engine off
+</Directory>
+EOF
+
+mkdir -p "$TMP_HTML/engine-off"
+chmod 0755 "$TMP_HTML/engine-off"
+apache2ctl -t
 
 cat > "$TMP_HTML/sub.php" <<'EOF'
 <?php echo "SUB:" . getmypid(); ?>
@@ -33,13 +46,29 @@ EOF
 cat > "$TMP_HTML/index.php" <<'EOF'
 <?php
 header('Content-Type: text/plain');
-echo "VER=" . PHP_VERSION . " SAPI=" . php_sapi_name() . " PID=" . getmypid() . " ";
-virtual(basename(__DIR__) . '/sub.php');
-echo "\n";
+$case = isset($_GET['case']) ? $_GET['case'] : 'normal';
+$target = '/__PHP54_SMOKE_DIR__/sub.php';
+if ($case === 'early') {
+	$target = '/__PHP54_SMOKE_DIR__/engine-off/sub.php';
+}
+$expected = realpath(__DIR__);
+$before = ini_get('open_basedir');
+@virtual($target);
+$after = ini_get('open_basedir');
+$outside = @file_get_contents('/etc/hosts');
+$restricted_before = strpos($before, $expected) !== false;
+$restricted_after = strpos($after, $expected) !== false;
+if (!$restricted_before || !$restricted_after || $outside !== false) {
+	echo "OPEN_BASEDIR_REGRESSION case=$case before=$before after=$after outside=" . ($outside === false ? 'blocked' : 'readable') . "\n";
+	exit;
+}
+echo "OPEN_BASEDIR_OK case=$case SAPI=" . php_sapi_name() . " PID=" . getmypid() . " before=$before after=$after outside=blocked\n";
 EOF
 
-# Point virtual() at the relative path under DocumentRoot.
-sed -i "s|virtual(basename(__DIR__) . '/sub.php')|virtual('/$(basename "$TMP_HTML")/sub.php')|" "$TMP_HTML/index.php"
+sed -i "s|__PHP54_SMOKE_DIR__|$(basename "$TMP_HTML")|" "$TMP_HTML/index.php"
+cat > "$TMP_HTML/engine-off/sub.php" <<'EOF'
+<?php echo "EARLY_ENGINE_OFF"; ?>
+EOF
 
 ERROR_LOG="/var/log/apache2/error.log"
 BEFORE_LINES=0
@@ -50,20 +79,33 @@ fi
 service apache2 start
 URL="http://127.0.0.1/$(basename "$TMP_HTML")/index.php"
 for i in 1 2 3 4 5 6 7 8 9 10; do
-  BODY=$(python - "$URL" <<'PY'
+  CASE=normal
+  if [ $((i % 2)) -eq 0 ]; then
+    CASE=early
+  fi
+  BODY=$(python - "$URL" "$CASE" <<'PY'
 import sys, urllib2
-resp = urllib2.urlopen(sys.argv[1], timeout=10)
+url = sys.argv[1] + '?case=' + sys.argv[2]
+resp = urllib2.urlopen(url, timeout=10)
 print(resp.read().strip())
 PY
   )
-  echo "REQ $i: $BODY"
-  case "$BODY" in
-    *"VER=5.4.45"*SAPI=apache2handler*SUB:*) ;;
-    *)
-      echo "Unexpected smoke response: $BODY" >&2
+  echo "REQ $i ($CASE): $BODY"
+  echo "$BODY" | grep -q "OPEN_BASEDIR_OK case=$CASE" || {
+    echo "Unexpected open_basedir smoke response: $BODY" >&2
+    exit 1
+  }
+  if [ "$CASE" = normal ]; then
+    echo "$BODY" | grep -q 'SUB:' || {
+      echo "virtual() did not execute subrequest: $BODY" >&2
       exit 1
-      ;;
-  esac
+    }
+  else
+    echo "$BODY" | grep -q 'EARLY_ENGINE_OFF' || {
+      echo "engine-off subrequest did not take the early handler path: $BODY" >&2
+      exit 1
+    }
+  fi
 done
 
 service apache2 stop

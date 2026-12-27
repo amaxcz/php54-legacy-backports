@@ -27,7 +27,7 @@ Example usage:
 Inside the Debian 7 Wheezy chroot, `scripts/build_wheezy.sh` installs and smoke-tests every packaged PHP 5.4 SAPI:
 
 - `php5-cli` — full isolated PHPT suite (`scripts/run_phpt_tests.sh`) gated by `scripts/check_phpt_baseline.py` on the Ubuntu runner (Wheezy ships Python 3.2).
-- `libapache2-mod-php5` — Apache 2.2 keep-alive and `virtual()` subrequest checks (`scripts/test_apache_mod_php.sh`).
+- `libapache2-mod-php5` — Apache 2.2 sequential request and `virtual()` subrequest checks, including `php_admin_value open_basedir` preservation after a normal or early-exit subrequest (`scripts/test_apache_mod_php.sh`).
 - `php5-cgi` — live CGI request plus CVE-2012-1823 `QUERY_STRING=-s` safety check (`scripts/test_php_sapis.sh`).
 - `php5-fpm` — config validation, Unix-socket FastCGI request, `/status`, and `SIGHUP` reload check (`scripts/test_php_sapis.sh`).
 - `libphp5-embed` & `libapache2-mod-php5filter` — package installation and `ldd` resolution checks (`scripts/test_php_sapis.sh`).

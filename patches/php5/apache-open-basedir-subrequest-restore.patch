@@ -1,0 +1,19 @@
+Description: Restore parent Apache PHP settings after an included request
+ Reapply the parent per-directory configuration after an included request
+ restores its own INI entries. This keeps php_admin_value restrictions such
+ as open_basedir in force for the remainder of the parent PHP request.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+diff --git a/sapi/apache2handler/sapi_apache2.c b/sapi/apache2handler/sapi_apache2.c
+--- a/sapi/apache2handler/sapi_apache2.c
++++ b/sapi/apache2handler/sapi_apache2.c
+@@ -607,6 +607,7 @@ static void php_apache_ini_dtor(request_rec *r, request_rec *p TSRMLS_DC)
+ 	}
+ 	if (p) {
+ 		((php_struct *)SG(server_context))->r = p;
++		apply_config(ap_get_module_config(p->per_dir_config, &php5_module));
+ 	} else {
+ 		apr_pool_cleanup_run(r->pool, (void *)&SG(server_context), php_server_context_cleanup);
+ 	}

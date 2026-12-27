@@ -1,7 +1,7 @@
 # php54-legacy-backports
 
-> **WARNING: Heavy development — not ready for production use.**
-> This repository is currently being stabilized and verified in CI (starting with Debian 7 Wheezy). Do not deploy packages or APT configuration from this repository to production systems until the first verified release is published.
+> **Status: CI-verified Wheezy release published.**
+> The published packages passed the repository's Wheezy CI build and smoke checks. CI does not establish compatibility with a specific legacy production host; validate the package set on the target system and keep the previous packages available for rollback.
 
 [Project website and APT repository](https://php54-legacy-backports.dont-stop-me-now.com/)
 
@@ -9,8 +9,8 @@ Security backports for **PHP 5.4.45** on **Debian 7 Wheezy (`amd64`)**, built re
 
 ## Current Status
 
-- **`php5` `5.4.45-0+deb7u30+amaxcz.*`** — Debian 7 Wheezy (`wheezy`) builds using the default system OpenSSL (`--with-openssl=/usr`).
-- **Zero-fuzz patch series** — `patches/php5/` contains **178 patches** layered cleanly on top of the 186 stock Debian 7 ELTS patches (`upstream-tarballs.sha` → `patched-source.sha`).
+- **`php5` `5.4.45-1+amaxcz.*`** — Debian 7 Wheezy (`wheezy`) builds using the default system OpenSSL (`--with-openssl=/usr`).
+- **Zero-fuzz patch series** — `patches/php5/` contains **179 patches** layered cleanly on top of the 186 stock Debian 7 ELTS patches (`upstream-tarballs.sha` → `patched-source.sha`).
 - **Isolated PHPT test runner** — `scripts/run_phpt_tests.sh` runs PHP's built-in `run-tests.php` with `-n` and an empty `PHPRC` so system `/etc/php5/cli/php.ini` modules never collide with build-tree modules.
 - **APT & VEX Security Portal** — signed APT repository (`wheezy`) with monthly `Valid-Until` refresh and [`security.csv`](security.csv) published via `gh-pages`.
 
@@ -22,15 +22,15 @@ This build includes backports protecting against the **`php2shell`** vulnerabili
 - `CVE-2026-126714`, `CVE-2026-128064`, `CVE-2026-128988`, `CVE-2026-129496`
 - `CVE-2026-129289` (via `FPM-incomplete-stdin-record.patch` + `security-review-followups.patch`)
 - `CVE-2026-151113` / `CVE-2026-150630` (Apache lifecycle)
-- `GHSA-588p-2r25-9crr` (`mysqlnd`) and `GHSA-8mvj-9vcm-2r68` (`ps_files_path_create()` defense-in-depth)
+- `GHSA-8mvj-9vcm-2r68` (`ps_files_path_create()` defense-in-depth)
 
 …and many other security fixes across PHP 5.4 core and Wave-1 PECL extensions (`Zend OPcache`, `APCu`, `igbinary`), including static-analysis, UBSan, ASan, TSan, and Valgrind findings. See [`security.csv`](security.csv) for the full tracked list.
 
 ## Scope and System Libraries
 
 - Builds currently link against **default system OpenSSL** (`--with-openssl=/usr`) and distribution runtime libraries (`libpcre3`, `zlib1g`, `libxml2`, `libmysqlclient18`, etc.). Static dependency bundling is intentionally out of scope for this cycle.
-- `php5-mysql` delegates SQL escaping to the system `libmysqlclient18` library rather than `mysqlnd`.
-- PECL extensions (such as `Zend OPcache`) are packaged outside this repository.
+- The release provides mutually exclusive `php5-mysql` and `php5-mysqlnd` package variants. `php5-mysql` uses the system `libmysqlclient18`; `php5-mysqlnd` uses PHP's bundled `mysqlnd` backend for `mysql`, `mysqli`, and `pdo_mysql`.
+- This repository patches, builds, and tests the Wave-1 PECL packages `zendopcache` 7.0.5, `apcu` 4.0.11, and `igbinary` 2.0.8. Other PECL extensions are outside the current project scope.
 
 ## APT Repository, Installation, and Upgrade
 
@@ -66,6 +66,6 @@ apt-get upgrade
 ## Testing and Verification
 
 - **PHPT test suite:** `scripts/run_phpt_tests.sh` runs PHP's built-in `run-tests.php` cleanly without host `php.ini` interference. See [docs/phpt-testing.md](docs/phpt-testing.md).
-- **Apache 2.2 integration:** `scripts/test_apache_mod_php.sh` installs `libapache2-mod-php5` and verifies `apache2ctl -t`, keep-alive requests, `virtual()` subrequests, and clean error logs.
+- **Apache 2.2 integration:** `scripts/test_apache_mod_php.sh` verifies ten sequential `mod_php` requests, ordinary and early-exit `virtual()` subrequests, and that `php_admin_value open_basedir` still blocks access to `/etc/hosts` afterward. It does not test reuse of a single keep-alive connection.
 - **Consistency checks:** `scripts/lint_vex.py` validates `security.csv`, `patches/php5/series`, pinned SHAs, and README patch counts.
 - **Sanitizers:** `.github/workflows/sanitizer-check.yml` builds PHP 5.4 CLI with ASan/UBSan in CI and runs targeted PHPT suites.

@@ -50,6 +50,7 @@ CVE-2026-109619,main,fixed,CVE-2026-109618_CVE-2026-109619.patch,Multipart heade
 CVE-2026-126714,session,fixed,CVE-2026-126714.patch,Backported ext/session/mod_files.c security fix
 CVE-2026-128064,streams,fixed,CVE-2026-128064.patch,Backported HTTP/FTP stream wrapper security fix
 CVE-2026-128988,standard,fixed,CVE-2026-128988_CVE-2026-150185_CVE-2026-151083.patch,Multibyte POSIX shell escaping hardening
+CVE-2026-129289,fpm,fixed,FPM-incomplete-stdin-record.patch;security-review-followups.patch,Reject incomplete FastCGI STDIN records
 CVE-2026-129291,fpm,fixed,CVE-2026-129291.patch,Backported sapi/fpm/fpm/fpm_children.c security fix
 CVE-2026-129496,main,fixed,CVE-2026-129496.patch,Reset PG(modules_activated) before module deactivation
 CVE-2026-129538,cgi,fixed,CVE-2026-129538.patch,Backported sapi/cgi/cgi_main.c PATH_INFO bounds fix
@@ -66,4 +67,5 @@ GHSA-wg4p-4hqh-c3g9,xml,fixed,GHSA-wg4p-4hqh-c3g9.patch,XML_OPTION_SKIP_TAGSTART
 GHSA-3mg3-cr28-46gc,fpm,fixed,GHSA-3mg3-cr28-46gc-fpm-status-escaping.patch,FPM status field escaping
 GHSA-626f-5vcj-8h2p,main,fixed,GHSA-626f-5vcj-8h2p-upload-startup-cleanup.patch,Upload startup cleanup
 GHSA-68fq-fh7h-f8gr,phar,fixed,GHSA-68fq-fh7h-f8gr-phar-signature-downgrade.patch,Phar signature downgrade protection
+GHSA-8mvj-9vcm-2r68,session,fixed,GHSA-8mvj-9vcm-2r68-session-path-check.patch,Validate session key before constructing the session file path (defense-in-depth)
 GH-25329,zend,fixed,GH-25329-string-offset-error-handler-lifetime.patch,Retain string offset operands across user error handlers
