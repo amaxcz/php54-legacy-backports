@@ -717,9 +717,9 @@ jobs:
           CC=gcc OPT_FLAG=-O1 SAN_FLAGS="-fanalyzer -Wno-analyzer-malloc-leak" \
             repo/scripts/build_sanitizer_stack.sh "$PWD/repo" "$PWD/tarballs" "$PWD/build-gcc" \
             2>&1 | tee reports/static-analysis/gcc-fanalyzer.log || { tail -n 80 reports/static-analysis/gcc-fanalyzer.log; exit 1; }
-          grep -E 'warning:.*\[-Wanalyzer-' reports/static-analysis/gcc-fanalyzer.log \
-            | sed -E 's|^.*/(Zend|main|ext|sapi|zendopcache-[^/]+|apcu-[^/]+|igbinary-[^/]+)/|\1/|' \
-            | sort -u > reports/static-analysis/gcc-fanalyzer-unique.txt || true
+          LC_ALL=C grep -E 'warning:.*\[-Wanalyzer-' reports/static-analysis/gcc-fanalyzer.log \
+            | LC_ALL=C sed -E 's|^.*/(Zend|main|ext|sapi|zendopcache-[^/]+|apcu-[^/]+|igbinary-[^/]+)/|\1/|' \
+            | LC_ALL=C sort -u > reports/static-analysis/gcc-fanalyzer-unique.txt || true
           echo "- gcc -fanalyzer unique warnings: \`$(wc -l < reports/static-analysis/gcc-fanalyzer-unique.txt)\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run Clang scan-build on PHP + Wave-1 PECL (report-only)

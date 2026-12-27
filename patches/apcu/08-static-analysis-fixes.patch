@@ -1,0 +1,261 @@
+Description: Fix static analysis findings in APCu 4.0.11 (run 52046033175)
+ 1. php_apc.c (core.StackAddressEscape, P0):
+    In zif_apcu_store(), the function executed early return/RETURN_FALSE/
+    RETURN_TRUE statements directly inside a zend_try { ... } zend_catch { ... }
+    block, bypassing zend_end_try(). That left EG(bailout) pointing to the
+    local __bailout jmp_buf of an exited stack frame. If any later code in the
+    same request triggered zend_bailout(), longjmp() would jump into stale stack
+    memory. Fix by recording the outcome in a local ret_mode variable and
+    returning only after zend_end_try() and HANDLE_UNBLOCK_INTERRUPTIONS().
+ 2. apc_bin.c (core.NullDereference, P1):
+    apc_bin_dump() guarded memset(bd->entries, ...) against NULL, then
+    unconditionally indexed bd->entries[count] inside the loop. If
+    apc_bd_alloc_ex() fails with snap_count > 0, clean up the snapshot,
+    llist, hash tables, pool_ptr, and bd and return NULL instead of crashing.
+ 3. apc_sma.c (core.NonNullParamChecker, P1):
+    Guard memcpy(&mask[strlen(mask)-6], "XXXXXX", 6) with mask != NULL and
+    strlen(mask) >= 6 so short or NULL file masks cannot trigger undefined
+    behavior or a crash when multiple segments are configured.
+ 4. apc_cache.c (core.DivideZero, P2 defensive):
+    Guard against dst->nTableSize == 0 before computing curr->h % dst->nTableSize
+    in my_copy_hashtable().
+ 5. apc_mmap.c (security.insecureAPI.mktemp, P2):
+    Replace the TOCTOU-prone mktemp() call before shm_open(..., O_CREAT|O_EXCL)
+    with a bounded 64-attempt suffix generation loop retrying only on EEXIST.
+    This eliminates mktemp() without changing the POSIX shm_open semantics.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/php_apc.c
++++ b/php_apc.c
+@@ -651,69 +651,70 @@
+         ttl = UINT_MAX;
+     }
+ 
+-    HANDLE_BLOCK_INTERRUPTIONS();
+-    zend_try {
+-	/* keep it tidy */
+     {
+-		if (APCG(serializer_name)) {
+-        	/* Avoid race conditions between MINIT of apc and serializer exts like igbinary */
+-		    apc_cache_serializer(apc_user_cache, APCG(serializer_name) TSRMLS_CC);
+-		}
++        int ret_mode = 0; /* 0 = FALSE, 1 = TRUE, 2 = array already in return_value */
+ 
+-		if (Z_TYPE_P(key) == IS_ARRAY) {
+-            
+-            zval **hentry;
+-            char *hkey = NULL;
+-            zend_uint hkey_len;
+-            zend_ulong hkey_idx;
++        HANDLE_BLOCK_INTERRUPTIONS();
++        zend_try {
++        /* keep it tidy */
++        {
++            if (APCG(serializer_name)) {
++                /* Avoid race conditions between MINIT of apc and serializer exts like igbinary */
++                apc_cache_serializer(apc_user_cache, APCG(serializer_name) TSRMLS_CC);
++            }
+ 
+-            HashPosition hpos;
+-            HashTable* hash = Z_ARRVAL_P(key);
++            if (Z_TYPE_P(key) == IS_ARRAY) {
+ 
+-            /* note: only indicative of error */
+-		    array_init(return_value);
+-		    zend_hash_internal_pointer_reset_ex(hash, &hpos);
+-		    while(zend_hash_get_current_data_ex(hash, (void**)&hentry, &hpos) == SUCCESS) {
+-		        zend_hash_get_current_key_ex(hash, &hkey, &hkey_len, &hkey_idx, 0, &hpos);
+-		        if (hkey) {
+-		            if(!apc_cache_store(apc_user_cache, hkey, hkey_len, *hentry, (zend_uint) ttl, exclusive TSRMLS_CC)) {
+-		                add_assoc_long_ex(return_value, hkey, hkey_len, -1);  /* -1: insertion error */
+-		            }
+-                    /* reset key for next element */
+-		            hkey = NULL;
+-		        } else {
+-		            add_index_long(return_value, hkey_idx, -1);  /* -1: insertion error */
+-		        }
+-		        zend_hash_move_forward_ex(hash, &hpos);
+-		    }
+-			HANDLE_UNBLOCK_INTERRUPTIONS();
+-			return;
+-		} else {
+-            if (Z_TYPE_P(key) == IS_STRING) {
+-			    if (!val) {
+-                    /* nothing to store */
+-    	            HANDLE_UNBLOCK_INTERRUPTIONS();
+-    	            RETURN_FALSE;
+-    	        }
+-                /* return true on success */
+-    			if(apc_cache_store(apc_user_cache, Z_STRVAL_P(key), Z_STRLEN_P(key) + 1, val, (zend_uint) ttl, exclusive TSRMLS_CC)) {
+-			        HANDLE_UNBLOCK_INTERRUPTIONS();
+-    	            RETURN_TRUE;
+-                }
+-    		} else {
+-                apc_warning("apc_store expects key parameter to be a string or an array of key/value pairs." TSRMLS_CC);
+-    		}
+-        }
+-	}
+-    } zend_catch {
++                zval **hentry;
++                char *hkey = NULL;
++                zend_uint hkey_len;
++                zend_ulong hkey_idx;
++
++                HashPosition hpos;
++                HashTable* hash = Z_ARRVAL_P(key);
++
++                /* note: only indicative of error */
++                array_init(return_value);
++                zend_hash_internal_pointer_reset_ex(hash, &hpos);
++                while(zend_hash_get_current_data_ex(hash, (void**)&hentry, &hpos) == SUCCESS) {
++                    zend_hash_get_current_key_ex(hash, &hkey, &hkey_len, &hkey_idx, 0, &hpos);
++                    if (hkey) {
++                        if(!apc_cache_store(apc_user_cache, hkey, hkey_len, *hentry, (zend_uint) ttl, exclusive TSRMLS_CC)) {
++                            add_assoc_long_ex(return_value, hkey, hkey_len, -1);  /* -1: insertion error */
++                        }
++                        /* reset key for next element */
++                        hkey = NULL;
++                    } else {
++                        add_index_long(return_value, hkey_idx, -1);  /* -1: insertion error */
++                    }
++                    zend_hash_move_forward_ex(hash, &hpos);
++                }
++                ret_mode = 2;
++            } else {
++                if (Z_TYPE_P(key) == IS_STRING) {
++                    if (val) {
++                        /* return true on success */
++                        if(apc_cache_store(apc_user_cache, Z_STRVAL_P(key), Z_STRLEN_P(key) + 1, val, (zend_uint) ttl, exclusive TSRMLS_CC)) {
++                            ret_mode = 1;
++                        }
++                    }
++                } else {
++                    apc_warning("apc_store expects key parameter to be a string or an array of key/value pairs." TSRMLS_CC);
++                }
++            }
++        }
++        } zend_catch {
++            HANDLE_UNBLOCK_INTERRUPTIONS();
++            zend_bailout();
++        } zend_end_try();
++
+         HANDLE_UNBLOCK_INTERRUPTIONS();
+-        zend_bailout();
+-    } zend_end_try();
+-	
+-	HANDLE_UNBLOCK_INTERRUPTIONS();
+-	
+-	/* default */
+-    RETURN_FALSE;
++
++        if (ret_mode == 2) {
++            return;
++        }
++        RETURN_BOOL(ret_mode == 1);
++    }
+ }
+ /* }}} */
+ 
+--- a/apc_bin.c
++++ b/apc_bin.c
+@@ -574,6 +574,22 @@
+         apc_bd_alloc_ex((void*)((unsigned char *)bd + header_size), bd->size - header_size - 1 TSRMLS_CC);
+         bd->num_entries = snap_count;
+         bd->entries = apc_bd_alloc_ex(NULL, sizeof(apc_bd_entry_t) * snap_count TSRMLS_CC);
++        if (snap_count > 0 && !bd->entries) {
++            apc_dump_release_entries(cache, items, snap_count TSRMLS_CC);
++            if (items) {
++                efree(items);
++            }
++            zend_llist_destroy(&ll);
++            zend_hash_destroy(&APCG(apc_bd_alloc_list));
++            if (user_vars) {
++                zend_hash_destroy(user_vars);
++                efree(user_vars);
++            }
++            efree(pool_ptr);
++            efree(bd);
++            apc_warning("Unable to allocate memory for bin dump entries." TSRMLS_CC);
++            return NULL;
++        }
+         if (bd->entries && snap_count > 0) {
+             memset(bd->entries, 0, sizeof(apc_bd_entry_t) * snap_count);
+         }
+--- a/apc_sma.c
++++ b/apc_sma.c
+@@ -309,8 +309,9 @@
+ 
+ #if APC_MMAP
+         sma->segs[i] = apc_mmap(mask, sma->size TSRMLS_CC);
+-        if(sma->num != 1) 
++        if (sma->num != 1 && mask && strlen(mask) >= 6) {
+ 			memcpy(&mask[strlen(mask)-6], "XXXXXX", 6);
++        }
+ #else
+         sma->segs[i] = apc_shm_attach(
+ 			apc_shm_create(i, sma->size TSRMLS_CC), 
+--- a/apc_cache.c
++++ b/apc_cache.c
+@@ -1265,6 +1265,10 @@
+     memset(dst->arBuckets, 0, dst->nTableSize * sizeof(Bucket*));
+     dst->pInternalPointer = NULL;
+     dst->pListHead = NULL;
++
++    if (dst->nTableSize == 0) {
++        return dst;
++    }
+ 
+     for (curr = src->pListHead; curr != NULL; curr = curr->pListNext) {
+         int n = curr->h % dst->nTableSize;
+--- a/apc_mmap.c
++++ b/apc_mmap.c
+@@ -94,15 +94,39 @@
+          * On FreeBSD these are mapped onto the regular filesystem so you can put whatever
+          * path you want here.
+          */
+-        if(!mktemp(file_mask) || file_mask[0] == '\0') {
+-            apc_error("apc_mmap: mktemp on %s failed:" TSRMLS_CC, file_mask);
+-            goto error;
++        {
++            static const char alnum[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
++            size_t mlen = strlen(file_mask);
++            unsigned int attempt;
++            int open_err = 0;
++
++            if (mlen < 6 || strcmp(file_mask + mlen - 6, "XXXXXX") != 0) {
++                apc_error("apc_mmap: invalid shm mask %s:" TSRMLS_CC, file_mask);
++                goto error;
++            }
++            fd = -1;
++            for (attempt = 0; attempt < 64; attempt++) {
++                unsigned int rseed = (unsigned int)getpid() ^ ((unsigned int)time(NULL) << 8) ^ (attempt * 2654435761u);
++                size_t k;
++                for (k = 0; k < 6; k++) {
++                    rseed = rseed * 1103515245u + 12345u;
++                    file_mask[mlen - 6 + k] = alnum[(rseed >> 16) % (sizeof(alnum) - 1)];
++                }
++                fd = shm_open(file_mask, O_CREAT|O_EXCL|O_RDWR, S_IRUSR|S_IWUSR);
++                if (fd != -1) {
++                    break;
++                }
++                open_err = errno;
++                if (open_err != EEXIST) {
++                    break;
++                }
++            }
++            if (fd == -1) {
++                errno = open_err;
++                apc_error("apc_mmap: shm_open on %s failed:" TSRMLS_CC, file_mask);
++                goto error;
++            }
+         }
+-        fd = shm_open(file_mask, O_CREAT|O_EXCL|O_RDWR, S_IRUSR|S_IWUSR);
+-        if(fd == -1) {
+-            apc_error("apc_mmap: shm_open on %s failed:" TSRMLS_CC, file_mask);
+-            goto error;
+-        }
+         if (ftruncate(fd, size) < 0) {
+             close(fd);
+             shm_unlink(file_mask);

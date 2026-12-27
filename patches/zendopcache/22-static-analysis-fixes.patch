@@ -1,0 +1,20 @@
+Description: Guard zend_access_path() against NULL block pointer
+ Clang scan-build (run 52046033175) flagged Optimizer/block_pass.c:504 for
+ dereferencing block->access without checking block. Add a minimal NULL check
+ at entry to zend_access_path() so an unexpected NULL target block returns
+ cleanly instead of segfaulting during CFG traversal.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/Optimizer/block_pass.c
++++ b/Optimizer/block_pass.c
+@@ -501,7 +501,7 @@
+ 
+ static void zend_access_path(zend_code_block *block)
+ {
+-	if (block->access) {
++	if (!block || block->access) {
+ 		return;
+ 	}
+ 

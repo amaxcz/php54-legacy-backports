@@ -5,3 +5,4 @@
 05-audit-deadlock-and-bin-fixes.patch
 06-audit-20261227-fixes.patch
 07-audit-20261227b-fixes.patch
+08-static-analysis-fixes.patch

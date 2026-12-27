@@ -1,0 +1,97 @@
+Description: Fix core and CLI SAPI static analysis findings (run 52046033175)
+ 1. sapi/cli/php_cli_server.c (unix.Malloc, double-free, P0):
+    In php_cli_server_request_translate_vpath(), prev_path was freed at the
+    bottom of the loop without being reset to NULL. If the immediately
+    following check (q == vpath && *q != DEFAULT_SLASH) triggered, prev_path
+    was freed a second time. Reset prev_path to NULL right after freeing it
+    and remove the redundant second free.
+ 2. sapi/cli/php_cli_server.c (buggy condition, P1):
+    Fix `if (server_sock >= -1)` to `if (server_sock >= 0)` so the error
+    cleanup path never passes invalid socket descriptor -1 to closesocket().
+ 3. sapi/cli/php_cli.c (-Wrestrict, P1):
+    php_select(fd+1, &dfd, &wfd, &dfd, &tv) passed the same fd_set pointer to
+    two restrict-qualified parameters (readfds and exceptfds), which is
+    undefined behavior under C99. Since dfd is freshly zeroed and unused for
+    read readiness, pass NULL for readfds.
+ 4. Zend/zend_API.c (core.UndefinedBinaryOperatorResult, P1):
+    In zend_declare_property_ex(), property_info.name and name_length were
+    only initialized inside the three ZEND_ACC_PPP_MASK cases. An unexpected
+    access_type mask left them uninitialized when passed to
+    zend_new_interned_string(). Initialize both fields and treat default as
+    ZEND_ACC_PUBLIC (matching existing fallback semantics).
+ 5. Zend/zend_builtin_functions.c (-Wanalyzer-deref-before-check, P2):
+    If an object's ->get() handler returns NULL, jumping back to repeat:
+    would immediately dereference NULL in Z_TYPE_P(val). Guard with
+    `if (!val) { break; }` before jumping to repeat:.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -1390,13 +1390,11 @@
+ 		}
+ 		if (prev_path) {
+ 			pefree(prev_path, 1);
++			prev_path = NULL;
+ 			*q = DEFAULT_SLASH;
+ 		}
+ 		while (q > vpath && *(--q) != DEFAULT_SLASH);
+ 		if (q == vpath && *q != DEFAULT_SLASH) {
+-			if (prev_path) {
+-				pefree(prev_path, 1);
+-			}
+ 			pefree(buf, 1);
+ 			return;
+ 		}
+@@ -2280,7 +2278,7 @@
+ 		if (_router) {
+ 			pefree(_router, 1);
+ 		}
+-		if (server_sock >= -1) {
++		if (server_sock >= 0) {
+ 			closesocket(server_sock);
+ 		}
+ 	}
+--- a/sapi/cli/php_cli.c
++++ b/sapi/cli/php_cli.c
+@@ -244,7 +244,7 @@
+ 	tv.tv_sec = FG(default_socket_timeout);
+ 	tv.tv_usec = 0;
+ 
+-	ret = php_select(fd+1, &dfd, &wfd, &dfd, &tv);
++	ret = php_select(fd+1, NULL, &wfd, &dfd, &tv);
+ 
+ 	return ret != -1;
+ }
+--- a/Zend/zend_API.c
++++ b/Zend/zend_API.c
+@@ -3395,6 +3395,8 @@
+ 				break;
+ 		}
+ 	}
++	property_info.name = NULL;
++	property_info.name_length = 0;
+ 	switch (access_type & ZEND_ACC_PPP_MASK) {
+ 		case ZEND_ACC_PRIVATE: {
+ 				char *priv_name;
+@@ -3415,6 +3417,7 @@
+ 			}
+ 			break;
+ 		case ZEND_ACC_PUBLIC:
++		default:
+ 			if (IS_INTERNED(name)) {
+ 				property_info.name = (char*)name;
+ 			} else {
+--- a/Zend/zend_builtin_functions.c
++++ b/Zend/zend_builtin_functions.c
+@@ -682,6 +682,9 @@
+ 			if (!val_free) {
+ 				if (Z_OBJ_HT_P(val)->get) {
+ 					val_free = val = Z_OBJ_HT_P(val)->get(val TSRMLS_CC);
++					if (!val) {
++						break;
++					}
+ 					goto repeat;
+ 				} else if (Z_OBJ_HT_P(val)->cast_object) {
+ 					ALLOC_INIT_ZVAL(val_free);

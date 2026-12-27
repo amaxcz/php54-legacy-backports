@@ -19,3 +19,4 @@
 19-hash-indirect-reloc.patch
 20-audit-20261227-fixes.patch
 21-audit-20261227b-fixes.patch
+22-static-analysis-fixes.patch

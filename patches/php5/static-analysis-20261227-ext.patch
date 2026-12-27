@@ -1,0 +1,190 @@
+Description: Fix extension static analysis findings (run 52046033175)
+ 1. ext/zip/php_zip.c (-Wanalyzer-use-of-uninitialized-value + zip_file leak, P1):
+    In php_zip_get_from(), initialize filename to NULL and guard the
+    zip_fopen() fallback with `else if (filename)`. Also call zip_fclose(zf)
+    on the `n < 1` early return path so the zip_file handle is not leaked
+    when zip_fread() returns 0 or an error.
+ 2. ext/fileinfo/libmagic/readcdf.c (core.uninitialized.Branch, P1):
+    In cdf_file_property_info(), the loop incremented j unconditionally even
+    when isprint((unsigned char)*s) was false, leaving uninitialized stack
+    bytes inside vbuf (including vbuf[0]) that were subsequently read by
+    `if (vbuf[0])` and file_printf(). Initialize vbuf[0] = '\0' and only
+    advance j when a printable byte is written.
+ 3. ext/sockets/sockets.c (core.uninitialized.Branch, P2 defensive):
+    Reset dest_element = NULL before zend_hash_get_current_key_ex() in
+    sock_array_to_fd_set()/php_sock_array_from_fd_set() so the subsequent
+    `if (dest_element)` check never reads a stale or uninitialized pointer if
+    HASH_KEY_NON_EXISTENT is returned.
+ 4. ext/mbstring/oniguruma/regparse.c (unix.Malloc + core.CallAndMessage, P1):
+    - Initialize `not = 0` before parse_ctype_to_enc_ctype().
+    - Free `qn` if node_new_effect(EFFECT_STOP_BACKTRACK) returns NULL for
+      possessive quantifiers instead of leaking it via CHECK_NULL_RETURN_VAL.
+    - Free `node` if parse_branch() fails inside the alternation loop of
+      parse_subexp(), matching the existing cleanup on the first branch.
+ 5. ext/json/JSON_parser.c (core.CallAndMessage, P2 defensive):
+    Initialize mval = NULL right before json_create_zval(&mval, ...).
+ 6. ext/phar/tar.c & ext/phar/zip.c (-Wstringop-truncation, 6 warnings):
+    Replace strncpy() with memcpy() for fixed-length binary signatures
+    ("ustar", "00", "        ", "PK\3\4", "PK\1\2", "PK\5\6") that are
+    deliberately not NUL-terminated.
+ 7. ext/reflection/php_reflection.c (108x core.NullDereference):
+    Add `return;` immediately after php_error_docref(..., E_ERROR, ...) in
+    GET_REFLECTION_OBJECT_PTR(). Because php_error_docref is not declared
+    noreturn, static analyzers assumed execution could fall through with
+    intern == NULL; adding return; makes the control-flow termination explicit
+    with zero runtime overhead.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/ext/zip/php_zip.c
++++ b/ext/zip/php_zip.c
+@@ -2515,7 +2515,7 @@
+ 	struct zip_stat sb;
+ 	struct zip_file *zf;
+ 
+-	char *filename;
++	char *filename = NULL;
+ 	int	filename_len;
+ 	long index = -1;
+ 	long flags = 0;
+@@ -2551,8 +2551,10 @@
+ 	}
+ 	if (index >= 0) {
+ 		zf = zip_fopen_index(intern, index, flags);
+-	} else {
++	} else if (filename) {
+ 		zf = zip_fopen(intern, filename, flags);
++	} else {
++		RETURN_FALSE;
+ 	}
+ 
+ 	if (zf == NULL) {
+@@ -2562,6 +2564,7 @@
+ 	buffer = safe_emalloc(len, 1, 2);
+ 	n = zip_fread(zf, buffer, len);
+ 	if (n < 1) {
++		zip_fclose(zf);
+ 		efree(buffer);
+ 		RETURN_EMPTY_STRING();
+ 	}
+--- a/ext/fileinfo/libmagic/readcdf.c
++++ b/ext/fileinfo/libmagic/readcdf.c
+@@ -98,12 +98,13 @@
+                                 if (info[i].pi_type == CDF_LENGTH32_WSTRING)
+                                     k++;
+                                 s = info[i].pi_str.s_buf;
++                                vbuf[0] = '\0';
+                                 for (j = 0; j < sizeof(vbuf) && len--;
+-                                    j++, s += k) {
++                                    s += k) {
+                                         if (*s == '\0')
+                                                 break;
+                                         if (isprint((unsigned char)*s))
+-                                                vbuf[j] = *s;
++                                                vbuf[j++] = *s;
+                                 }
+                                 if (j == sizeof(vbuf))
+                                         --j;
+--- a/ext/sockets/sockets.c
++++ b/ext/sockets/sockets.c
+@@ -999,6 +999,7 @@
+ 
+ 		if (PHP_SAFE_FD_ISSET(php_sock->bsd_socket, fds)) {
+ 			/* Add fd to new array */
++			dest_element = NULL;
+ 			switch (zend_hash_get_current_key_ex(Z_ARRVAL_P(sock_array), &key, &key_len, &num_key, 0, NULL)) {
+ 				case HASH_KEY_IS_STRING:
+ 					zend_hash_add(new_hash, key, key_len, (void *)element, sizeof(zval *), (void **)&dest_element);
+--- a/ext/mbstring/oniguruma/regparse.c
++++ b/ext/mbstring/oniguruma/regparse.c
+@@ -4221,7 +4221,7 @@
+ 
+     case TK_CHAR_TYPE:
+       {
+-	int ctype, not;
++	int ctype, not = 0;
+ 	ctype = parse_ctype_to_enc_ctype(tok->u.subtype, &not);
+ 	r = add_ctype_to_cc(cc, ctype, not, env);
+ 	if (r != 0) return r;
+@@ -5160,7 +5160,10 @@
+       if (tok->u.repeat.possessive != 0) {
+ 	Node* en;
+ 	en = node_new_effect(EFFECT_STOP_BACKTRACK);
+-	CHECK_NULL_RETURN_VAL(en, ONIGERR_MEMORY);
++	if (IS_NULL(en)) {
++	  onig_node_free(qn);
++	  return ONIGERR_MEMORY;
++	}
+ 	NEFFECT(en).target = qn;
+ 	qn = en;
+       }
+@@ -5245,7 +5248,10 @@
+       r = fetch_token(tok, src, end, env);
+       if (r < 0) return r;
+       r = parse_branch(&node, tok, term, src, end, env);
+-      if (r < 0) return r;
++      if (r < 0) {
++        onig_node_free(node);
++        return r;
++      }
+ 
+       *headp = node_new_alt(node, NULL);
+       headp = &(NCONS(*headp).right);
+--- a/ext/json/JSON_parser.c
++++ b/ext/json/JSON_parser.c
+@@ -687,6 +687,7 @@
+                      jp->stack[jp->top] == MODE_ARRAY))
+                 {
+                     smart_str_0(&buf);
++                    mval = NULL;
+                     json_create_zval(&mval, &buf, type, options);
+                 }
+ 
+--- a/ext/phar/tar.c
++++ b/ext/phar/tar.c
+@@ -849,9 +849,9 @@
+ 		}
+ 	}
+ 
+-	strncpy(header.magic, "ustar", sizeof("ustar")-1);
+-	strncpy(header.version, "00", sizeof("00")-1);
+-	strncpy(header.checksum, "        ", sizeof("        ")-1);
++	memcpy(header.magic, "ustar", sizeof("ustar")-1);
++	memcpy(header.version, "00", sizeof("00")-1);
++	memcpy(header.checksum, "        ", sizeof("        ")-1);
+ 	entry->crc32 = phar_tar_checksum((char *)&header, sizeof(header));
+ 
+ 	if (FAILURE == phar_tar_octal(header.checksum, entry->crc32, sizeof(header.checksum)-1)) {
+--- a/ext/phar/zip.c
++++ b/ext/phar/zip.c
+@@ -838,8 +838,8 @@
+ 	memset(&local, 0, sizeof(local));
+ 	memset(&central, 0, sizeof(central));
+ 	memset(&perms, 0, sizeof(perms));
+-	strncpy(local.signature, "PK\3\4", 4);
+-	strncpy(central.signature, "PK\1\2", 4);
++	memcpy(local.signature, "PK\3\4", 4);
++	memcpy(central.signature, "PK\1\2", 4);
+ 	PHAR_SET_16(central.extra_len, sizeof(perms));
+ 	PHAR_SET_16(local.extra_len, sizeof(perms));
+ 	perms.tag[0] = 'n';
+@@ -1428,7 +1428,7 @@
+ 	pass.free_fp = pass.free_ufp = 1;
+ 	memset(&eocd, 0, sizeof(eocd));
+ 
+-	strncpy(eocd.signature, "PK\5\6", 4);
++	memcpy(eocd.signature, "PK\5\6", 4);
+ 	if (!phar->is_data && !phar->sig_flags) {
+ 		phar->sig_flags = PHAR_SIG_SHA1;
+ 	}
+--- a/ext/reflection/php_reflection.c
++++ b/ext/reflection/php_reflection.c
+@@ -104,6 +104,7 @@
+ 	if (intern == NULL || intern->ptr == NULL) {                                                            \
+ 		RETURN_ON_EXCEPTION                                                                                 \
+ 		php_error_docref(NULL TSRMLS_CC, E_ERROR, "Internal error: Failed to retrieve the reflection object");                    \
++		return;                                                                                             \
+ 	}                                                                                                       \
+ 	target = intern->ptr;                                                                                   \
+ 

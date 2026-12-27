@@ -1,0 +1,32 @@
+Description: Update igbinary_030.phpt expectation after P2-1 numeric string key fix
+ In 10-audit-20261227b-fixes.patch (P2-1), object property deserialization in
+ igbinary.c was fixed to use zend_hash_* instead of zend_symtable_update so that
+ string properties whose names look like integers (e.g. $o->{"1"} = "manual")
+ preserve their string key type instead of being silently coerced to integer
+ index [1].
+ .
+ As a result, the second "padded should get original" mismatch block in
+ tests/igbinary_030.phpt no longer occurs because the unserialized object now
+ matches the original $o (both have key ["1"]). The first mismatch block for
+ (object)array(1,2,3) remains unchanged. Remove the obsolete second expectation
+ block so the test accurately reflects the fixed behavior.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/tests/igbinary_030.phpt
++++ b/tests/igbinary_030.phpt
+@@ -76,13 +76,3 @@
+   [2]=>
+   int(3)
+ }
+-padded should get original
+-object(stdClass)#%d (1) {
+-  [1]=>
+-  string(6) "manual"
+-}
+-vs.
+-object(stdClass)#1 (1) {
+-  ["1"]=>
+-  string(6) "manual"
+-}
