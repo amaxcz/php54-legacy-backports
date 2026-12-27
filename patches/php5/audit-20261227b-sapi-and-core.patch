@@ -1,0 +1,887 @@
+Description: Audit 2026-12-27b (PHP 5.4.45 SAPI & core) — apache2handler ZTS race/xbithack/defer logic, CLI server SIGSEGV/OOM/overflow/sender bugs, apache2filter double-free & filter skip, HTTP_PROXY prefix regression, CVE-2024-2756 gpc_element leak, ctype UB, xp_socket liveness, CGI/FPM doc_root underflow, fastcgi NULL checks, Zeus/milter fixes
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+This patch addresses all confirmed SAPI and main/* defects from audit
+20261227-0303 (plus its reasoning notes and verified hypotheses):
+
+1. [P0-3] Data race on HashTable::pInternalPointer in apache2handler under ZTS MPMs
+   (sapi/apache2handler/apache_config.c, sapi/apache2handler/sapi_apache2.c).
+   r->per_dir_config is shared across concurrent worker threads serving the same
+   directory. Iterating d->config / c->config with NULL instead of a local
+   HashPosition caused concurrent threads to overwrite pInternalPointer, risking
+   skipped directives (e.g. open_basedir / engine Off) or mismatched key/value pairs.
+   Why this fix: Switching solely to local HashPosition with *_ex() HashTable APIs
+   is completely thread-safe and preserves full ABI compatibility.
+
+2. [P0-4, P0-5, P1-5, P2-5] Built-in CLI server & HTTP parser hardening
+   (sapi/cli/php_cli_server.c, sapi/cli/php_http_parser.c).
+   - Fragmented header values across 3+ TCP chunks freed and nulled
+     current_header_name on chunk 2 and dereferenced NULL on chunk 3 (SIGSEGV).
+     Duplicate headers leaked permanently allocated values. Fragmented query_string
+     and request_uri leaked and truncated prior chunks. Copied header_name lacked a
+     terminating NUL.
+   - on_body() pre-allocated pemalloc(parser->content_length, 1) straight from an
+     untrusted header (single-packet OOM) and php_http_parser.c multiplied
+     content_length by 10/16 without overflow checks and ignored on_body() errors.
+   - php_cli_server_content_sender_send() broke out of switch instead of returning
+     on partial send(), reordering/dropping response chunks and leaking memory.
+   - translate_vpath() rolled q left of vpath (above document_root with size
+     underflow), and send_through() returned nbytes_left instead of sent bytes and
+     looped forever on send() == 0.
+   Why this fix: Each defect is fixed locally in place without changing CLI server
+   architecture or breaking existing request semantics.
+
+3. [P0-6, P2-7] apache2filter double-free and skipped output filter
+   (sapi/apache2filter/sapi_apache2.c).
+   - Returning 0 after calling sapi_free_header() on colon-less headers caused
+     main/SAPI.c:sapi_header_add_op() to free the same header a second time.
+   - php_output_filter stored ctx->f = f->next, yet both php_apache_sapi_ub_write()
+     and php_apache_sapi_flush() called ap_pass_brigade(f->next, bb), skipping one
+     output filter or hitting NULL.
+   Why this fix: Matches apache2handler's ownership contract (caller frees on
+   non-ADD return) and passes the brigade directly to f in both ub_write and flush.
+
+4. [P1-1] Regression in CVE-2016-5385 backport (main/SAPI.c: sapi_getenv()).
+   strncasecmp(name, "HTTP_PROXY", name_len) matched any prefix ("", "H", "HTTP",
+   "HTTP_"), blocking legitimate environment variables. Checking exact length 10
+   (or name_len > 10 && name[10] == '\0') fixes prefixes while still blocking
+   embedded-NUL bypasses like "HTTP_PROXY\0x".
+
+5. [P1-2, P2-3, H3, H4] apache2handler custom-patch and handler fixes
+   (sapi/apache2handler/sapi_apache2.c, php_functions.c).
+   - P1-2: Check effective xbithack from get_php_config(conf, ...) before returning
+     DECLINED on nested/deferred requests (prevented source disclosure).
+   - P2-3: Clear ctx->content_type on SAPI_HEADER_DELETE(Content-Type) and
+     SAPI_HEADER_DELETE_ALL; validate sline[7] is an ASCII digit before setting
+     proto_num; avoid global static saved_umask race (stack variable under #ifndef
+     ZTS); remove duplicate ADD_LONG(mtime) overwriting ADD_TIME(mtime).
+   - H3: Clear filter->ctx = NULL before ap_remove_output_filter().
+   - H4: In php_apache_defer_request(), do not silently swallow a second distinct
+     deferred request as DONE with eos_sent=1; log and return
+     HTTP_INTERNAL_SERVER_ERROR.
+
+6. [P1-3] Regression in CVE-2024-2756 patch (main/php_variables.c).
+   Note: php_is_forbidden_variable_name() is the CVE-2024-2756 backport guarding
+   __Host-/__Secure- cookie prefixes (not GLOBALS/_SERVER). Moving the check before
+   MAKE_STD_ZVAL(gpc_element) in plain_var: eliminates the unconditional zval leak
+   while keeping CVE-2024-2756 protection fully intact.
+
+7. [P2-1, P2-2, P2-4, H6, P2-7, fastcgi]
+   - Cast client-controlled char to (unsigned char) in isspace()/tolower() across
+     main/rfc1867.c, main/SAPI.c, and main/php_variables.c (C ctype UB).
+   - main/streams/xp_socket.c: separate recv(..., MSG_PEEK) == 0 (clean EOF) from
+     n < 0 && errno != EWOULDBLOCK so stale errno cannot report dead sockets alive.
+   - sapi/cgi/cgi_main.c & sapi/fpm/fpm/fpm_main.c: fix off-by-one trailing slash
+     check after zend_dirname(); move Win32 efree(doc_root) inside if (doc_root);
+     ensure trailing CRLF on truncated status line; fix H6 OOB read (s2 - 1) when
+     doc_root_len == 0 by clamping start >= 0.
+   - sapi/cgi/fastcgi.c: check fcgi_hash_strndup() return values for NULL.
+   - sapi/isapi/php5isapi.c (WITH_ZEUS): guard scriptname_len <= variable_len.
+   - sapi/milter/php_milter.c: call zval_dtor(&retval) when callbacks return
+     non-long values.
+
+---
+--- a/sapi/apache2handler/apache_config.c
++++ b/sapi/apache2handler/apache_config.c
+@@ -187,12 +187,13 @@
+ 	char *str;
+ 	uint str_len;
+ 	php_dir_entry *data;
++	HashPosition pos;
+ 	
+-	for (zend_hash_internal_pointer_reset(&d->config);
++	for (zend_hash_internal_pointer_reset_ex(&d->config, &pos);
+ 			zend_hash_get_current_key_ex(&d->config, &str, &str_len, NULL, 0, 
+-				NULL) == HASH_KEY_IS_STRING;
+-			zend_hash_move_forward(&d->config)) {
+-		if (zend_hash_get_current_data(&d->config, (void **) &data) == SUCCESS) {
++				&pos) == HASH_KEY_IS_STRING;
++			zend_hash_move_forward_ex(&d->config, &pos)) {
++		if (zend_hash_get_current_data_ex(&d->config, (void **) &data, &pos) == SUCCESS) {
+ 			phpapdebug((stderr, "APPLYING (%s)(%s)\n", str, data->value));
+ 			if (zend_alter_ini_entry(str, str_len, data->value, data->value_len, data->status, data->htaccess?PHP_INI_STAGE_HTACCESS:PHP_INI_STAGE_ACTIVATE) == FAILURE) {
+ 				phpapdebug((stderr, "..FAILED\n"));
+--- a/sapi/apache2handler/sapi_apache2.c
++++ b/sapi/apache2handler/sapi_apache2.c
+@@ -117,10 +117,18 @@
+ 
+ 	switch (op) {
+ 		case SAPI_HEADER_DELETE:
++			if (!strcasecmp(sapi_header->header, "content-type") && ctx->content_type) {
++				efree(ctx->content_type);
++				ctx->content_type = NULL;
++			}
+ 			apr_table_unset(ctx->r->headers_out, sapi_header->header);
+ 			return 0;
+ 
+ 		case SAPI_HEADER_DELETE_ALL:
++			if (ctx->content_type) {
++				efree(ctx->content_type);
++				ctx->content_type = NULL;
++			}
+ 			apr_table_clear(ctx->r->headers_out);
+ 			return 0;
+ 
+@@ -186,7 +194,7 @@
+ 
+ 	/* httpd requires that r->status_line is set to the first digit of
+ 	 * the status-code: */
+-	if (sline && strlen(sline) > 12 && strncmp(sline, "HTTP/1.", 7) == 0 && sline[8] == ' ') {
++	if (sline && strlen(sline) > 12 && strncmp(sline, "HTTP/1.", 7) == 0 && sline[7] >= '0' && sline[7] <= '9' && sline[8] == ' ') {
+ 		ctx->r->status_line = apr_pstrdup(ctx->r->pool, sline + 9);
+ 		ctx->r->proto_num = 1000 + (sline[7]-'0');
+ 		if ((sline[7]-'0') == 0) {
+@@ -543,17 +551,23 @@
+ 	return APR_SUCCESS;
+ }
+ 
+-static int saved_umask;
+-
+-static void php_save_umask(void)
++static void php_save_umask(int *saved_umask_ptr)
+ {
+-	saved_umask = umask(077);
+-	umask(saved_umask);
++#ifndef ZTS
++	*saved_umask_ptr = umask(077);
++	umask(*saved_umask_ptr);
++#else
++	(void)saved_umask_ptr;
++#endif
+ }
+ 
+-static void php_restore_umask(void)
++static void php_restore_umask(int saved_umask_val)
+ {
+-	umask(saved_umask);
++#ifndef ZTS
++	umask(saved_umask_val);
++#else
++	(void)saved_umask_val;
++#endif
+ }
+ 
+ static int php_apache_request_ctor(request_rec *r, php_struct *ctx TSRMLS_DC)
+@@ -607,9 +621,10 @@
+ 		uint str_len;
+ 		php_conf_rec *c = ap_get_module_config(r->per_dir_config, &php5_module);
+ 
+-		for (zend_hash_internal_pointer_reset(&c->config);
+-			zend_hash_get_current_key_ex(&c->config, &str, &str_len, NULL, 0,  NULL) == HASH_KEY_IS_STRING;
+-			zend_hash_move_forward(&c->config)
++		HashPosition pos;
++		for (zend_hash_internal_pointer_reset_ex(&c->config, &pos);
++			zend_hash_get_current_key_ex(&c->config, &str, &str_len, NULL, 0, &pos) == HASH_KEY_IS_STRING;
++			zend_hash_move_forward_ex(&c->config, &pos)
+ 		) {
+ 			zend_restore_ini_entry(str, str_len, ZEND_INI_STAGE_SHUTDOWN);
+ 		}
+@@ -672,14 +687,20 @@
+ 			"Nested PHP request cannot run inside the active PHP request");
+ 		return HTTP_INTERNAL_SERVER_ERROR;
+ 	}
+-	if (!ctx->deferred_request) {
+-		filter = ap_add_output_filter_handle(
+-			php_deferred_request_filter_handle, ctx, r, r->connection);
+-		ctx->deferred_request = r;
+-		ctx->deferred_handler = r->handler;
+-		ctx->deferred_filter = filter;
+-		ctx->deferred_keepalive = r->connection->keepalive;
++	if (ctx->deferred_request) {
++		if (ctx->deferred_request != r) {
++			ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
++				"Multiple deferred PHP requests cannot be queued for the same active request");
++			return HTTP_INTERNAL_SERVER_ERROR;
++		}
++		return DONE;
+ 	}
++	filter = ap_add_output_filter_handle(
++		php_deferred_request_filter_handle, ctx, r, r->connection);
++	ctx->deferred_request = r;
++	ctx->deferred_handler = r->handler;
++	ctx->deferred_filter = filter;
++	ctx->deferred_keepalive = r->connection->keepalive;
+ 	r->connection->keepalive = AP_CONN_CLOSE;
+ 	r->eos_sent = 1;
+ 	return DONE;
+@@ -701,8 +722,10 @@
+ 
+ 	ctx = AP2(active_request);
+ 	if (ctx) {
++		const char *xbithack_cfg = get_php_config(conf, "xbithack", sizeof("xbithack"));
++		zend_bool xbithack = (xbithack_cfg && *xbithack_cfg) ? (strtol(xbithack_cfg, NULL, 10) != 0) : (AP2(xbithack) != 0);
+ 		if (!php_apache_is_php_handler(r)
+-				&& (!AP2(xbithack) || !r->handler || strcmp(r->handler, "text/html")
++				&& (!xbithack || !r->handler || strcmp(r->handler, "text/html")
+ 					|| !(r->finfo.protection & APR_UEXECUTE))) {
+ 			return DECLINED;
+ 		}
+@@ -823,8 +846,9 @@
+ 		highlight_file((char *)r->filename, &syntax_highlighter_ini TSRMLS_CC);
+ 	} else {
+ 		zend_file_handle zfd;
++		int saved_umask_val = 0;
+ 
+-		php_save_umask();
++		php_save_umask(&saved_umask_val);
+ 
+ 		zfd.type = ZEND_HANDLE_FILENAME;
+ 		zfd.filename = (char *) r->filename;
+@@ -837,7 +861,7 @@
+ 			zend_execute_scripts(ZEND_INCLUDE TSRMLS_CC, NULL, 1, &zfd);
+ 		}
+ 
+-		php_restore_umask();
++		php_restore_umask(saved_umask_val);
+ 
+ 
+ 		apr_table_set(r->notes, "mod_php_memory_usage",
+@@ -853,8 +877,14 @@
+ 	if (!parent_req) {
+ 		php_apache_request_dtor(r TSRMLS_CC);
+ 		AP2(active_request) = NULL;
+-		ap_remove_output_filter(ctx->request_error_filter);
+-		ap_remove_output_filter(ctx->response_filter);
++		if (ctx->request_error_filter) {
++			ctx->request_error_filter->ctx = NULL;
++			ap_remove_output_filter(ctx->request_error_filter);
++		}
++		if (ctx->response_filter) {
++			ctx->response_filter->ctx = NULL;
++			ap_remove_output_filter(ctx->response_filter);
++		}
+ 		apr_brigade_cleanup(brigade);
+ 		if (ctx->deferred_request) {
+ 			request_rec *deferred = ctx->deferred_request;
+--- a/sapi/apache2handler/php_functions.c
++++ b/sapi/apache2handler/php_functions.c
+@@ -183,7 +183,6 @@
+ 		ADD_LONG(allowed);
+ 		ADD_LONG(sent_bodyct);
+ 		ADD_LONG(bytes_sent);
+-		ADD_LONG(mtime);
+ 		ADD_TIME(request_time);
+ 
+ 		ap_destroy_sub_req(rr);
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -87,7 +87,7 @@
+ 	b = apr_bucket_transient_create(str, str_length, ba);
+ 	APR_BRIGADE_INSERT_TAIL(bb, b);
+ 
+-	if (ap_pass_brigade(f->next, bb) != APR_SUCCESS || ctx->r->connection->aborted) {
++	if (ap_pass_brigade(f, bb) != APR_SUCCESS || ctx->r->connection->aborted) {
+ 		php_handle_aborted_connection();
+ 	}
+ 	
+@@ -119,7 +119,6 @@
+ 			val = strchr(sapi_header->header, ':');
+ 
+ 			if (!val) {
+-				sapi_free_header(sapi_header);
+ 				return 0;
+ 			}
+ 			ptr = val;
+@@ -282,7 +281,7 @@
+ 	bb = apr_brigade_create(ctx->r->pool, ba);
+ 	b = apr_bucket_flush_create(ba);
+ 	APR_BRIGADE_INSERT_TAIL(bb, b);
+-	if (ap_pass_brigade(f->next, bb) != APR_SUCCESS || ctx->r->connection->aborted) {
++	if (ap_pass_brigade(f, bb) != APR_SUCCESS || ctx->r->connection->aborted) {
+ 		php_handle_aborted_connection();
+ 	}
+ }
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -992,6 +992,8 @@
+ 			} else {
+ 				chunk->data.heap.p += nbytes_sent;
+ 				chunk->data.heap.len -= nbytes_sent;
++				*nbytes_sent_total = _nbytes_sent_total + nbytes_sent;
++				return 0;
+ 			}
+ 			_nbytes_sent_total += nbytes_sent;
+ 			break;
+@@ -1011,6 +1013,8 @@
+ 			} else {
+ 				chunk->data.immortal.p += nbytes_sent;
+ 				chunk->data.immortal.len -= nbytes_sent;
++				*nbytes_sent_total = _nbytes_sent_total + nbytes_sent;
++				return 0;
+ 			}
+ 			_nbytes_sent_total += nbytes_sent;
+ 			break;
+@@ -1358,7 +1362,7 @@
+ 	p += request->vpath_len;
+ 	*p = '\0';
+ 	q = p;
+-	while (q > buf) {
++	while (q >= vpath) {
+ 		if (!stat(buf, &sb)) {
+ 			if (sb.st_mode & S_IFDIR) {
+ 				const char **file = index_files;
+@@ -1388,7 +1392,14 @@
+ 			pefree(prev_path, 1);
+ 			*q = DEFAULT_SLASH;
+ 		}
+-		while (q > buf && *(--q) != DEFAULT_SLASH);
++		while (q > vpath && *(--q) != DEFAULT_SLASH);
++		if (q == vpath && *q != DEFAULT_SLASH) {
++			if (prev_path) {
++				pefree(prev_path, 1);
++			}
++			pefree(buf, 1);
++			return;
++		}
+ 		prev_path_len = p - q;
+ 		prev_path = pestrndup(q, prev_path_len, 1);
+ 		*q = '\0';
+@@ -1508,6 +1519,9 @@
+ 	{
+ 		char *vpath;
+ 		size_t vpath_len = 0;
++		if (client->request.vpath) {
++			pefree(client->request.vpath, 1);
++		}
+ 		normalize_vpath(&vpath, &vpath_len, at, length, 1);
+ 		client->request.vpath = vpath;
+ 		client->request.vpath_len = vpath_len;
+@@ -1518,8 +1532,24 @@
+ static int php_cli_server_client_read_request_on_query_string(php_http_parser *parser, const char *at, size_t length)
+ {
+ 	php_cli_server_client *client = parser->data;
+-	client->request.query_string = pestrndup(at, length, 1);
+-	client->request.query_string_len = length;
++	if (client->request.query_string) {
++		size_t new_len = client->request.query_string_len + length;
++		char *tmp;
++		if (length > SIZE_MAX - 1 - client->request.query_string_len) {
++			return 1;
++		}
++		tmp = perealloc(client->request.query_string, new_len + 1, 1);
++		if (!tmp) {
++			return 1;
++		}
++		memcpy(tmp + client->request.query_string_len, at, length);
++		tmp[new_len] = '\0';
++		client->request.query_string = tmp;
++		client->request.query_string_len = new_len;
++	} else {
++		client->request.query_string = pestrndup(at, length, 1);
++		client->request.query_string_len = length;
++	}
+ 	return 0;
+ }
+ 
+@@ -1527,8 +1557,24 @@
+ {
+ 	php_cli_server_client *client = parser->data;
+ 	client->request.request_method = parser->method;
+-	client->request.request_uri = pestrndup(at, length, 1);
+-	client->request.request_uri_len = length;
++	if (client->request.request_uri) {
++		size_t new_len = client->request.request_uri_len + length;
++		char *tmp;
++		if (length > SIZE_MAX - 1 - client->request.request_uri_len) {
++			return 1;
++		}
++		tmp = perealloc(client->request.request_uri, new_len + 1, 1);
++		if (!tmp) {
++			return 1;
++		}
++		memcpy(tmp + client->request.request_uri_len, at, length);
++		tmp[new_len] = '\0';
++		client->request.request_uri = tmp;
++		client->request.request_uri_len = new_len;
++	} else {
++		client->request.request_uri = pestrndup(at, length, 1);
++		client->request.request_uri_len = length;
++	}
+ 	return 0;
+ }
+ 
+@@ -1540,8 +1586,9 @@
+ static int php_cli_server_client_read_request_on_header_field(php_http_parser *parser, const char *at, size_t length)
+ {
+ 	php_cli_server_client *client = parser->data;
+-	if (client->current_header_name_allocated) {
++	if (client->current_header_name_allocated && client->current_header_name) {
+ 		pefree(client->current_header_name, 1);
++		client->current_header_name = NULL;
+ 		client->current_header_name_allocated = 0;
+ 	}
+ 	client->current_header_name = (char *)at;
+@@ -1552,21 +1599,21 @@
+ static int php_cli_server_client_read_request_on_header_value(php_http_parser *parser, const char *at, size_t length)
+ {
+ 	php_cli_server_client *client = parser->data;
+-	char *value = pestrndup(at, length, 1);
++	char *header_name;
++	char *value;
++
++	if (!client->current_header_name) {
++		return 1;
++	}
++	value = pestrndup(at, length, 1);
+ 	if (!value) {
+ 		return 1;
+ 	}
+-	{
+-		char *header_name = zend_str_tolower_dup(client->current_header_name, client->current_header_name_len);
+-		zend_hash_add(&client->request.headers, header_name, client->current_header_name_len + 1, &value, sizeof(char *), NULL);
+-		efree(header_name);
++	header_name = zend_str_tolower_dup(client->current_header_name, client->current_header_name_len);
++	if (zend_hash_add(&client->request.headers, header_name, client->current_header_name_len + 1, &value, sizeof(char *), NULL) == FAILURE) {
++		pefree(value, 1);
+ 	}
+-
+-	if (client->current_header_name_allocated) {
+-		pefree(client->current_header_name, 1);
+-		client->current_header_name = NULL;
+-		client->current_header_name_allocated = 0;
+-	}
++	efree(header_name);
+ 	return 0;
+ }
+ 
+@@ -1584,15 +1631,13 @@
+ static int php_cli_server_client_read_request_on_body(php_http_parser *parser, const char *at, size_t length)
+ {
+ 	php_cli_server_client *client = parser->data;
+-	if (!client->request.content) {
+-		client->request.content = pemalloc(parser->content_length, 1);
+-		if (!client->request.content) {
+-			return -1;
+-		}
+-		client->request.content_len = 0;
++	if (length > SIZE_MAX - client->request.content_len) {
++		return -1;
+ 	}
+ 	{
+-		char *tmp = perealloc(client->request.content, client->request.content_len + length, 1);
++		char *tmp = client->request.content
++			? perealloc(client->request.content, client->request.content_len + length, 1)
++			: pemalloc(length, 1);
+ 		if (!tmp) {
+ 			return -1;
+ 		}
+@@ -1674,6 +1719,7 @@
+ 			return -1;
+ 		}
+ 		memmove(header_name, client->current_header_name, client->current_header_name_len);
++		header_name[client->current_header_name_len] = '\0';
+ 		client->current_header_name = header_name;
+ 		client->current_header_name_allocated = 1;
+ 	}
+@@ -1696,16 +1742,19 @@
+ 				} else if (nfds < 0) {
+ 					/* error */
+ 					php_handle_aborted_connection();
+-					return nbytes_left;
++					return str_len - nbytes_left;
+ 				} else {
+ 					/* timeout */
+ 					php_handle_aborted_connection();
+-					return nbytes_left;
++					return str_len - nbytes_left;
+ 				}
+ 			} else {
+ 				php_handle_aborted_connection();
+-				return nbytes_left;
++				return str_len - nbytes_left;
+ 			}
++		} else if (nbytes_sent == 0) {
++			php_handle_aborted_connection();
++			return str_len - nbytes_left;
+ 		}
+ 		nbytes_left -= nbytes_sent;
+ 	} while (nbytes_left > 0);
+--- a/sapi/cli/php_http_parser.c
++++ b/sapi/cli/php_http_parser.c
+@@ -1284,6 +1284,7 @@
+           case h_content_length:
+             if (ch == ' ') break;
+             if (ch < '0' || ch > '9') goto error;
++            if (parser->content_length > (INT64_MAX - (ch - '0')) / 10) goto error;
+             parser->content_length *= 10;
+             parser->content_length += ch - '0';
+             break;
+@@ -1433,7 +1434,7 @@
+       case s_body_identity:
+         to_read = MIN(pe - p, (size_t)parser->content_length);
+         if (to_read > 0) {
+-          if (settings->on_body) settings->on_body(parser, p, to_read);
++          if (settings->on_body && 0 != settings->on_body(parser, p, to_read)) return (p - data);
+           p += to_read - 1;
+           parser->content_length -= to_read;
+           if (parser->content_length == 0) {
+@@ -1447,7 +1448,7 @@
+       case s_body_identity_eof:
+         to_read = pe - p;
+         if (to_read > 0) {
+-          if (settings->on_body) settings->on_body(parser, p, to_read);
++          if (settings->on_body && 0 != settings->on_body(parser, p, to_read)) return (p - data);
+           p += to_read - 1;
+         }
+         break;
+@@ -1482,6 +1483,7 @@
+           goto error;
+         }
+ 
++        if (parser->content_length > (INT64_MAX - c) / 16) goto error;
+         parser->content_length *= 16;
+         parser->content_length += c;
+         break;
+@@ -1519,7 +1521,7 @@
+         to_read = MIN(pe - p, (size_t)(parser->content_length));
+ 
+         if (to_read > 0) {
+-          if (settings->on_body) settings->on_body(parser, p, to_read);
++          if (settings->on_body && 0 != settings->on_body(parser, p, to_read)) return (p - data);
+           p += to_read - 1;
+         }
+ 
+--- a/sapi/cgi/cgi_main.c
++++ b/sapi/cgi/cgi_main.c
+@@ -421,8 +421,12 @@
+ 				response_status = atoi((s + 1));
+ 			}
+ 
+-			if (len > SAPI_CGI_MAX_HEADER_LENGTH) {
+-				len = SAPI_CGI_MAX_HEADER_LENGTH;
++			if (len >= SAPI_CGI_MAX_HEADER_LENGTH) {
++				len = SAPI_CGI_MAX_HEADER_LENGTH - 1;
++				if (len >= 2) {
++					buf[len - 2] = '\r';
++					buf[len - 1] = '\n';
++				}
+ 			}
+ 
+ 		} else {
+@@ -867,14 +871,11 @@
+ 		path_len = strlen(SG(request_info).path_translated);
+ 
+ 		/* Make sure we have trailing slash! */
+-		if (!IS_SLASH(SG(request_info).path_translated[path_len])) {
+-			path = emalloc(path_len + 2);
+-			memcpy(path, SG(request_info).path_translated, path_len + 1);
+-			path_len = zend_dirname(path, path_len);
++		path = emalloc(path_len + 2);
++		memcpy(path, SG(request_info).path_translated, path_len + 1);
++		path_len = zend_dirname(path, path_len);
++		if (path_len == 0 || !IS_SLASH(path[path_len - 1])) {
+ 			path[path_len++] = DEFAULT_SLASH;
+-		} else {
+-			path = estrndup(SG(request_info).path_translated, path_len);
+-			path_len = zend_dirname(path, path_len);
+ 		}
+ 		path[path_len] = 0;
+ 
+@@ -902,7 +903,7 @@
+ 				doc_root = estrndup(doc_root, doc_root_len);
+ 				zend_str_tolower(doc_root, doc_root_len);
+ #endif
+-				php_cgi_ini_activate_user_config(path, path_len, doc_root, doc_root_len, doc_root_len - 1 TSRMLS_CC);
++				php_cgi_ini_activate_user_config(path, path_len, doc_root, doc_root_len, doc_root_len > 0 ? (doc_root_len - 1) : 0 TSRMLS_CC);
+ 				
+ #ifdef PHP_WIN32
+ 				efree(doc_root);
+--- a/sapi/cgi/fastcgi.c
++++ b/sapi/cgi/fastcgi.c
+@@ -268,8 +268,8 @@
+ 		    p->var_len == var_len &&
+ 		    memcmp(p->var, var, var_len) == 0) {
+ 
+-			p->val_len = val_len;
+ 			p->val = fcgi_hash_strndup(h, val, val_len);
++			p->val_len = p->val ? val_len : 0;
+ 			return p->val;
+ 		}
+ 		p = p->next;
+@@ -291,10 +291,17 @@
+ 	p->list_next = h->list;
+ 	h->list = p;
+ 	p->hash_value = hash_value;
+-	p->var_len = var_len;
+ 	p->var = fcgi_hash_strndup(h, var, var_len);
++	p->val = p->var ? fcgi_hash_strndup(h, val, val_len) : NULL;
++	if (!p->var || !p->val) {
++		p->var = NULL;
++		p->var_len = 0;
++		p->val = NULL;
++		p->val_len = 0;
++		return NULL;
++	}
++	p->var_len = var_len;
+ 	p->val_len = val_len;
+-	p->val = fcgi_hash_strndup(h, val, val_len);
+ 	return p->val;
+ }
+ 
+--- a/sapi/fpm/fpm/fpm_main.c
++++ b/sapi/fpm/fpm/fpm_main.c
+@@ -414,8 +414,12 @@
+ 				response_status = atoi((s + 1));
+ 			}
+ 
+-			if (len > SAPI_CGI_MAX_HEADER_LENGTH) {
+-				len = SAPI_CGI_MAX_HEADER_LENGTH;
++			if (len >= SAPI_CGI_MAX_HEADER_LENGTH) {
++				len = SAPI_CGI_MAX_HEADER_LENGTH - 1;
++				if (len >= 2) {
++					buf[len - 2] = '\r';
++					buf[len - 1] = '\n';
++				}
+ 			}
+ 
+ 		} else {
+@@ -804,14 +808,11 @@
+ 		path_len = strlen(SG(request_info).path_translated);
+ 
+ 		/* Make sure we have trailing slash! */
+-		if (!IS_SLASH(SG(request_info).path_translated[path_len])) {
+-			path = emalloc(path_len + 2);
+-			memcpy(path, SG(request_info).path_translated, path_len + 1);
+-			path_len = zend_dirname(path, path_len);
++		path = emalloc(path_len + 2);
++		memcpy(path, SG(request_info).path_translated, path_len + 1);
++		path_len = zend_dirname(path, path_len);
++		if (path_len == 0 || !IS_SLASH(path[path_len - 1])) {
+ 			path[path_len++] = DEFAULT_SLASH;
+-		} else {
+-			path = estrndup(SG(request_info).path_translated, path_len);
+-			path_len = zend_dirname(path, path_len);
+ 		}
+ 		path[path_len] = 0;
+ 
+@@ -832,13 +833,12 @@
+ 				doc_root = estrndup(doc_root, doc_root_len);
+ 				zend_str_tolower(doc_root, doc_root_len);
+ #endif
+-				php_cgi_ini_activate_user_config(path, path_len, doc_root, doc_root_len, doc_root_len - 1 TSRMLS_CC);
++				php_cgi_ini_activate_user_config(path, path_len, doc_root, doc_root_len, doc_root_len > 0 ? (doc_root_len - 1) : 0 TSRMLS_CC);
++#ifdef PHP_WIN32
++				efree(doc_root);
++#endif
+ 			}
+ 		}
+-
+-#ifdef PHP_WIN32
+-		efree(doc_root);
+-#endif
+ 		efree(path);
+ 	}
+ 
+--- a/sapi/isapi/php5isapi.c
++++ b/sapi/isapi/php5isapi.c
+@@ -433,8 +433,12 @@
+ 		php_register_variable( "PHP_SELF", static_variable_buf, track_vars_array TSRMLS_CC );
+ 
+ 		/* Chop off filename to get just the 'real' PATH_INFO' */
+-		pathinfo_len = variable_len - scriptname_len;
+-		php_register_variable( "PATH_INFO", static_variable_buf + scriptname_len - 1, track_vars_array TSRMLS_CC );
++		if (scriptname_len > 0 && scriptname_len <= variable_len) {
++			pathinfo_len = variable_len - scriptname_len;
++			php_register_variable( "PATH_INFO", static_variable_buf + scriptname_len - 1, track_vars_array TSRMLS_CC );
++		} else {
++			pathinfo_len = 0;
++		}
+ 		/* append query string to give url... extra byte for '?' */
+ 		if ( strlen(lpECB->lpszQueryString) + variable_len + 1 < ISAPI_SERVER_VAR_BUF_SIZE ) {
+ 			/* append query string only if it is present... */
+--- a/sapi/milter/php_milter.c
++++ b/sapi/milter/php_milter.c
+@@ -158,8 +158,11 @@
+ 	MG(state) = MLFI_NONE;
+ 	MG(initialized) = 1;
+ 
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		ret = Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			ret = Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 	
+ 	php_request_shutdown((void *) 0);
+@@ -303,8 +306,11 @@
+ 	MG(state) = MLFI_NONE;
+ 	zval_ptr_dtor(param);
+ 	
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		return Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			return Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 
+ 	return SMFIS_CONTINUE;
+@@ -344,8 +350,11 @@
+ 	
+ 	zval_ptr_dtor(param);
+ 	
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		return Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			return Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 
+ 	return SMFIS_CONTINUE;
+@@ -413,8 +422,11 @@
+ 
+ 	MG(state) = MLFI_NONE;
+ 	
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		return Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			return Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 
+ 	return SMFIS_CONTINUE;
+@@ -449,8 +461,11 @@
+ 	
+ 	zval_ptr_dtor(param);	
+ 
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		return Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			return Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 
+ 	return SMFIS_CONTINUE;
+@@ -478,8 +493,11 @@
+ 
+ 	MG(state) = MLFI_NONE;
+ 	
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		return Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			return Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 
+ 	return SMFIS_CONTINUE;
+@@ -507,8 +525,11 @@
+ 
+ 	MG(state) = MLFI_NONE;
+ 	
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		return Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			return Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 
+ 	return SMFIS_CONTINUE;
+@@ -541,8 +562,11 @@
+ 
+ 	MG(state) = MLFI_NONE;
+ 	
+-	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+-		ret = Z_LVAL(retval);
++	if (status == SUCCESS) {
++		if (Z_TYPE(retval) == IS_LONG) {
++			ret = Z_LVAL(retval);
++		}
++		zval_dtor(&retval);
+ 	}
+ 	
+ 	php_request_shutdown((void *) 0);
+--- a/main/SAPI.c
++++ b/main/SAPI.c
+@@ -220,7 +220,7 @@
+ 				*p = 0;
+ 				break;
+ 			default:
+-				*p = tolower(*p);
++				*p = tolower((unsigned char)*p);
+ 				break;
+ 		}
+ 	}
+@@ -1018,7 +1018,9 @@
+ 
+ SAPI_API char *sapi_getenv(char *name, size_t name_len TSRMLS_DC)
+ {
+-	if (!strncasecmp(name, "HTTP_PROXY", name_len)) {
++	if ((name_len == sizeof("HTTP_PROXY") - 1 ||
++	     (name_len > sizeof("HTTP_PROXY") - 1 && name[sizeof("HTTP_PROXY") - 1] == '\0')) &&
++	    !strncasecmp(name, "HTTP_PROXY", sizeof("HTTP_PROXY") - 1)) {
+ 		/* Ugly fix for HTTP_PROXY issue, see bug #72573 */
+ 		return NULL;
+ 	}
+--- a/main/rfc1867.c
++++ b/main/rfc1867.c
+@@ -434,7 +434,7 @@
+ 		}
+ 
+ 		/* space in the beginning means same header */
+-		if (!isspace(line[0])) {
++		if (!isspace((unsigned char)line[0])) {
+ 			value = strchr(line, ':');
+ 		}
+ 
+--- a/main/php_variables.c
++++ b/main/php_variables.c
+@@ -164,7 +164,7 @@
+ 
+ 			ip++;
+ 			index_s = ip;
+-			if (isspace(*ip)) {
++			if (isspace((unsigned char)*ip)) {
+ 				ip++;
+ 			}
+ 			if (*ip==']') {
+@@ -223,6 +223,11 @@
+ 		}
+ 	} else {
+ plain_var:
++		if (index && php_is_forbidden_variable_name(index, index_len, var_name)) {
++			zval_dtor(val);
++			free_alloca(var_orig, use_heap);
++			return;
++		}
+ 		MAKE_STD_ZVAL(gpc_element);
+ 		gpc_element->value = val->value;
+ 		Z_TYPE_P(gpc_element) = Z_TYPE_P(val);
+@@ -237,11 +242,6 @@
+ 			 * to have the same (plain text) cookie name for the same path and we should not overwrite
+ 			 * more specific cookies with the less specific ones.
+ 			 */
+-			if (php_is_forbidden_variable_name(index, index_len, var_name)) {
+-				zval_dtor(val);
+-				free_alloca(var_orig, use_heap);
+-				return;
+-			}
+ 			if (PG(http_globals)[TRACK_VARS_COOKIE] &&
+ 				symtable1 == Z_ARRVAL_P(PG(http_globals)[TRACK_VARS_COOKIE]) &&
+ 				zend_symtable_exists(symtable1, index, index_len + 1)) {
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -294,7 +294,8 @@
+ 				if (sock->socket == -1) {
+ 					alive = 0;
+ 				} else if (php_pollfd_for(sock->socket, PHP_POLLREADABLE|POLLPRI, &tv) > 0) {
+-					if (0 >= recv(sock->socket, &buf, sizeof(buf), MSG_PEEK) && php_socket_errno() != EWOULDBLOCK) {
++					ssize_t n = recv(sock->socket, &buf, sizeof(buf), MSG_PEEK);
++					if (n == 0 || (n < 0 && php_socket_errno() != EWOULDBLOCK)) {
+ 						alive = 0;
+ 					}
+ 				}

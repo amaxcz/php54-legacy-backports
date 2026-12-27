@@ -1,0 +1,386 @@
+Description: Audit 2026-12-27b (PHP 5.4.45 Zend/reflection/filter) — opcache protect_memory _parameter_string crash, filter.default type confusion, ReflectionMethod::invoke Closure UAF, ReflectionProperty UAF/type confusion, getDefaultValue HashTable leak, inline-asm clobbers, and recursive filter pinning
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+This patch addresses all confirmed defects in Zend/zend_operators.h,
+ext/reflection/php_reflection.c, and ext/filter/filter.c from audit
+20261227-0310 (including its reasoning notes and core verifications):
+
+1. [P0-6] _parameter_string() SIGSEGV under opcache.protect_memory=1
+   (ext/reflection/php_reflection.c: _parameter_string()).
+   While ReflectionParameter::getDefaultValue() was patched to deep-copy
+   IS_CONSTANT_ARRAY literals out of PROT_READ SHM, _parameter_string() (used by
+   __toString() and Reflection::export()) still called zval_copy_ctor(zv) directly,
+   which invoked zval_add_ref() and wrote refcount__gc straight into read-only SHM.
+   Why this fix: Forward-declaring and reusing the existing
+   reflection_deep_copy_const_array() helper ensures a single consistent SHM-safe
+   deep-copy path across both methods with no code duplication.
+
+2. [P0-7] Type confusion / arbitrary read in php_sapi_filter(PARSE_STRING)
+   (ext/filter/filter.c: php_sapi_filter()).
+   When filter.default is set to a validating/typed filter (e.g. "int" or
+   "validate_email"), php_zval_filter() converts new_var to IS_LONG or IS_BOOL
+   without clearing value.str.len. The PARSE_STRING branch then passed
+   Z_STRVAL(new_var) (overlapping lval in zvalue_value) to estrndup(), causing a
+   SIGSEGV (false -> NULL) or arbitrary address read in parse_str(). Also leaked
+   new_var when orig_array_ptr == NULL && !retval.
+   Why this fix: Calling convert_to_string(&new_var) only inside if (retval) keeps
+   non-PARSE_STRING filter behavior completely unchanged while guaranteeing
+   Z_STRVAL/Z_STRLEN represent a valid string before estrndup().
+
+3. [P0-8] Heap UAF / Double-Free in ReflectionMethod::invoke() on Closure::__invoke
+   (ext/reflection/php_reflection.c: ZEND_METHOD(reflection_method, invoke)).
+   Unlike invokeArgs(), invoke() passed mptr directly to zend_call_function() even
+   when ZEND_ACC_CALL_VIA_HANDLER was set. Closure::__invoke frees its own
+   zend_function at the end of the call, leaving intern->ptr dangling and causing
+   a double-free on subsequent invoke() or object destruction.
+   Why this fix: Reusing the exact _copy_function(mptr) guard already present in
+   ReflectionMethod::invokeArgs() fixes the lifetime mismatch identically.
+
+4. [P1-1] ReflectionProperty dynamic property UAF, $this->name type confusion, and setValue()
+   (ext/reflection/php_reflection.c: __construct, getValue, setValue).
+   For dynamic properties, __construct() borrowed Z_STRVAL_P(propname) instead of
+   estrndup()'ing it while keeping ref_type = REF_TYPE_PROPERTY; unsetting or
+   mutating $rp->name freed that buffer and left reference->prop.name dangling.
+   Exception paths in getValue()/setValue() also read $this->name with Z_STRVAL()
+   without convert_to_string(), and setValue() omitted ZEND_ACC_IMPLICIT_PUBLIC.
+   Why this fix: Copying name with estrndup and marking REF_TYPE_DYNAMIC_PROPERTY
+   matches ReflectionClass::getProperty(), allowing safe cleanup on destruction.
+
+5. [P1-2] Missing return; in ReflectionClass::newInstanceWithoutConstructor()
+   (ext/reflection/php_reflection.c).
+   After throwing ReflectionException for internal classes with ce->create_object,
+   execution fell through into object_init_ex(return_value, ce), allocating an
+   uninitialized internal object while an exception was already active.
+   Why this fix: Adding the missing return; immediately aborts instantiation.
+
+6. [P1-3] Regression: HashTable leak in ReflectionParameter::getDefaultValue()
+   (ext/reflection/php_reflection.c).
+   Verified in Zend/zend_execute_API.c:593-601: when inline_change == 0 for
+   IS_CONSTANT_ARRAY, zval_update_constant_ex() allocates a second HashTable and
+   overwrites Z_ARRVAL_P(p) without freeing the first one. Because our custom
+   patch already allocated a private deep copy via reflection_deep_copy_const_array(),
+   leaving inline_change = 0 leaked that HashTable and its elements on every call.
+   Why this fix: Passing inline_change = (void*)1 specifically for deep-copied
+   arrays tells zval_update_constant_ex() to update the private copy in place,
+   while keeping inline_change = (void*)0 for scalar IS_CONSTANT (which calls
+   zval_copy_ctor() internally when undefined, keeping SHM safe).
+
+7. [P1-6] Missing "cc" and "memory" clobbers in x86/x86_64 inline assembly
+   (Zend/zend_operators.h: fast_increment/decrement/add/sub_function()).
+   All four zend_always_inline functions mutate zval fields in memory and modify
+   EFLAGS without declaring "cc" or "memory" clobbers, allowing optimizing
+   compilers to cache stale zval values or reorder stores across the asm block.
+   Why this fix: Adding "cc", "memory" (matching newer PHP branches) fixes the
+   compiler contract with zero impact on instruction logic.
+
+8. [P1-7 & 0310 reasoning] filter.c object leak, recursive filter pinning, and Reflection NULL guards
+   - php_zval_filter(): call zval_dtor(*value) before ZVAL_FALSE(*value) for
+     objects without __toString(), preventing object/resource leaks.
+   - php_zval_filter_recursive(): hold a refcount on saved_el (and save saved_ht)
+     across recursion so a FILTER_CALLBACK mutating a referenced subarray cannot
+     free the HashTable before nApplyCount--.
+   - ReflectionClass::getProperty(): check get_properties and its return value
+     for NULL before zend_hash_exists().
+   - ReflectionClass::getTraitAliases(): guard cur_ref && cur_ref->ce.
+   - _reflection_export(): initialize retval_ptr = NULL and guard reads/dtors.
+
+---
+--- a/Zend/zend_operators.h
++++ b/Zend/zend_operators.h
+@@ -499,7 +499,8 @@
+ 			"movb $0x2,0xc(%0)\n"
+ 			"0:"
+ 			:
+-			: "r"(op1));
++			: "r"(op1)
++			: "cc", "memory");
+ #elif defined(__GNUC__) && defined(__x86_64__)
+ 		__asm__(
+ 			"incq (%0)\n\t"
+@@ -509,7 +510,8 @@
+ 			"movb $0x2,0x14(%0)\n"
+ 			"0:"
+ 			:
+-			: "r"(op1));
++			: "r"(op1)
++			: "cc", "memory");
+ #else
+ 		if (UNEXPECTED(Z_LVAL_P(op1) == LONG_MAX)) {
+ 			/* switch to double */
+@@ -536,7 +538,8 @@
+ 			"movb $0x2,0xc(%0)\n"
+ 			"0:"
+ 			:
+-			: "r"(op1));
++			: "r"(op1)
++			: "cc", "memory");
+ #elif defined(__GNUC__) && defined(__x86_64__)
+ 		__asm__(
+ 			"decq (%0)\n\t"
+@@ -546,7 +549,8 @@
+ 			"movb $0x2,0x14(%0)\n"
+ 			"0:"
+ 			:
+-			: "r"(op1));
++			: "r"(op1)
++			: "cc", "memory");
+ #else
+ 		if (UNEXPECTED(Z_LVAL_P(op1) == LONG_MIN)) {
+ 			/* switch to double */
+@@ -584,7 +588,7 @@
+ 			: "r"(result),
+ 			  "r"(op1),
+ 			  "r"(op2)
+-			: "eax");
++			: "eax", "cc", "memory");
+ #elif defined(__GNUC__) && defined(__x86_64__)
+ 		__asm__(
+ 			"movq	(%1), %%rax\n\t"
+@@ -604,7 +608,7 @@
+ 			: "r"(result),
+ 			  "r"(op1),
+ 			  "r"(op2)
+-			: "rax");
++			: "rax", "cc", "memory");
+ #else
+ 			/*
+ 			 * 'result' may alias with op1 or op2, so we need to
+@@ -668,7 +672,7 @@
+ 			: "r"(result),
+ 			  "r"(op1),
+ 			  "r"(op2)
+-			: "eax");
++			: "eax", "cc", "memory");
+ #elif defined(__GNUC__) && defined(__x86_64__)
+ 		__asm__(
+ 			"movq	(%1), %%rax\n\t"
+@@ -692,7 +696,7 @@
+ 			: "r"(result),
+ 			  "r"(op1),
+ 			  "r"(op2)
+-			: "rax");
++			: "rax", "cc", "memory");
+ #else
+ 			Z_LVAL_P(result) = Z_LVAL_P(op1) - Z_LVAL_P(op2);
+ 
+--- a/ext/reflection/php_reflection.c
++++ b/ext/reflection/php_reflection.c
+@@ -691,7 +691,11 @@
+ 	return NULL;
+ }
+ /* }}} */
++
++static void reflection_deep_copy_const_array(zval *zv TSRMLS_DC);
+ 
++static void reflection_deep_copy_const_array(zval *zv TSRMLS_DC);
++
+ /* {{{ _parameter_string */
+ static void _parameter_string(string *str, zend_function *fptr, struct _zend_arg_info *arg_info, zend_uint offset, zend_uint required, char* indent TSRMLS_DC)
+ {
+@@ -728,8 +732,12 @@
+ 			string_write(str, " = ", sizeof(" = ")-1);
+ 			ALLOC_ZVAL(zv);
+ 			*zv = *precv->op2.zv;
+-			zval_copy_ctor(zv);
+-			INIT_PZVAL(zv);
++			INIT_PZVAL(zv);
++			if ((Z_TYPE_P(zv) & IS_CONSTANT_TYPE_MASK) == IS_CONSTANT_ARRAY || Z_TYPE_P(zv) == IS_ARRAY) {
++				reflection_deep_copy_const_array(zv TSRMLS_CC);
++			} else {
++				zval_copy_ctor(zv);
++			}
+ 			zval_update_constant_ex(&zv, (void*)1, fptr->common.scope TSRMLS_CC);
+ 			if (Z_TYPE_P(zv) == IS_BOOL) {
+ 				if (Z_LVAL_P(zv)) {
+@@ -1362,7 +1370,7 @@
+ 	zval *reflector_ptr;
+ 	zval output, *output_ptr = &output;
+ 	zval *argument_ptr, *argument2_ptr;
+-	zval *retval_ptr, **params[2];
++	zval *retval_ptr = NULL, **params[2];
+ 	int result;
+ 	int return_output = 0;
+ 	zend_fcall_info fci;
+@@ -1440,13 +1448,17 @@
+ 
+ 	if (result == FAILURE && EG(exception) == NULL) {
+ 		zval_ptr_dtor(&reflector_ptr);
+-		zval_ptr_dtor(&retval_ptr);
++		if (retval_ptr) {
++			zval_ptr_dtor(&retval_ptr);
++		}
+ 		_DO_THROW("Could not execute reflection::export()");
+ 	}
+ 
+ 	if (return_output) {
+-		COPY_PZVAL_TO_ZVAL(*return_value, retval_ptr);
+-	} else {
++		if (retval_ptr) {
++			COPY_PZVAL_TO_ZVAL(*return_value, retval_ptr);
++		}
++	} else if (retval_ptr) {
+ 		zval_ptr_dtor(&retval_ptr);
+ 	}
+ 
+@@ -2646,14 +2658,19 @@
+ 		return;
+ 	}
+ 
+-	*return_value = *precv->op2.zv;
+-	INIT_PZVAL(return_value);
+-	if ((Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) == IS_CONSTANT_ARRAY) {
+-		reflection_deep_copy_const_array(return_value TSRMLS_CC);
+-	} else if ((Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) != IS_CONSTANT) {
+-		zval_copy_ctor(return_value);
++	{
++		void *inline_change = (void*)0;
++		*return_value = *precv->op2.zv;
++		INIT_PZVAL(return_value);
++		if ((Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) == IS_CONSTANT_ARRAY ||
++		    Z_TYPE_P(return_value) == IS_ARRAY) {
++			reflection_deep_copy_const_array(return_value TSRMLS_CC);
++			inline_change = (void*)1;
++		} else if ((Z_TYPE_P(return_value) & IS_CONSTANT_TYPE_MASK) != IS_CONSTANT) {
++			zval_copy_ctor(return_value);
++		}
++		zval_update_constant_ex(&return_value, inline_change, param->fptr->common.scope TSRMLS_CC);
+ 	}
+-	zval_update_constant_ex(&return_value, (void*)0, param->fptr->common.scope TSRMLS_CC);
+ }
+ /* }}} */
+ 
+@@ -2947,6 +2964,10 @@
+ 
+ 	fcc.initialized = 1;
+ 	fcc.function_handler = mptr;
++	if (mptr->type == ZEND_INTERNAL_FUNCTION &&
++	    (mptr->internal_function.fn_flags & ZEND_ACC_CALL_VIA_HANDLER) != 0) {
++		fcc.function_handler = _copy_function(mptr TSRMLS_CC);
++	}
+ 	fcc.calling_scope = obj_ce;
+ 	fcc.called_scope = intern->ce;
+ 	fcc.object_ptr = object_ptr;
+@@ -3900,9 +3921,10 @@
+ 			reflection_property_factory(ce, property_info, return_value TSRMLS_CC);
+ 			return;
+ 		}
+-	} else if (intern->obj) {
++	} else if (intern->obj && Z_OBJ_HT_P(intern->obj)->get_properties) {
+ 		/* Check for dynamic properties */
+-		if (zend_hash_exists(Z_OBJ_HT_P(intern->obj)->get_properties(intern->obj TSRMLS_CC), name, name_len+1)) {
++		HashTable *props = Z_OBJ_HT_P(intern->obj)->get_properties(intern->obj TSRMLS_CC);
++		if (props && zend_hash_exists(props, name, name_len+1)) {
+ 			zend_property_info property_info_tmp;
+ 			property_info_tmp.flags = ZEND_ACC_IMPLICIT_PUBLIC;
+ 			property_info_tmp.name = estrndup(name, name_len);
+@@ -4316,6 +4338,7 @@
+ 
+ 	if (ce->create_object != NULL) {
+ 		zend_throw_exception_ex(reflection_exception_ptr, 0 TSRMLS_CC, "Class %s is an internal class that cannot be instantiated without invoking its constructor", ce->name);
++		return;
+ 	}
+ 
+ 	object_init_ex(return_value, ce);
+@@ -4518,7 +4541,7 @@
+ 			int method_name_len;
+ 			zend_trait_method_reference *cur_ref = ce->trait_aliases[i]->trait_method;
+ 
+-			if (ce->trait_aliases[i]->alias) {
++			if (ce->trait_aliases[i]->alias && cur_ref && cur_ref->ce) {
+ 				method_name_len = spprintf(&method_name, 0, "%s::%s", cur_ref->ce->name, cur_ref->method_name);
+ 				add_assoc_stringl_ex(return_value, ce->trait_aliases[i]->alias, ce->trait_aliases[i]->alias_len + 1, method_name, method_name_len, 0);
+ 			}
+@@ -4883,17 +4906,18 @@
+ 	reference = (property_reference*) emalloc(sizeof(property_reference));
+ 	if (dynam_prop) {
+ 		reference->prop.flags = ZEND_ACC_IMPLICIT_PUBLIC;
+-		reference->prop.name = Z_STRVAL_P(propname);
+-		reference->prop.name_length = Z_STRLEN_P(propname);
++		reference->prop.name = estrndup(name_str, name_len);
++		reference->prop.name_length = name_len;
+ 		reference->prop.h = zend_get_hash_value(name_str, name_len+1);
+ 		reference->prop.doc_comment = NULL;
+ 		reference->prop.ce = ce;
++		intern->ref_type = REF_TYPE_DYNAMIC_PROPERTY;
+ 	} else {
+ 		reference->prop = *property_info;
++		intern->ref_type = REF_TYPE_PROPERTY;
+ 	}
+ 	reference->ce = ce;
+ 	intern->ptr = reference;
+-	intern->ref_type = REF_TYPE_PROPERTY;
+ 	intern->ce = ce;
+ 	intern->ignore_visibility = 0;
+ }
+@@ -5011,6 +5035,7 @@
+ 
+ 	if (!(ref->prop.flags & (ZEND_ACC_PUBLIC | ZEND_ACC_IMPLICIT_PUBLIC)) && intern->ignore_visibility == 0) {
+ 		_default_get_entry(getThis(), "name", sizeof("name"), &name TSRMLS_CC);
++		convert_to_string(&name);
+ 		zend_throw_exception_ex(reflection_exception_ptr, 0 TSRMLS_CC,
+ 			"Cannot access non-public member %s::%s", intern->ce->name, Z_STRVAL(name));
+ 		zval_dtor(&name);
+@@ -5057,8 +5082,9 @@
+ 	METHOD_NOTSTATIC(reflection_property_ptr);
+ 	GET_REFLECTION_OBJECT_PTR(ref);
+ 
+-	if (!(ref->prop.flags & ZEND_ACC_PUBLIC) && intern->ignore_visibility == 0) {
++	if (!(ref->prop.flags & (ZEND_ACC_PUBLIC | ZEND_ACC_IMPLICIT_PUBLIC)) && intern->ignore_visibility == 0) {
+ 		_default_get_entry(getThis(), "name", sizeof("name"), &name TSRMLS_CC);
++		convert_to_string(&name);
+ 		zend_throw_exception_ex(reflection_exception_ptr, 0 TSRMLS_CC,
+ 			"Cannot access non-public member %s::%s", intern->ce->name, Z_STRVAL(name));
+ 		zval_dtor(&name);
+--- a/ext/filter/filter.c
++++ b/ext/filter/filter.c
+@@ -378,6 +378,7 @@
+ 
+ 		ce = Z_OBJCE_PP(value);
+ 		if (!ce->__tostring) {
++			zval_dtor(*value);
+ 			ZVAL_FALSE(*value);
+ 			return;
+ 		}
+@@ -476,6 +477,9 @@
+ 	}
+ 
+ 	if (retval) {
++		if (Z_TYPE(new_var) != IS_STRING) {
++			convert_to_string(&new_var);
++		}
+ 		if (new_val_len) {
+ 			*new_val_len = Z_STRLEN(new_var);
+ 		}
+@@ -486,6 +490,8 @@
+ 			*val = estrdup("");
+ 		}
+ 		zval_dtor(&new_var);
++	} else if (!orig_array_ptr) {
++		zval_dtor(&new_var);
+ 	}
+ 
+ 	return retval;
+@@ -514,12 +520,17 @@
+ 		) {
+ 			SEPARATE_ZVAL_IF_NOT_REF(element);
+ 			if (Z_TYPE_PP(element) == IS_ARRAY) {
+-				Z_ARRVAL_PP(element)->nApplyCount++;
+-				if (php_zval_filter_recursive(element, filter, flags, options, charset, copy, depth + 1 TSRMLS_CC) == FAILURE) {
+-					Z_ARRVAL_PP(element)->nApplyCount--;
++				zval *saved_el = *element;
++				HashTable *saved_ht = Z_ARRVAL_P(saved_el);
++				int rec_res;
++				Z_ADDREF_P(saved_el);
++				saved_ht->nApplyCount++;
++				rec_res = php_zval_filter_recursive(element, filter, flags, options, charset, copy, depth + 1 TSRMLS_CC);
++				saved_ht->nApplyCount--;
++				zval_ptr_dtor(&saved_el);
++				if (rec_res == FAILURE) {
+ 					return FAILURE;
+ 				}
+-				Z_ARRVAL_PP(element)->nApplyCount--;
+ 			} else {
+ 				php_zval_filter(element, filter, flags, options, charset, copy TSRMLS_CC);
+ 			}

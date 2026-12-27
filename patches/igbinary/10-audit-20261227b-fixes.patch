@@ -1,0 +1,453 @@
+Description: Audit 2026-12-27b (igbinary 2.0.8 src/php5) — deferred __wakeup() UAF/Type Confusion, unserialize deny bypass, Serializable ref-table sync, numeric object keys, incomplete-class count, and hash_si* overflow safety
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+This patch addresses all confirmed defects in the PHP 5 branch of igbinary 2.0.8
+identified in audit 20261227-0310 (plus its reasoning notes):
+
+1. [P0-1] Heap Use-After-Free & Type Confusion via synchronous __wakeup()
+   (src/php5/igbinary.c: igbinary_unserialize_object(), igbinary_unserialize_array()).
+   Previously, __wakeup() was invoked immediately while outer arrays/objects were
+   still being populated and held a raw HashTable *h pointer on the C stack. If an
+   inner object held a PHP reference to an outer object/array and mutated it inside
+   __wakeup() (e.g. assigning an integer or string), the outer HashTable was freed
+   and Z_TYPE_P(*z) changed. Returning to igbinary_unserialize_array() then wrote
+   into freed memory (heap UAF), and igbinary_unserialize_object() called Z_OBJCE_PP(z)
+   on a non-object (type confusion).
+   Why this fix: Adding a private wakeup_vars queue inside struct
+   igbinary_unserialize_data preserves the public ABI completely while matching the
+   safe lifecycle model of PHP's native unserializer — all __wakeup() methods run
+   only after the entire object graph has finished deserializing. We additionally
+   revalidate container type and refresh h = HASH_OF(*z) inside
+   igbinary_unserialize_array() after each recursive igbinary_unserialize_zval()
+   call, and keep an extra refcount on queued objects until
+   igbinary_unserialize_data_deinit() so no object is destroyed before its turn.
+
+2. [P0-2] Bypass of zend_class_unserialize_deny (e.g. Closure) and NULL HASH_OF(*z)
+   (src/php5/igbinary.c: igbinary_unserialize_object(), igbinary_unserialize_array()).
+   Deserializing a class whose ce->unserialize is zend_class_unserialize_deny via
+   igbinary_type_array8/16/32 bypassed the denial and instantiated an uninitialized
+   internal object (e.g. Closure with zeroed zend_function -> SIGSEGV on invoke or
+   reflection). Internal classes returning NULL from get_properties also caused a
+   NULL dereference in zend_symtable_find(h, ...).
+   Why this fix: Including zend_interfaces.h lets us compare ce->unserialize
+   directly against zend_class_unserialize_deny before object_init_ex(), and checking
+   if (!h) prevents NULL dereference without restricting any legitimate class.
+
+3. [P1-4] Regression in custom patch: reference index drift on Serializable returning NULL
+   (src/php5/igbinary.c: igbinary_serialize_object()).
+   When a Serializable object is serialized by reference (&$a) and its serialize()
+   method returns NULL (failure without exception), igbinary_serialize_zval() already
+   emitted igbinary_type_ref (0x25). The custom patch moved igbinary_serialize_array_ref()
+   inside the SUCCESS branch, so the fallback emitted igbinary_type_null without
+   advancing igsd->objects. On unserialize, [0x25, 0x00] still inserts NULL into
+   igsd->references[], shifting every subsequent ref/objref index by +1.
+   Why this fix: Registering the reference slot in igsd->objects inside the else
+   branch when Z_ISREF_P(z) && !igsd->scalar keeps serializer and unserializer
+   reference numbering strictly synchronized without altering the wire format for
+   non-reference Serializable values. Also guards memcpy(..., NULL, 0) if a custom
+   serializer returns SUCCESS with len == 0 and a NULL data pointer (UB).
+
+4. [P2-1] Lost numeric string object properties (e.g. $o->{'123'})
+   (src/php5/igbinary.c: igbinary_unserialize_array()).
+   The if (key) branch used zend_symtable_find/zend_symtable_update even when
+   object == 1, which silently converted "123" into integer index 123 inside the
+   object property table. In PHP 5, object properties are looked up strictly by
+   string key, making $o->{'123'} inaccessible after round-trip.
+   Why this fix: Dispatching to zend_hash_find/zend_hash_update when object != 0
+   matches the existing else branch and PHP's own var_unserializer behavior.
+
+5. [P2-2] Stream corruption for __PHP_Incomplete_Class without MAGIC_MEMBER
+   (src/php5/igbinary.c: igbinary_serialize_array(), igbinary_serialize_array_sleep()).
+   Both functions decremented n unconditionally whenever incomplete_class was true,
+   even if __PHP_Incomplete_Class_Name was absent or unset, writing n-1 as the
+   element count while emitting n elements.
+   Why this fix: Checking zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))
+   ensures the count matches the exact number of elements actually skipped.
+
+6. [P2-6] nextpow2() infinite loop and unchecked hash_si*_rehash()
+   (src/php5/hash_si.c, src/php5/hash_si_ptr.c).
+   Calling nextpow2(n) with n > 0x80000000U shifted uint32_t m to 0 and looped
+   forever. In hash_si_rehash() the return value of hash_si_init() was ignored
+   (NULL deref under USE_ZEND_ALLOC=0).
+   Why this fix: Returning 0 on overflow from nextpow2() and checking size bounds
+   in *_init() and *_rehash() eliminates the infinite loop and NULL dereference
+   while propagating allocation failures cleanly in hash_si_find_or_insert().
+
+---
+--- a/src/php5/hash_si.c
++++ b/src/php5/hash_si.c
+@@ -29,6 +29,9 @@
+  */
+ inline static uint32_t nextpow2(uint32_t n) {
+ 	uint32_t m = 1;
++	if (n > 0x80000000U) {
++		return 0;
++	}
+ 	while (m < n) {
+ 		m = m << 1;
+ 	}
+@@ -39,6 +42,9 @@
+ /* {{{ hash_si_init */
+ int hash_si_init(struct hash_si *h, uint32_t size) {
+ 	size = nextpow2(size);
++	if (size == 0) {
++		return 1;
++	}
+ 
+ 	h->size = size;
+ 	h->used = 0;
+@@ -102,13 +108,15 @@
+ /** Rehash/resize hash_si.
+  * @param h Pointer to hash_si struct.
+  */
+-inline static void hash_si_rehash(struct hash_si *h) {
++inline static int hash_si_rehash(struct hash_si *h) {
+ 	size_t i;
+ 	struct hash_si newh;
+ 
+ 	assert(h != NULL);
+ 
+-	hash_si_init(&newh, h->size * 2);
++	if (h->size > 0x40000000U || hash_si_init(&newh, (uint32_t)(h->size * 2)) != 0) {
++		return 1;
++	}
+ 
+ 	for (i = 0; i < h->size; i++) {
+ 		const struct hash_si_pair *old_pair = &(h->data[i]);
+@@ -120,7 +128,8 @@
+ 
+ 	efree(h->data);
+ 	h->data = newh.data;
+-	h->size *= 2;
++	h->size = newh.size;
++	return 0;
+ }
+ /* }}} */
+ /* {{{ hash_si_insert */
+@@ -200,8 +209,10 @@
+ 		pair->value = value;
+ 
+ 		h->used++;
+-		if (h->size / 4 * 3 < h->used) {
+-			hash_si_rehash(h);
++		if (h->size / 4 * 3 < h->used && hash_si_rehash(h) != 0) {
++			result.code = hash_si_code_exception;
++			result.value = 0;
++			return result;
+ 		}
+ 
+ 		result.code = hash_si_code_inserted;
+--- a/src/php5/hash_si_ptr.c
++++ b/src/php5/hash_si_ptr.c
+@@ -49,6 +49,9 @@
+  */
+ inline static uint32_t nextpow2(uint32_t n) {
+ 	uint32_t m = 1;
++	if (n > 0x80000000U) {
++		return 0;
++	}
+ 	while (m < n) {
+ 		m = m << 1;
+ 	}
+@@ -58,7 +61,13 @@
+ /* }}} */
+ /* {{{ hash_si_ptr_init */
+ int hash_si_ptr_init(struct hash_si_ptr *h, size_t size) {
+-	size = nextpow2(size);
++	if (size > 0x80000000U) {
++		return 1;
++	}
++	size = nextpow2((uint32_t)size);
++	if (size == 0) {
++		return 1;
++	}
+ 
+ 	h->size = size;
+ 	h->used = 0;
+@@ -114,15 +123,15 @@
+ /** Rehash/resize hash_si_ptr.
+  * @param h Pointer to hash_si_ptr struct.
+  */
+-inline static void hash_si_ptr_rehash(struct hash_si_ptr *h) {
++inline static int hash_si_ptr_rehash(struct hash_si_ptr *h) {
+ 	uint32_t hv;
+ 	size_t i;
+ 	struct hash_si_ptr newh;
+ 
+ 	assert(h != NULL);
+ 
+-	if (hash_si_ptr_init(&newh, h->size * 2) != 0) {
+-		return;
++	if (h->size > 0x40000000U || hash_si_ptr_init(&newh, h->size * 2) != 0) {
++		return 1;
+ 	}
+ 
+ 	for (i = 0; i < h->size; i++) {
+@@ -136,6 +145,7 @@
+ 	efree(h->data);
+ 	h->data = newh.data;
+ 	h->size = newh.size;
++	return 0;
+ }
+ /* }}} */
+ /* {{{ hash_si_ptr_find */
+@@ -170,7 +180,7 @@
+ 
+ 		/* The size increased, so check if we need to expand the map */
+ 		if (h->size / 4 * 3 < h->used) {
+-			hash_si_ptr_rehash(h);
++			(void)hash_si_ptr_rehash(h);
+ 		}
+ 		return SIZE_MAX;
+ 	} else {
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -29,6 +29,7 @@
+ # include "ext/session/php_session.h"
+ #endif /* HAVE_PHP_SESSION */
+ 
++#include "zend_interfaces.h"
+ #include "ext/standard/php_incomplete_class.h"
+ 
+ #if defined(HAVE_APCU_SUPPORT)
+@@ -180,6 +181,10 @@
+ 	size_t dtor_vars_count;			/**< Deferred dtors count. */
+ 	size_t dtor_vars_capacity;		/**< Deferred dtors capacity. */
+ 
++	zval **wakeup_vars;				/**< Deferred __wakeup() targets to prevent UAF during unserialize. */
++	size_t wakeup_vars_count;		/**< Deferred __wakeup() count. */
++	size_t wakeup_vars_capacity;	/**< Deferred __wakeup() capacity. */
++
+ 	size_t depth;					/**< Current unserialize nesting depth. */
+ 	int error;						/**< Error number. Not used. */
+ 	smart_str string0_buf;			/**< Temporary buffer for strings */
+@@ -449,6 +454,36 @@
+ 	return 0;
+ }
+ /* }}} */
++/* {{{ igbinary_unserialize_run_wakeups */
++/** Runs deferred __wakeup() callbacks after the root graph is fully built. */
++static int igbinary_unserialize_run_wakeups(struct igbinary_unserialize_data *igsd TSRMLS_DC) {
++	size_t i;
++	int r = 0;
++
++	for (i = 0; i < igsd->wakeup_vars_count; i++) {
++		zval *obj = igsd->wakeup_vars[i];
++		if (obj && Z_TYPE_P(obj) == IS_OBJECT &&
++			Z_OBJCE_P(obj) != PHP_IC_ENTRY &&
++			zend_hash_exists(&Z_OBJCE_P(obj)->function_table, "__wakeup", sizeof("__wakeup"))) {
++			zval f;
++			zval *h = NULL;
++
++			INIT_PZVAL(&f);
++			ZVAL_STRINGL(&f, "__wakeup", sizeof("__wakeup") - 1, 0);
++			call_user_function_ex(CG(function_table), &obj, &f, &h, 0, 0, 1, NULL TSRMLS_CC);
++			if (h) {
++				zval_ptr_dtor(&h);
++			}
++			if (EG(exception)) {
++				r = 1;
++				break;
++			}
++		}
++	}
++
++	return r;
++}
++/* }}} */
+ /* {{{ int igbinary_unserialize(const uint8_t *, size_t, zval **) */
+ IGBINARY_API int igbinary_unserialize(const uint8_t *buf, size_t buf_len, zval **z TSRMLS_DC) {
+ 	struct igbinary_unserialize_data igsd;
+@@ -468,6 +503,11 @@
+ 		return 1;
+ 	}
+ 
++	if (igbinary_unserialize_run_wakeups(&igsd TSRMLS_CC)) {
++		igbinary_unserialize_data_deinit(&igsd TSRMLS_CC);
++		return 1;
++	}
++
+ 	igbinary_unserialize_data_deinit(&igsd TSRMLS_CC);
+ 
+ 	return 0;
+@@ -609,6 +649,12 @@
+ 		return FAILURE;
+ 	}
+ 
++	if (igbinary_unserialize_run_wakeups(&igsd TSRMLS_CC)) {
++		igbinary_unserialize_data_deinit(&igsd TSRMLS_CC);
++		zval_ptr_dtor(&z);
++		return FAILURE;
++	}
++
+ 	igbinary_unserialize_data_deinit(&igsd TSRMLS_CC);
+ 
+ 	tmp_hash = HASH_OF(z);
+@@ -961,7 +1007,7 @@
+ 	n = h ? zend_hash_num_elements(h) : 0;
+ 
+ 	/* incomplete class magic member */
+-	if (n > 0 && incomplete_class) {
++	if (n > 0 && incomplete_class && h && zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))) {
+ 		--n;
+ 	}
+ 
+@@ -1085,7 +1131,7 @@
+ 	ulong key_index;
+ 
+ 	/* Decrease array size by one, because of magic member (with class name) */
+-	if (n > 0 && incomplete_class) {
++	if (n > 0 && incomplete_class && zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))) {
+ 		--n;
+ 	}
+ 
+@@ -1360,14 +1406,21 @@
+ 				return 1;
+ 			}
+ 
+-			memcpy(igsd->buffer + igsd->buffer_size, serialized_data, serialized_len);
+-			igsd->buffer_size += serialized_len;
++			if (serialized_len > 0 && serialized_data != NULL) {
++				memcpy(igsd->buffer + igsd->buffer_size, serialized_data, serialized_len);
++				igsd->buffer_size += serialized_len;
++			}
+ 		} else if (EG(exception)) {
+ 			/* exception, return failure */
+ 			r = 1;
+ 		} else {
+-			/* Serialization callback failed, assume null output */
+-			r = igbinary_serialize_null(igsd TSRMLS_CC);
++			/* Serialization callback failed, assume null output; keep reference table aligned if Z_ISREF_P(z). */
++			if (Z_ISREF_P(z) && !igsd->scalar &&
++				igbinary_serialize_array_ref(igsd, z, false TSRMLS_CC) == 0) {
++				r = 0;
++			} else {
++				r = igbinary_serialize_null(igsd TSRMLS_CC);
++			}
+ 		}
+ 
+ 		if (serialized_data) {
+@@ -1523,6 +1576,19 @@
+ 		efree(igsd->strings);
+ 	}
+ 
++	if (igsd->wakeup_vars) {
++		size_t i;
++		for (i = 0; i < igsd->wakeup_vars_count; i++) {
++			if (igsd->wakeup_vars[i]) {
++				zval_ptr_dtor(&igsd->wakeup_vars[i]);
++			}
++		}
++		efree(igsd->wakeup_vars);
++		igsd->wakeup_vars = NULL;
++		igsd->wakeup_vars_count = 0;
++		igsd->wakeup_vars_capacity = 0;
++	}
++
+ 	if (igsd->dtor_vars) {
+ 		size_t i;
+ 		for (i = 0; i < igsd->dtor_vars_count; i++) {
+@@ -1929,6 +1995,11 @@
+ 	}
+ 
+ 	h = HASH_OF(*z);
++	if (!h) {
++		zval_dtor(*z);
++		ZVAL_NULL(*z);
++		return 1;
++	}
+ 
+ 	for (i = 0; i < n; i++) {
+ 		key = NULL;
+@@ -1996,6 +2067,11 @@
+ 			return 1;
+ 		}
+ 
++		if ((object && Z_TYPE_PP(z) != IS_OBJECT) || (!object && Z_TYPE_PP(z) != IS_ARRAY) || (h = HASH_OF(*z)) == NULL) {
++			zval_ptr_dtor(&v);
++			return 1;
++		}
++
+ 		if (key) {
+ 			/* Keys must include a terminating null. */
+ 			/* Ensure buffer starts at the beginning. */
+@@ -2004,7 +2080,10 @@
+ 			smart_str_0(&igsd->string0_buf);
+ 			{
+ 				zval **old_v = NULL;
+-				if (zend_symtable_find(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, (void **)&old_v) == SUCCESS && old_v && *old_v) {
++				int found = object
++					? zend_hash_find(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, (void **)&old_v)
++					: zend_symtable_find(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, (void **)&old_v);
++				if (found == SUCCESS && old_v && *old_v) {
+ 					if (igsd->dtor_vars_count >= igsd->dtor_vars_capacity) {
+ 						size_t new_cap = igsd->dtor_vars_capacity ? igsd->dtor_vars_capacity * 2 : 16;
+ 						igsd->dtor_vars = (zval **)erealloc(igsd->dtor_vars, sizeof(zval *) * new_cap);
+@@ -2014,7 +2093,11 @@
+ 					igsd->dtor_vars[igsd->dtor_vars_count++] = *old_v;
+ 				}
+ 			}
+-			zend_symtable_update(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, &v, sizeof(v), NULL);
++			if (UNEXPECTED(object)) {
++				zend_hash_update(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, &v, sizeof(v), NULL);
++			} else {
++				zend_symtable_update(h, igsd->string0_buf.c, igsd->string0_buf.len + 1, &v, sizeof(v), NULL);
++			}
+ 		} else {
+ 			{
+ 				zval **old_v = NULL;
+@@ -2121,9 +2204,6 @@
+ 	zend_class_entry *ce;
+ 	zend_class_entry **pce;
+ 
+-	zval *h = NULL;
+-	zval f;
+-
+ 	char *name = NULL;
+ 	size_t name_len = 0;
+ 
+@@ -2224,6 +2304,10 @@
+ 		case igbinary_type_array8:
+ 		case igbinary_type_array16:
+ 		case igbinary_type_array32:
++			if (ce->unserialize == zend_class_unserialize_deny) {
++				zend_error(E_WARNING, "igbinary_unserialize_object: unserialization of '%s' is not allowed", ce->name);
++				return 1;
++			}
+ 			if (object_init_ex(*z, ce) == FAILURE) {
+ 				return 1;
+ 			}
+@@ -2254,18 +2338,20 @@
+ 		return r;
+ 	}
+ 
+-	if (!is_from_serialized_data && Z_OBJCE_PP(z) != PHP_IC_ENTRY && zend_hash_exists(&Z_OBJCE_PP(z)->function_table, "__wakeup", sizeof("__wakeup"))) {
+-		INIT_PZVAL(&f);
+-		ZVAL_STRINGL(&f, "__wakeup", sizeof("__wakeup") - 1, 0);
+-		call_user_function_ex(CG(function_table), z, &f, &h, 0, 0, 1, NULL TSRMLS_CC);
+-
+-		if (h) {
+-			zval_ptr_dtor(&h);
++	if (!is_from_serialized_data && Z_TYPE_PP(z) == IS_OBJECT &&
++		Z_OBJCE_PP(z) != PHP_IC_ENTRY &&
++		zend_hash_exists(&Z_OBJCE_PP(z)->function_table, "__wakeup", sizeof("__wakeup"))) {
++		if (igsd->wakeup_vars_count >= igsd->wakeup_vars_capacity) {
++			size_t new_cap = igsd->wakeup_vars_capacity ? igsd->wakeup_vars_capacity * 2 : 8;
++			zval **tmp = (zval **)erealloc(igsd->wakeup_vars, sizeof(zval *) * new_cap);
++			if (!tmp) {
++				return 1;
++			}
++			igsd->wakeup_vars = tmp;
++			igsd->wakeup_vars_capacity = new_cap;
+ 		}
+-
+-		if (EG(exception)) {
+-			r = 1;
+-		}
++		Z_ADDREF_PP(z);
++		igsd->wakeup_vars[igsd->wakeup_vars_count++] = *z;
+ 	}
+ 
+ 	return r;

@@ -7,3 +7,4 @@
 07-ini-write-strings.patch
 08-audit-uaf-fixes.patch
 09-audit-20261227-fixes.patch
+10-audit-20261227b-fixes.patch

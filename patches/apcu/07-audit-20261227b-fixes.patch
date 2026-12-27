@@ -1,0 +1,435 @@
+Description: Audit 2026-12-27b (APCu 4.0.11) — Valgrind apc_crc32/apc_bin uninit fix, apc_bin_load type whitelist, rfc1867 pre-RINIT serializer bind, apcu_inc/dec aliasing UAF, lock safety, and bailout leak fixes
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+This patch resolves the remaining Valgrind failure from run 52037965205 and all
+confirmed APCu 4.0.11 defects from audit 20261227-0310 (including its reasoning notes):
+
+1. [Valgrind 52037965205] Uninitialized bytes in apc_crc32() and write(buf) during apc_bin_dump()
+   (apc_cache.c: my_copy_zval()).
+   Even after ecalloc(1, size) for the binary dump buffer bd, tests/apc_bin_001.mem
+   and tests/apc_bin_004.mem still reported "Use of uninitialised value of size 8"
+   at apc_crc32 (apc.c:330) and uninitialized syscall bytes in write(buf).
+   Root cause: my_copy_zval() executed a raw memcpy(dst, src, sizeof(src[0])) into
+   the dump buffer, overwriting zeroed memory with uninitialized union tail bytes
+   of zvalue_value and trailing struct padding bytes of PHP/SHM zvals.
+   Why this fix: When ctxt->copy == APC_COPY_OTHER (binary dump arena), we zero
+   dst with memset and copy only the fields that are active for src->type. This
+   eliminates every uninitialized byte from apc_crc32()/MD5/write() and makes binary
+   dump checksums deterministic across runs without touching normal APC_COPY_IN or
+   APC_COPY_OUT hot paths.
+
+2. [P0-4] Strict value-type whitelist and NUL termination in apc_bin_load()
+   (apc_bin.c: apc_bin_load()).
+   Previously, string/object bounds checks only matched exact IS_STRING or IS_OBJECT
+   (without masking IS_CONSTANT_TYPE_MASK) and let IS_ARRAY, IS_CONSTANT, and masked
+   types pass straight into my_copy_zval(), allowing crafted dumps to pass arbitrary
+   pointers to apc_pmemcpy(), my_copy_hashtable(), or my_serialize_object().
+   Why this fix: apc_bin_dump() only emits IS_NULL, IS_BOOL, IS_LONG, IS_DOUBLE,
+   IS_STRING, and IS_OBJECT. An explicit switch whitelist rejects every other type
+   value (masked or raw) and verifies the terminating NUL byte for strings/objects.
+
+3. [P0-5] Bind APCu serializer before rfc1867 upload progress runs prior to RINIT
+   (apc_rfc1867.c: apc_rfc1867_progress(), update_bytes_processed()).
+   In PHP 5.4, php_request_startup() executes sapi_activate() (which triggers
+   multipart upload progress callbacks) before zend_activate_modules() runs
+   PHP_RINIT(apcu). Because igbinary loads after apcu, a freshly forked worker can
+   still have apc_user_cache->serializer == NULL, storing a raw HashTable* in SHM
+   that other workers with igbinary enabled then pass to igbinary_unserialize()
+   (type confusion / SHM over-read / SIGSEGV), or treating an igbinary binary string
+   as a HashTable* under write lock in update_bytes_processed().
+   Why this fix: Lazily calling apc_cache_serializer() at the top of
+   apc_rfc1867_progress() matches php_apc_update() and apc_store_helper(). In
+   addition, update_bytes_processed() now verifies Z_TYPE_P(current) == IS_LONG
+   before writing current->value.lval, preventing pointer corruption if a user key
+   collides with the upload progress tracking key.
+
+4. [P1-5] Heap Use-After-Free on aliased key/success in apcu_inc() and apcu_dec()
+   (php_apc.c: PHP_FUNCTION(apcu_inc), PHP_FUNCTION(apcu_dec)).
+   Calling zval_dtor(success) before php_apc_update() frees the borrowed strkey
+   buffer when both arguments reference the same zval (e.g. via ReflectionFunction
+   with no_separation=1 or call_user_func_array with references).
+   Why this fix: Deferring zval_dtor(success) until after php_apc_update() returns
+   keeps strkey valid throughout lookup/hash/update and avoids leaving success in a
+   destroyed state during the update callback.
+
+5. [P1-8] FD_CLOEXEC and safe ATOMIC_INC/DEC for APC_FCNTL_LOCK / APC_SPIN_LOCK
+   (apc_lock.c, apc_lock_api.h).
+   The temporary lock file descriptor created via mkstemp() lacked FD_CLOEXEC,
+   leaking into child processes spawned via exec/popen/proc_open. Additionally,
+   when HAVE_ATOMIC_OPERATIONS is unavailable under APC_FCNTL_LOCK/APC_SPIN_LOCK,
+   ATOMIC_INC/DEC expanded to non-atomic (a)++/(a)--.
+   Why this fix: Setting FD_CLOEXEC prevents descriptor inheritance; guarding
+   ATOMIC_INC/DEC with apc_lock_wlock()/apc_lock_wunlock() eliminates the RMW race
+   on entry->ref_count without changing the default pthread/atomic build path.
+
+6. [P2-3, P2-4, P2-5 + reasoning] symtable_update, 64-bit types, and bailout safety
+   (php_apc.c, apc_sma.c).
+   - apcu_fetch(array) and apcu_exists(array) used zend_hash_update() instead of
+     zend_symtable_update(), making numeric string keys inaccessible from PHP.
+   - apcu_cache_info() under APC_FULL_BC passed ulong* instead of int* to
+     zend_parse_parameters("s|b", ...); apc_store_helper() silently truncated TTL
+     values > UINT_MAX (4294967296 wrapped to infinite TTL=0); both dumpfile
+     variants stored written byte counts in int instead of long.
+   - apc_sma_api_info() called apc_emalloc() under RLOCK without zend_try/zend_catch
+     (OOM bailout left the segment permanently read-locked across all workers).
+   - apcu_sma_info() built the returned PHP array without zend_try/zend_catch around
+     the malloc-backed info struct (memory_limit bailout leaked C-heap memory).
+   Why this fix: Minimal local type fixes and zend_try/zend_catch blocks matching
+   the existing pattern already used in apc_cache_info() and apc_cache_stat().
+
+---
+--- a/apc_bin.c
++++ b/apc_bin.c
+@@ -700,13 +700,26 @@
+             apc_error("Invalid entry value bounds in binary dump." TSRMLS_CC);
+             return -1;
+         }
+-        if ((Z_TYPE_P(ep->val.val) == IS_STRING || Z_TYPE_P(ep->val.val) == IS_OBJECT) &&
+-            (Z_STRLEN_P(ep->val.val) < 0 ||
+-             (size_t)Z_STRVAL_P(ep->val.val) < bd_start ||
+-             (size_t)Z_STRVAL_P(ep->val.val) >= bd_end ||
+-             (size_t)Z_STRLEN_P(ep->val.val) + 1 > bd_end - (size_t)Z_STRVAL_P(ep->val.val))) {
+-            apc_error("Invalid entry string bounds in binary dump." TSRMLS_CC);
+-            return -1;
++        switch (Z_TYPE_P(ep->val.val)) {
++            case IS_NULL:
++            case IS_BOOL:
++            case IS_LONG:
++            case IS_DOUBLE:
++                break;
++            case IS_STRING:
++            case IS_OBJECT:
++                if (Z_STRLEN_P(ep->val.val) < 0 ||
++                    (size_t)Z_STRVAL_P(ep->val.val) < bd_start ||
++                    (size_t)Z_STRVAL_P(ep->val.val) >= bd_end ||
++                    (size_t)Z_STRLEN_P(ep->val.val) + 1 > bd_end - (size_t)Z_STRVAL_P(ep->val.val) ||
++                    Z_STRVAL_P(ep->val.val)[Z_STRLEN_P(ep->val.val)] != '\0') {
++                    apc_error("Invalid entry string bounds in binary dump." TSRMLS_CC);
++                    return -1;
++                }
++                break;
++            default:
++                apc_error("Invalid entry value type in binary dump." TSRMLS_CC);
++                return -1;
+         }
+         {
+             zval *data = NULL;
+--- a/apc_cache.c
++++ b/apc_cache.c
+@@ -1391,7 +1391,43 @@
+     assert(dst != NULL);
+     assert(src != NULL);
+ 
+-    memcpy(dst, src, sizeof(src[0]));
++    if (ctxt->copy == APC_COPY_OTHER) {
++        /* Zero unused zvalue_value union bytes and struct padding so apc_crc32()/write()
++         * in apc_bin_dump() never read uninitialized bytes and checksums stay deterministic. */
++        memset(dst, 0, sizeof(src[0]));
++        dst->type = src->type;
++        dst->refcount__gc = src->refcount__gc;
++        dst->is_ref__gc = src->is_ref__gc;
++        switch (src->type & IS_CONSTANT_TYPE_MASK) {
++            case IS_NULL:
++                break;
++            case IS_BOOL:
++            case IS_LONG:
++            case IS_RESOURCE:
++                dst->value.lval = src->value.lval;
++                break;
++            case IS_DOUBLE:
++                dst->value.dval = src->value.dval;
++                break;
++            case IS_STRING:
++            case IS_CONSTANT:
++                dst->value.str.val = src->value.str.val;
++                dst->value.str.len = src->value.str.len;
++                break;
++            case IS_ARRAY:
++            case IS_CONSTANT_ARRAY:
++                dst->value.ht = src->value.ht;
++                break;
++            case IS_OBJECT:
++                dst->value.obj = src->value.obj;
++                break;
++            default:
++                dst->value = src->value;
++                break;
++        }
++    } else {
++        memcpy(dst, src, sizeof(src[0]));
++    }
+ 
+     if(ctxt->copied.nTableSize) {
+         if(zend_hash_index_find(&ctxt->copied, (ulong)src, (void**)&tmp) == SUCCESS) {
+--- a/apc_lock.c
++++ b/apc_lock.c
+@@ -178,6 +178,12 @@
+         char lock_path[] = "/tmp/.apc.XXXXXX";
+         (*lock) = mkstemp(lock_path);
+         if((*lock) >= 0 ) {
++            {
++                int fd_flags = fcntl(*lock, F_GETFD, 0);
++                if (fd_flags != -1) {
++                    fcntl(*lock, F_SETFD, fd_flags | FD_CLOEXEC);
++                }
++            }
+             unlink(
+                 lock_path);
+             return 1;
+--- a/apc_lock_api.h
++++ b/apc_lock_api.h
+@@ -142,8 +142,18 @@
+ #  define ATOMIC_STORE(c, a, v) do { (a) = (v); } while(0)
+ # endif
+ #elif defined(APC_SPIN_LOCK) || defined(APC_FCNTL_LOCK)
+-# define ATOMIC_INC(c, a) do { (a)++; } while(0)
+-# define ATOMIC_DEC(c, a) do { (a)--; } while(0)
++# define ATOMIC_INC(c, a) do { \
++	if (apc_lock_wlock(&(c)->header->lock)) { \
++		(a)++; \
++		apc_lock_wunlock(&(c)->header->lock); \
++	} \
++} while(0)
++# define ATOMIC_DEC(c, a) do { \
++	if (apc_lock_wlock(&(c)->header->lock)) { \
++		(a)--; \
++		apc_lock_wunlock(&(c)->header->lock); \
++	} \
++} while(0)
+ # define ATOMIC_READ(c, a) (a)
+ # define ATOMIC_STORE(c, a, v) do { (a) = (v); } while(0)
+ #elif 0
+--- a/apc_rfc1867.c
++++ b/apc_rfc1867.c
+@@ -48,9 +48,12 @@
+         for (curr = ht->pListHead; curr != NULL; curr = curr->pListNext) {
+             if(curr->nKeyLength == 8 && 
+                 (!memcmp(curr->arKey, "current", curr->nKeyLength))) {
+-                zval* current =  ((zval**)curr->pData)[0];
+-                current->value.lval = (long)*bytes_ptr;
+-                return 1;
++                zval* current = ((zval**)curr->pData)[0];
++                if (current && Z_TYPE_P(current) == IS_LONG) {
++                    current->value.lval = (long)*bytes_ptr;
++                    return 1;
++                }
++                return 0;
+             }
+         }
+     }
+@@ -72,6 +75,10 @@
+ 
+ int apc_rfc1867_progress(uint event, void *event_data, void **extra TSRMLS_DC) {
+     apc_rfc1867_data *request_data = &APCG(rfc1867_data);
++    if (APCG(serializer_name)) {
++        /* Ensure serializer is bound before sapi_activate() runs rfc1867 callbacks prior to RINIT. */
++        apc_cache_serializer(apc_user_cache, APCG(serializer_name) TSRMLS_CC);
++    }
+     zval *track = NULL;
+ 
+     switch (event) {
+--- a/apc_sma.c
++++ b/apc_sma.c
+@@ -589,25 +589,31 @@
+     /* For each segment */
+     for (i = 0; i < sma->num; i++) {
+         RLOCK(&SMA_LCK(sma, i));
+-        shmaddr = SMA_ADDR(sma, i);
+-        prv = BLOCKAT(ALIGNWORD(sizeof(sma_header_t)));
++        zend_try {
++            shmaddr = SMA_ADDR(sma, i);
++            prv = BLOCKAT(ALIGNWORD(sizeof(sma_header_t)));
+ 
+-        link = &info->list[i];
++            link = &info->list[i];
+ 
+-        /* For each block in this segment */
+-        while (BLOCKAT(prv->fnext)->fnext != 0) {
+-            block_t* cur = BLOCKAT(prv->fnext);
+-			
+-			CHECK_CANARY(cur);
++            /* For each block in this segment */
++            while (BLOCKAT(prv->fnext)->fnext != 0) {
++                block_t* cur = BLOCKAT(prv->fnext);
++				
++				CHECK_CANARY(cur);
+ 
+-            *link = apc_emalloc(sizeof(apc_sma_link_t) TSRMLS_CC);
+-            (*link)->size = cur->size;
+-            (*link)->offset = prv->fnext;
+-            (*link)->next = NULL;
+-            link = &(*link)->next;
++                *link = apc_emalloc(sizeof(apc_sma_link_t) TSRMLS_CC);
++                (*link)->size = cur->size;
++                (*link)->offset = prv->fnext;
++                (*link)->next = NULL;
++                link = &(*link)->next;
+ 
+-            prv = cur;
+-        }
++                prv = cur;
++            }
++        } zend_catch {
++            RUNLOCK(&SMA_LCK(sma, i));
++            apc_sma_api_free_info(sma, info TSRMLS_CC);
++            zend_bailout();
++        } zend_end_try();
+         RUNLOCK(&SMA_LCK(sma, i));
+     }
+ 
+--- a/php_apc.c
++++ b/php_apc.c
+@@ -462,7 +462,7 @@
+     zval* info;
+     zend_bool limited = 0;
+     char *ct;
+-    ulong ctlen;
++    int ctlen = 0;
+     
+     if (ZEND_NUM_ARGS()) {
+         if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s|b", &ct, &ctlen, &limited) == FAILURE) {
+@@ -571,29 +571,34 @@
+         return;
+     }
+ 
+-    ALLOC_INIT_ZVAL(block_lists);
+-    array_init(block_lists);
++    zend_try {
++        ALLOC_INIT_ZVAL(block_lists);
++        array_init(block_lists);
+ 
+-    for (i = 0; i < info->num_seg; i++) {
+-        apc_sma_link_t* p;
+-        zval* list;
++        for (i = 0; i < info->num_seg; i++) {
++            apc_sma_link_t* p;
++            zval* list;
+ 
+-        ALLOC_INIT_ZVAL(list);
+-        array_init(list);
++            ALLOC_INIT_ZVAL(list);
++            array_init(list);
+ 
+-        for (p = info->list[i]; p != NULL; p = p->next) {
+-            zval* link;
++            for (p = info->list[i]; p != NULL; p = p->next) {
++                zval* link;
+ 
+-            ALLOC_INIT_ZVAL(link);
+-            array_init(link);
++                ALLOC_INIT_ZVAL(link);
++                array_init(link);
+ 
+-            add_assoc_long(link, "size", p->size);
+-            add_assoc_long(link, "offset", p->offset);
+-            add_next_index_zval(list, link);
++                add_assoc_long(link, "size", p->size);
++                add_assoc_long(link, "offset", p->offset);
++                add_next_index_zval(list, link);
++            }
++            add_next_index_zval(block_lists, list);
+         }
+-        add_next_index_zval(block_lists, list);
+-    }
+-    add_assoc_zval(return_value, "block_lists", block_lists);
++        add_assoc_zval(return_value, "block_lists", block_lists);
++    } zend_catch {
++        apc_sma.free_info(info TSRMLS_CC);
++        zend_bailout();
++    } zend_end_try();
+     apc_sma.free_info(info TSRMLS_CC);
+ }
+ /* }}} */
+@@ -642,6 +647,8 @@
+ 
+     if (ttl < 0) {
+         ttl = 0;
++    } else if ((unsigned long)ttl > UINT_MAX) {
++        ttl = UINT_MAX;
+     }
+ 
+     HANDLE_BLOCK_INTERRUPTIONS();
+@@ -765,12 +772,9 @@
+         return;
+     }
+     
+-	if (success) {
+-		zval_dtor(success);
+-	}
+-
+     if (php_apc_update(strkey, strkey_len, php_inc_updater, &args TSRMLS_CC)) {
+         if (success) {
++			zval_dtor(success);
+ 			ZVAL_TRUE(success);
+ 		}
+ 
+@@ -778,6 +782,7 @@
+     }
+     
+     if (success) {
++		zval_dtor(success);
+ 		ZVAL_FALSE(success);
+ 	}
+     
+@@ -797,18 +802,18 @@
+         return;
+     }
+     
+-	if (success) {
+-		zval_dtor(success);
+-	}
+-
+     args.step = (long)(0UL - (unsigned long)args.step);
+ 
+     if (php_apc_update(strkey, strkey_len, php_inc_updater, &args TSRMLS_CC)) {
+-        if (success) ZVAL_TRUE(success);
++        if (success) {
++            zval_dtor(success);
++            ZVAL_TRUE(success);
++        }
+         RETURN_LONG(args.lval);
+     }
+     
+     if (success) {
++		zval_dtor(success);
+ 		ZVAL_FALSE(success);
+ 	}
+     
+@@ -954,7 +959,7 @@
+ 						    apc_cache_release(
+ 								apc_user_cache, entry TSRMLS_CC);
+ 							/* add the emalloced value to return array */
+-						    zend_hash_update(
++						    zend_symtable_update(
+ 								Z_ARRVAL_P(result), Z_STRVAL_PP(hentry), Z_STRLEN_PP(hentry) +1, &result_entry, sizeof(zval*), NULL);
+ 						}
+ 				    } else {
+@@ -1051,7 +1056,7 @@
+ 		            MAKE_STD_ZVAL(result_entry);
+ 		            ZVAL_BOOL(result_entry, 1);
+ 				
+-		            zend_hash_update(
++		            zend_symtable_update(
+ 						Z_ARRVAL_P(result), 
+ 						Z_STRVAL_PP(hentry), Z_STRLEN_PP(hentry) +1, 
+ 						&result_entry, sizeof(zval*), NULL
+@@ -1207,7 +1212,7 @@
+     zval *zcontext = NULL;
+     php_stream_context *context = NULL;
+     php_stream *stream;
+-    int numbytes = 0;
++    long numbytes = 0;
+     apc_bd_t *bd;
+ 
+     if (!APCG(enabled)) {
+@@ -1280,7 +1285,7 @@
+     zval *zcontext = NULL;
+     php_stream_context *context = NULL;
+     php_stream *stream;
+-    int numbytes = 0;
++    long numbytes = 0;
+     apc_bd_t *bd;
+ 
+     if(!APCG(enabled)) {

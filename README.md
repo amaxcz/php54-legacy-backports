@@ -10,7 +10,7 @@ Security backports for **PHP 5.4.45** on **Debian 7 Wheezy** and **Ubuntu 12.04 
 ## Current Status
 
 - **`php5` `5.4.45-0+deb7u30+amaxcz.*`** — Debian 7 Wheezy (`wheezy`) and Ubuntu 12.04 Precise (`precise`) builds using the default system OpenSSL (`--with-openssl=/usr`).
-- **Zero-fuzz patch series** — `patches/php5/` contains **170 patches** layered cleanly on top of the 186 stock Debian 7 ELTS patches (`upstream-tarballs.sha` → `patched-source.sha`).
+- **Zero-fuzz patch series** — `patches/php5/` contains **173 patches** layered cleanly on top of the 186 stock Debian 7 ELTS patches (`upstream-tarballs.sha` → `patched-source.sha`).
 - **Isolated PHPT test runner** — `scripts/run_phpt_tests.sh` runs PHP's built-in `run-tests.php` with `-n` and an empty `PHPRC` so system `/etc/php5/cli/php.ini` modules never collide with build-tree modules.
 - **APT & VEX Security Portal** — multi-suite signed APT repository (`wheezy` + `precise`) with monthly `Valid-Until` refresh and [`security.csv`](security.csv) published via `gh-pages`.
 

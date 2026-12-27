@@ -1,0 +1,165 @@
+Description: Audit 2026-12-27b (Zend OPcache 7.0.5) — opcode rollback on abort, nested literal array protection mask, opcache_compile_file bailout cleanup, and ZEND_INSTANCEOF/ZEND_GOTO optimizer guards
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+This patch addresses all confirmed Zend OPcache 7.0.5 defects from audit
+20261227-0310 (including confirmed hypotheses verified against PHP 5.4.45 Zend VM
+and critical findings from the auditor's reasoning notes):
+
+1. [P0-3] Restore op_array->opcodes on cleanup_abort in optimize_temporary_variables()
+   (Optimizer/optimize_temp_vars_5.c).
+   The previous bounds guard (if (i >= T) goto cleanup_abort) prevented out-of-bounds
+   writes into taken_T[], but exited the reverse optimization pass after already
+   rewriting a suffix of op_array->opcodes in place with new map_T[] slot indices.
+   The resulting half-remapped op_array would then be persisted into SHM and corrupt
+   EX(Ts) at runtime across every worker.
+   Why this fix: Taking a temporary snapshot (orig_opcodes) before the reverse
+   rewrite loop guarantees an exact rollback to valid original opcodes whenever
+   cleanup_abort triggers, while incurring zero runtime overhead after compilation.
+
+2. [Audit 0310 reasoning] Missing IS_CONSTANT_TYPE_MASK in zend_protect_literal_array()
+   (zend_persist.c).
+   zend_protect_literal_array() checked Z_TYPE_P(el) == IS_ARRAY || IS_CONSTANT_ARRAY
+   without masking IS_CONSTANT_TYPE_MASK. In PHP 5.4, nested arrays that contain
+   constant keys carry IS_CONSTANT_INDEX / IS_CONSTANT_UNQUALIFIED bits in type,
+   causing recursion to skip them and leave nested literal elements with
+   refcount__gc == 1 inside SHM (risking premature efree/gc_remove_from_buffer on
+   SHM).
+   Why this fix: Masking Z_TYPE_P(el) & IS_CONSTANT_TYPE_MASK matches both the
+   adjacent zend_persist_zval() and PHP core's reflection_deep_copy_const_array().
+
+3. [P1-9] Clean up EG(included_files) on compile bailout in opcache_compile_file()
+   (ZendAccelerator.c: persistent_compile_file_ex()).
+   When load_script == 0 (opcache_compile_file()) encounters a parse/compile error,
+   open_file_for_scanning() has already registered file_handle->opened_path in
+   EG(included_files). compile_and_cache_file() catches and re-raises zend_bailout(),
+   skipping the post-call zend_hash_del(&EG(included_files), ...). Subsequent
+   require_once/include_once calls for that broken file are then silently skipped.
+   Why this fix: Wrapping compile_and_cache_file() in zend_try/zend_catch guarantees
+   removal from EG(included_files) and frees check_path/saved_key before
+   re-raising bailout.
+
+4. [Confirmed 0310 hypothesis] Prevent IS_CONST in op1 of ZEND_INSTANCEOF
+   (Optimizer/zend_optimizer.c: replace_tmp_by_const(), Optimizer/block_pass.c).
+   Verified against Zend/zend_vm_def.h:4897: ZEND_VM_HANDLER(138, ZEND_INSTANCEOF,
+   TMP|VAR|CV, ANY) has no IS_CONST handler for op1. While the PRINT optimization
+   branch in block_pass.c already excluded ZEND_INSTANCEOF, both
+   replace_tmp_by_const() and the QM_ASSIGN(const) branch omitted that check.
+   Why this fix: Adding ZEND_INSTANCEOF to both exclusion conditions prevents the
+   optimizer from producing an unsupported opcode/operand combination.
+
+5. [Defensive 0310 guard] Check ZEND_OP2_TYPE(opline) == IS_CONST for ZEND_GOTO
+   (Optimizer/nop_removal.c).
+   Although zend_compile.c sets op2_type = IS_CONST during normal compilation,
+   guarding ZEND_OP2_LITERAL(opline) with ZEND_OP2_TYPE(opline) == IS_CONST avoids
+   reading op_array->literals when an opcode pass has cleared or changed op2_type.
+
+---
+--- a/Optimizer/block_pass.c
++++ b/Optimizer/block_pass.c
+@@ -685,6 +685,7 @@
+ 			opline->opcode != ZEND_FETCH_DIM_TMP_VAR &&   /* in 5.1, FETCH_DIM_TMP_VAR expects T */
+ 			opline->opcode != ZEND_FE_RESET &&
+ 			opline->opcode != ZEND_FREE &&
++			opline->opcode != ZEND_INSTANCEOF &&
+ 			(Z_TYPE(ZEND_OP1_LITERAL(VAR_SOURCE(opline->op1))) == IS_STRING ||
+ 			 !zend_optimizer_op1_needs_string_const(opline))
+ 			) {
+--- a/Optimizer/nop_removal.c
++++ b/Optimizer/nop_removal.c
+@@ -15,6 +15,7 @@
+ 	/* GOTO target is unresolved yet. We can't optimize without corrupting opcodes in-place. */
+ 	for (opline = op_array->opcodes; opline < end; opline++) {
+ 		if (opline->opcode == ZEND_GOTO &&
++			ZEND_OP2_TYPE(opline) == IS_CONST &&
+ 			Z_TYPE(ZEND_OP2_LITERAL(opline)) != IS_LONG) {
+ 			return;
+ 		}
+--- a/Optimizer/optimize_temp_vars_5.c
++++ b/Optimizer/optimize_temp_vars_5.c
+@@ -80,7 +80,7 @@
+ 	zend_op **start_of_T;	/* opline where T is first used */
+ 	char *valid_T;			/* Is the map_T valid */
+ 	int *map_T;				/* Map's the T to its new index */
+-	zend_op *opline, *end;
++	zend_op *opline, *end, *orig_opcodes;
+ 	int currT;
+ 	int i;
+ 	int max = -1;
+@@ -91,6 +91,8 @@
+ 	valid_T = (char *) emalloc(T);
+ 	map_T = (int *) emalloc(T * sizeof(int));
+ 
++    orig_opcodes = (zend_op *) emalloc(op_array->last * sizeof(zend_op));
++    memcpy(orig_opcodes, op_array->opcodes, op_array->last * sizeof(zend_op));
+     end = op_array->opcodes;
+     opline = &op_array->opcodes[op_array->last - 1];
+ 
+@@ -219,7 +221,16 @@
+ 	}
+ 
+ 	op_array->T = max + 1;
++	efree(orig_opcodes);
++	efree(taken_T);
++	efree(start_of_T);
++	efree(valid_T);
++	efree(map_T);
++	return;
++
+ cleanup_abort:
++	memcpy(op_array->opcodes, orig_opcodes, op_array->last * sizeof(zend_op));
++	efree(orig_opcodes);
+ 	efree(taken_T);
+ 	efree(start_of_T);
+ 	efree(valid_T);
+--- a/Optimizer/zend_optimizer.c
++++ b/Optimizer/zend_optimizer.c
+@@ -439,7 +439,7 @@
+ 				}
+ 				zval_dtor(val);
+ 				break;
+-			} else if (opline->opcode == ZEND_FETCH_DIM_TMP_VAR) {
++			} else if (opline->opcode == ZEND_FETCH_DIM_TMP_VAR || opline->opcode == ZEND_INSTANCEOF) {
+ 				return 0;
+ 			} else {
+ 				if (Z_TYPE_P(val) != IS_STRING && zend_optimizer_op1_needs_string_const(opline)) {
+--- a/ZendAccelerator.c
++++ b/ZendAccelerator.c
+@@ -1997,7 +1997,23 @@
+ 				check_path = estrdup(file_handle->opened_path);
+ 				had_included = zend_hash_exists(&EG(included_files), check_path, strlen(check_path) + 1);
+ 			}
+-			persistent_script = compile_and_cache_file(file_handle, type, key, key_length, &op_array, &from_shared_memory, load_script TSRMLS_CC);
++			zend_try {
++				persistent_script = compile_and_cache_file(file_handle, type, key, key_length, &op_array, &from_shared_memory, load_script TSRMLS_CC);
++			} zend_catch {
++				if (!load_script && !had_included) {
++					const char *rm_path = file_handle->opened_path ? file_handle->opened_path : check_path;
++					if (rm_path) {
++						zend_hash_del(&EG(included_files), rm_path, strlen(rm_path) + 1);
++					}
++				}
++				if (check_path) {
++					efree(check_path);
++				}
++				if (saved_key) {
++					efree(saved_key);
++				}
++				zend_bailout();
++			} zend_end_try();
+ 			if (!load_script && !had_included) {
+ 				const char *rm_path = file_handle->opened_path ? file_handle->opened_path : check_path;
+ 				if (rm_path) {
+--- a/zend_persist.c
++++ b/zend_persist.c
+@@ -205,7 +205,8 @@
+ 			 * IS_CONSTANT_ARRAY on the PHP core caller side (see PHP 5.4 patch
+ 			 * reflection-default-value-deep-copy.patch). */
+ 			PZ_SET_REFCOUNT_P(el, (1 << 30));
+-			if (Z_TYPE_P(el) == IS_ARRAY || Z_TYPE_P(el) == IS_CONSTANT_ARRAY) {
++			if ((Z_TYPE_P(el) & IS_CONSTANT_TYPE_MASK) == IS_ARRAY ||
++			    (Z_TYPE_P(el) & IS_CONSTANT_TYPE_MASK) == IS_CONSTANT_ARRAY) {
+ 				if (Z_ARRVAL_P(el)) {
+ 					zend_protect_literal_array(Z_ARRVAL_P(el));
+ 				}

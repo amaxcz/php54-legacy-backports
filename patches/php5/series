@@ -168,3 +168,6 @@ gcc-wheezy-unused-cleanups.patch
 gcc-wheezy-unused-and-interbase.patch
 gcc-wheezy-pointer-sign.patch
 audit-20261227-sapi-and-core-fixes.patch
+audit-20261227b-core-reflection-filter.patch
+audit-20261227b-sapi-and-core.patch
+audit-20261227b-ext-soap-wddx-phar-misc.patch
