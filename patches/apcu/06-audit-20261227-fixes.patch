@@ -622,6 +622,9 @@ Last-Update: 2026-12-27
 +    memset(p, 0, sizeof(*p));
 +    p->key = estrndup(slot->key.str, slot->key.len);
 +    p->key_len = slot->key.len;
++    if (APC_ITER_REFCOUNT & iterator->format) {
++        p->ref_count = ATOMIC_READ(apc_user_cache, slot->value->ref_count);
++    }
 +    if (APC_ITER_VALUE & iterator->format) {
 +        ATOMIC_INC(apc_user_cache, slot->value->ref_count);
 +        p->entry = slot->value;
@@ -640,9 +643,6 @@ Last-Update: 2026-12-27
 +    }
 +    if (APC_ITER_ATIME & iterator->format) {
 +        p->atime = ATOMIC_READ(apc_user_cache, slot->atime);
-+    }
-+    if (APC_ITER_REFCOUNT & iterator->format) {
-+        p->ref_count = ATOMIC_READ(apc_user_cache, slot->value->ref_count);
 +    }
 +    if (APC_ITER_MEM_SIZE & iterator->format) {
 +        p->mem_size = slot->value->mem_size;

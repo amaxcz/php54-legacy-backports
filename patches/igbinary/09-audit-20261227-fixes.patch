@@ -259,7 +259,7 @@ Last-Update: 2026-12-27
  	igsd->error = 0;
  	igsd->dtor_vars = NULL;
  	igsd->dtor_vars_count = 0;
-@@ -1495,7 +1535,17 @@
+@@ -1495,7 +1535,21 @@
  	}
  
  	if (igsd->references) {
@@ -267,7 +267,11 @@ Last-Update: 2026-12-27
 +		for (i = 0; i < igsd->references_count; i++) {
 +			zval *ref_zv = (zval *)igsd->references[i];
 +			if (ref_zv) {
-+				zval_ptr_dtor(&ref_zv);
++				if (Z_REFCOUNT_P(ref_zv) <= 1) {
++					zval_ptr_dtor(&ref_zv);
++				} else {
++					Z_DELREF_P(ref_zv);
++				}
 +			}
 +		}
  		efree(igsd->references);
@@ -277,7 +281,7 @@ Last-Update: 2026-12-27
  	}
  
  	smart_str_free(&igsd->string0_buf);
-@@ -1655,6 +1705,10 @@
+@@ -1655,6 +1709,10 @@
  
  		*ret = (long)(t == igbinary_type_long64n ? -1 : 1) * tmp64;
  #elif SIZEOF_LONG == 4
@@ -288,7 +292,7 @@ Last-Update: 2026-12-27
  		/* can't put 64bit long into 32bit one, placeholder zero */
  		*ret = 0;
  		igbinary_unserialize64(igsd TSRMLS_CC);
-@@ -1862,6 +1916,7 @@
+@@ -1862,6 +1920,7 @@
  		}
  
  		igsd->references[igsd->references_count++] = (void *)*z;
@@ -296,7 +300,7 @@ Last-Update: 2026-12-27
  	}
  
  	/* empty array */
-@@ -2030,7 +2085,7 @@
+@@ -2030,7 +2089,7 @@
  		return 1;
  	}
  
@@ -305,7 +309,7 @@ Last-Update: 2026-12-27
  		zend_error(E_WARNING, "igbinary_unserialize_object_ser: end-of-data");
  		return 1;
  	}
-@@ -2069,6 +2124,7 @@
+@@ -2069,6 +2128,7 @@
  	size_t name_len = 0;
  
  	int r;
@@ -313,7 +317,7 @@ Last-Update: 2026-12-27
  
  	bool incomplete_class = false;
  	bool is_from_serialized_data = false;
-@@ -2141,11 +2197,12 @@
+@@ -2141,11 +2201,12 @@
  		return 1;
  	}
  
@@ -328,7 +332,7 @@ Last-Update: 2026-12-27
  	if (igsd->references_count + 1 >= igsd->references_capacity) {
  		while (igsd->references_count + 1 >= igsd->references_capacity) {
  			igsd->references_capacity *= 2;
-@@ -2155,23 +2212,23 @@
+@@ -2155,23 +2216,23 @@
  		if (igsd->references == NULL)
  			return 1;
  	}
@@ -363,7 +367,7 @@ Last-Update: 2026-12-27
  			r = igbinary_unserialize_array(igsd, t, z, 1 TSRMLS_CC);
  			break;
  		case igbinary_type_object_ser8:
-@@ -2179,6 +2236,10 @@
+@@ -2179,6 +2240,10 @@
  		case igbinary_type_object_ser32:
  			is_from_serialized_data = true;
  			r = igbinary_unserialize_object_ser(igsd, t, z, ce TSRMLS_CC);
@@ -374,7 +378,7 @@ Last-Update: 2026-12-27
  			break;
  		default:
  			zend_error(E_WARNING, "igbinary_unserialize_object: unknown object inner type '%02x', position %zu", t, igsd->buffer_offset);
-@@ -2234,11 +2295,18 @@
+@@ -2234,11 +2299,18 @@
  		return 1;
  	}
  
@@ -394,7 +398,7 @@ Last-Update: 2026-12-27
  	if (*z != NULL) {
  		zval_ptr_dtor(z);
  	}
-@@ -2247,7 +2315,9 @@
+@@ -2247,7 +2319,9 @@
  	Z_ADDREF_PP(z);
  
  	if (t == igbinary_type_objref8 || t == igbinary_type_objref16 || t == igbinary_type_objref32) {
@@ -405,7 +409,7 @@ Last-Update: 2026-12-27
  	}
  
  	return 0;
-@@ -2255,7 +2325,23 @@
+@@ -2255,7 +2329,23 @@
  /* }}} */
  /* {{{ igbinary_unserialize_zval */
  /** Unserialize zval. */
@@ -429,7 +433,7 @@ Last-Update: 2026-12-27
  	enum igbinary_type t;
  
  	long tmp_long;
-@@ -2304,6 +2390,7 @@
+@@ -2304,6 +2394,7 @@
  						}
  
  					igsd->references[igsd->references_count++] = (void *)*z;
