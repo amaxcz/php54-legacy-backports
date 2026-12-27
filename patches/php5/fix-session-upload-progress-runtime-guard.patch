@@ -80,7 +80,7 @@ Last-Update: 2026-12-27
  	tmp = zend_atoi(new_value, new_value_length);
  	if(tmp < 0) {
  		php_error_docref(NULL TSRMLS_CC, E_WARNING, "session.upload_progress.freq must be greater than or equal to zero");
-@@ -709,6 +722,30 @@
+@@ -709,6 +722,27 @@
  	}
  	return SUCCESS;
  } /* }}} */
@@ -88,7 +88,6 @@ Last-Update: 2026-12-27
 +static PHP_INI_MH(OnUpdateSessionLong) /* {{{ */
 +{
 +	SESSION_CHECK_UPLOAD_PROGRESS_STATE;
-+	SESSION_CHECK_ACTIVE_STATE;
 +	return OnUpdateLong(entry, new_value, new_value_length, mh_arg1, mh_arg2, mh_arg3, stage TSRMLS_CC);
 +}
 +/* }}} */
@@ -96,7 +95,6 @@ Last-Update: 2026-12-27
 +static PHP_INI_MH(OnUpdateSessionString) /* {{{ */
 +{
 +	SESSION_CHECK_UPLOAD_PROGRESS_STATE;
-+	SESSION_CHECK_ACTIVE_STATE;
 +	return OnUpdateString(entry, new_value, new_value_length, mh_arg1, mh_arg2, mh_arg3, stage TSRMLS_CC);
 +}
 +/* }}} */
@@ -104,14 +102,13 @@ Last-Update: 2026-12-27
 +static PHP_INI_MH(OnUpdateSessionBool) /* {{{ */
 +{
 +	SESSION_CHECK_UPLOAD_PROGRESS_STATE;
-+	SESSION_CHECK_ACTIVE_STATE;
 +	return OnUpdateBool(entry, new_value, new_value_length, mh_arg1, mh_arg2, mh_arg3, stage TSRMLS_CC);
 +}
 +/* }}} */
  
  static ZEND_INI_MH(OnUpdateSmartStr) /* {{{ */
  {
-@@ -736,33 +773,33 @@
+@@ -736,33 +770,33 @@
  	STD_PHP_INI_ENTRY("session.name",               "PHPSESSID", PHP_INI_ALL, OnUpdateName, session_name,       php_ps_globals,    ps_globals)
  	PHP_INI_ENTRY("session.save_handler",           "files",     PHP_INI_ALL, OnUpdateSaveHandler)
  	STD_PHP_INI_BOOLEAN("session.auto_start",       "0",         PHP_INI_PERDIR, OnUpdateBool,   auto_start,         php_ps_globals,    ps_globals)
@@ -199,15 +196,15 @@ Last-Update: 2026-12-27
 +?>
 +--EXPECT--
 +bool(false)
-+string(9) "php_binary"
++string(10) "php_binary"
 +bool(false)
 +string(5) "files"
 +bool(false)
 +string(0) ""
 +bool(false)
-+string(8) "PHPSESSID"
++string(9) "PHPSESSID"
 +bool(false)
 +string(1) "0"
 +bool(false)
 +string(1) "0"
-+string(9) "php_binary"
++string(10) "php_binary"
