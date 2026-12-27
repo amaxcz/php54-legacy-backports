@@ -194,3 +194,4 @@ fix-stream-cast-and-memory-write-boundaries.patch
 fix-fpm-slowlog-trace-failure.patch
 fix-ftp-test-bind-retry.patch
 fix-multipart-upload-limits-and-retry-state.patch
+fix-session-upload-progress-runtime-guard.patch
