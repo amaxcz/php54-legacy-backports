@@ -1,0 +1,73 @@
+Description: Bound multipart part limits and reset per-part upload state
+ Clamp the automatic multipart body-parts limit before narrowing it to int,
+ and reset the per-file skip flag for each part. A malformed file field must
+ not prevent a later valid upload in the same request from being processed.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-27
+
+--- a/main/rfc1867.c
++++ b/main/rfc1867.c
+@@ -26,6 +26,7 @@
+  */
+ 
+ #include <stdio.h>
++#include <limits.h>
+ #include "php.h"
+ #include "php_open_temporary_file.h"
+ #include "zend_globals.h"
+@@ -736,7 +737,17 @@
+ 	}
+ 
+ 	if (body_parts_cnt < 0) {
+-		body_parts_cnt = PG(max_input_vars) + upload_cnt;
++		long max_input_parts = PG(max_input_vars);
++		long max_upload_parts = upload_cnt > 0 ? upload_cnt : 0;
++
++		if (max_input_parts < 0) {
++			max_input_parts = 0;
++		}
++		if (max_input_parts > INT_MAX - max_upload_parts) {
++			body_parts_cnt = INT_MAX;
++		} else {
++			body_parts_cnt = (int)(max_input_parts + max_upload_parts);
++		}
+ 	}
+ 	body_parts_limit = body_parts_cnt;
+ 
+@@ -822,6 +833,7 @@
+ 		off_t offset;
+ 
+ 		zend_llist_clean(&header);
++		skip_upload = 0;
+ 
+ 		if (!multipart_buffer_headers(mbuff, &header TSRMLS_CC)) {
+ 			goto fileupload_done;
+--- a/tests/basic/rfc1867_invalid_field_then_valid_upload.phpt
++++ b/tests/basic/rfc1867_invalid_field_then_valid_upload.phpt
+@@ -0,0 +1,25 @@
++--TEST--
++A rejected multipart file field does not suppress later valid uploads
++--INI--
++file_uploads=1
++--POST_RAW--
++Content-Type: multipart/form-data; boundary=----php-boundary
++------php-boundary
++Content-Disposition: form-data; name="bad["; filename="ignored.txt"
++
++ignored
++------php-boundary
++Content-Disposition: form-data; name="good"; filename="accepted.txt"
++
++accepted
++------php-boundary--
++--FILE--
++<?php
++var_dump(isset($_FILES['good']));
++if (isset($_FILES['good'])) {
++    var_dump($_FILES['good']['name']);
++}
++?>
++--EXPECT--
++bool(true)
++string(12) "accepted.txt"
