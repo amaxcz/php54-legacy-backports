@@ -49,7 +49,7 @@ mkdir -p "$TMP_DIR/sessions"
       [ -f "$so" ] || continue
       base=$(basename "$so")
       case "$base" in
-        gd.so|curl.so|bz2.so|enchant.so|exif.so|ftp.so|gmp.so|intl.so|mcrypt.so|phar.so|pspell.so|recode.so|soap.so|sqlite3.so|tidy.so|wddx.so|xmlrpc.so|xsl.so)
+        gd.so|curl.so|bz2.so|enchant.so|exif.so|ftp.so|gmp.so|intl.so|mcrypt.so|pdo.so|pdo_sqlite.so|phar.so|pspell.so|recode.so|soap.so|sqlite3.so|tidy.so|wddx.so|xmlrpc.so|xsl.so)
           echo "extension = $base"
           ;;
       esac
