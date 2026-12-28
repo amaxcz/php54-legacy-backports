@@ -1,0 +1,19 @@
+Description: Include the standard integer types used by the FPM tracer.
+ The FPM trace reader aligns a remote address through uintptr_t so the
+ address arithmetic is performed without signed-long overflow. Wheezy's
+ GCC correctly rejects the source when the type is not declared. Include
+ stdint.h at the point where fpm_trace.c uses uintptr_t.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+diff --git a/sapi/fpm/fpm/fpm_trace.c b/sapi/fpm/fpm/fpm_trace.c
+--- a/sapi/fpm/fpm/fpm_trace.c
++++ b/sapi/fpm/fpm/fpm_trace.c
+@@ -5,6 +5,7 @@
+ #include "fpm_config.h"
+ 
+ #include <sys/types.h>
++#include <stdint.h>
+ 
+ #include "fpm_trace.h"

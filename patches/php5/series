@@ -209,3 +209,4 @@ fix-runtime-audit-boundaries.patch
 fix-audit-0544-runtime-and-sapi-errors.patch
 fix-extension-parser-and-callback-safety.patch
 fix-curl-password-callback-result.patch
+fix-fpm-trace-uintptr-header.patch
