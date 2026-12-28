@@ -64,14 +64,14 @@ Last-Update: 2026-12-28
 -	datalen = parse_iv2((*p) + 2, p);
 +	/* Keep both the length scan and the following two-byte delimiter in range. */
 +	if (max - *p < 2) {
-+		zend_error(E_WARNING, "Bad unserialize data");
++		zend_error(E_WARNING, "Insufficient data for unserializing");
 +		return 0;
 +	}
  
 -	(*p) += 2;
 +	datalen = parse_iv2((*p) + 2, max, &length_end);
 +	if (max - length_end < 2) {
-+		zend_error(E_WARNING, "Bad unserialize data");
++		zend_error(E_WARNING, "Insufficient data for unserializing");
 +		return 0;
 +	}
  
@@ -295,7 +295,7 @@ Last-Update: 2026-12-28
  	}
 --- a/ext/standard/tests/serialize/unserialize_truncated_custom_length.phpt
 +++ b/ext/standard/tests/serialize/unserialize_truncated_custom_length.phpt
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,11 @@
 +--TEST--
 +unserialize rejects a truncated Serializable payload length safely
 +--FILE--
@@ -303,5 +303,7 @@ Last-Update: 2026-12-28
 +var_dump(unserialize('C:1:"X":0'));
 +?>
 +--EXPECTF--
-+Warning: Bad unserialize data in %s on line %d
++Warning: Insufficient data for unserializing in %s on line %d
++
++Notice: unserialize(): Error at offset %d of %d bytes in %s on line %d
 +bool(false)
