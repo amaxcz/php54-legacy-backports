@@ -1,6 +1,6 @@
-Description: Reject non-instantiable classes and release igbinary reference holds through Zend cleanup.
+Description: Reject non-instantiable classes and guard object-property serialization.
  Check interface, abstract-class, and trait flags before object_init_ex() so malformed serialized class records return a warning instead of causing an engine bailout.
- Release held zvals with zval_ptr_dtor() so Zend GC can observe reference-count transitions. Guard property serialization when an object does not expose a properties table.
+ Guard property serialization when an object does not expose a properties table.
  These checks preserve the existing serialization format and error return behavior.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
@@ -65,19 +65,6 @@ diff --git a/src/php5/igbinary.c b/src/php5/igbinary.c
  			if (zend_hash_find(Z_OBJPROP_P(z), Z_STRVAL_PP(d), Z_STRLEN_PP(d) + 1, (void *)&v) == SUCCESS) {
  				if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
  					return 1;
-@@ -1625,11 +1628,7 @@
- 		for (i = 0; i < igsd->references_count; i++) {
- 			zval *ref_zv = (zval *)igsd->references[i];
- 			if (ref_zv) {
--				if (Z_REFCOUNT_P(ref_zv) <= 1) {
--					zval_ptr_dtor(&ref_zv);
--				} else {
--					Z_DELREF_P(ref_zv);
--				}
-+				zval_ptr_dtor(&ref_zv);
- 			}
- 		}
- 		efree(igsd->references);
 @@ -2328,6 +2327,14 @@
  				zend_error(E_WARNING, "igbinary_unserialize_object: unserialization of '%s' is not allowed", ce->name);
  				return 1;

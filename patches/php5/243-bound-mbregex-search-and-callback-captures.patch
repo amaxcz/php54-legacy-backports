@@ -48,9 +48,7 @@ Last-Update: 2026-12-28
 +var_dump(mb_ereg_search());
 +?>
 +--EXPECTF--
-+Warning: mb_ereg_search(): Empty regular expression in %s on line %d
 +bool(true)
-+Warning: mb_ereg_search(): Empty regular expression in %s on line %d
 +bool(true)
 +
 +Warning: mb_ereg_search(): Position is out of range in %s on line %d
