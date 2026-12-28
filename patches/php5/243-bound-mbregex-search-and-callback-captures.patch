@@ -35,7 +35,7 @@ Last-Update: 2026-12-28
 
 --- a/ext/mbstring/tests/mb_ereg_search_reject_stale_position.phpt
 +++ b/ext/mbstring/tests/mb_ereg_search_reject_stale_position.phpt
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,19 @@
 +--TEST--
 +mb_ereg_search() rejects a position advanced past the end by an empty match
 +--SKIPIF--
@@ -48,7 +48,9 @@ Last-Update: 2026-12-28
 +var_dump(mb_ereg_search());
 +?>
 +--EXPECTF--
++Warning: mb_ereg_search(): Empty regular expression in %s on line %d
 +bool(true)
++Warning: mb_ereg_search(): Empty regular expression in %s on line %d
 +bool(true)
 +
 +Warning: mb_ereg_search(): Position is out of range in %s on line %d
