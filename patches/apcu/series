@@ -8,3 +8,4 @@
 08-static-analysis-fixes.patch
 09-fix-php-serializer-smart-str.patch
 10-preserve-cleanup-state-across-bailout.patch
+11-disable-rfc1867-upload-progress.patch

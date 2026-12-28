@@ -1,8 +1,5 @@
 # php54-legacy-backports
 
-> **Status: CI-verified Wheezy release published.**
-> The published packages passed the repository's Wheezy CI build and smoke checks. CI does not establish compatibility with a specific legacy production host; validate the package set on the target system and keep the previous packages available for rollback.
-
 [Project website and APT repository](https://php54-legacy-backports.dont-stop-me-now.com/)
 
 Security backports for **PHP 5.4.45** on **Debian 7 Wheezy (`amd64`)**, built reproducibly from the pinned Debian 7 ELTS `5.4.45-0+deb7u30` baseline and designed to run alongside [`apache22-legacy-backports`](https://github.com/amaxcz/apache22-legacy-backports).
@@ -18,13 +15,17 @@ Security backports for **PHP 5.4.45** on **Debian 7 Wheezy (`amd64`)**, built re
 
 This build includes backports protecting against the **`php2shell`** vulnerability family on PHP 5.4 (Debian 7 Wheezy):
 
-- `CVE-2026-109618` / `CVE-2026-109619` (`session.upload_progress` & `unserialize`)
+- `CVE-2026-109618` / `CVE-2026-109619` (`session.upload_progress` & `unserialize`; session upload progress is hard-disabled in this build)
 - `CVE-2026-126714`, `CVE-2026-128064`, `CVE-2026-128988`, `CVE-2026-129496`
 - `CVE-2026-129289` (via `FPM-incomplete-stdin-record.patch` + `security-review-followups.patch`)
 - `CVE-2026-151113` / `CVE-2026-150630` (Apache lifecycle)
 - `GHSA-8mvj-9vcm-2r68` (`ps_files_path_create()` defense-in-depth)
 
 …and many other security fixes across PHP 5.4 core and Wave-1 PECL extensions (`Zend OPcache`, `APCu`, `igbinary`), including static-analysis, UBSan, ASan, TSan, and Valgrind findings. See [`security.csv`](security.csv) for the full tracked list.
+
+## Upload Progress
+
+PHP session upload progress and APCu RFC1867 upload progress are disabled in this build. Their INI directives remain available for old configuration files, but enabling them has no effect and emits no error-log message. Ordinary multipart parsing and `$_FILES` uploads continue to work. See [upload progress behavior](docs/upload-progress.md) for the exact settings and callback behavior.
 
 ## Scope and System Libraries
 

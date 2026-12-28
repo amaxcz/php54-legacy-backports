@@ -1,0 +1,52 @@
+Description: Disable APCu multipart upload progress tracking
+ APCu registers apc_rfc1867_progress() as the process-wide RFC1867 callback
+ when apc.rfc1867 is enabled. That callback runs while SAPI parses a POST,
+ before ordinary request module activation, and binds a serializer and writes
+ progress records to the APCu user cache. Keep the existing apc.rfc1867*
+ directives so old configuration files remain valid, but do not register the
+ callback in this build. Retain the callback symbol as a no-op for direct C
+ callers. Ordinary multipart parsing and $_FILES handling are unchanged; an
+ apc.rfc1867=1 setting has no effect and emits no error-log message.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/apc_rfc1867.c
++++ b/apc_rfc1867.c
+@@ -75,6 +75,9 @@
+ 
+ int apc_rfc1867_progress(uint event, void *event_data, void **extra TSRMLS_DC) {
+     apc_rfc1867_data *request_data = &APCG(rfc1867_data);
++    /* Upload progress tracking is disabled in this build. */
++    (void) request_data;
++    return SUCCESS;
+     if (APCG(serializer_name)) {
+         /* Ensure serializer is bound before sapi_activate() runs rfc1867 callbacks prior to RINIT. */
+         apc_cache_serializer(apc_user_cache, APCG(serializer_name) TSRMLS_CC);
+--- a/php_apc.c
++++ b/php_apc.c
+@@ -248,10 +248,6 @@
+     DISPLAY_INI_ENTRIES();
+ }
+ /* }}} */
+-
+-#ifdef MULTIPART_EVENT_FORMDATA
+-extern int apc_rfc1867_progress(unsigned int event, void *event_data, void **extra TSRMLS_DC);
+-#endif
+ 
+ static zend_bool apc_preload_pending = 0;
+ 
+@@ -336,13 +332,6 @@
+ 					apc_preload_pending = 1;
+ 				}
+ 			}
+-
+-#ifdef MULTIPART_EVENT_FORMDATA
+-            /* File upload progress tracking */
+-            if (APCG(rfc1867)) {
+-                php_rfc1867_callback = apc_rfc1867_progress;
+-            }
+-#endif
+ 
+ 			/* initialize iterator object */
+             apc_iterator_init(module_number TSRMLS_CC);
