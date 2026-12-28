@@ -25,9 +25,13 @@ Last-Update: 2026-12-28
  	igsd->error = 0;
  	igsd->dtor_vars = NULL;
  	igsd->dtor_vars_count = 0;
-@@ -2441,9 +2443,21 @@
- 	Z_ADDREF_PP(z);
+@@ -2439,13 +2439,22 @@
+ 		zval_ptr_dtor(z);
+ 	}
  
+-	*z = igsd->references[n];
+-	Z_ADDREF_PP(z);
+-
  	if (t == igbinary_type_objref8 || t == igbinary_type_objref16 || t == igbinary_type_objref32) {
 -		if (!Z_ISREF_PP(z)) {
 -			Z_SET_ISREF_TO_PP(z, false);
