@@ -1,0 +1,19 @@
+Description: Skip PDO SQLite quote overflow test on PHP 5
+ The upstream regression test asks str_repeat() to allocate a 2 GiB string.
+ PHP 5.4 rejects that request before PDO::quote() is reached, so the test
+ accidentally checks PDO::quote(false) and fails with an unrelated result.
+ Skip this test on PHP 5, where the oversized string input cannot be built.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/pdo_sqlite/tests/bug81740.phpt
++++ b/ext/pdo_sqlite/tests/bug81740.phpt
+@@ -3,5 +3,6 @@
+ --SKIPIF--
+ <?php
+ if (!extension_loaded('pdo_sqlite')) print 'skip not loaded';
++if (PHP_VERSION_ID < 70000) die("skip PHP 5 cannot allocate a 2 GiB string");
+ if (getenv("SKIP_SLOW_TESTS")) die("skip slow test");
+ ?>
+ --INI--

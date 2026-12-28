@@ -255,3 +255,4 @@ fix-fpm-trace-uintptr-header.patch
 256-protect-zts-hostent-results.patch
 257-stop-pdo-fetch-after-throwing-callback.patch
 258-bounds-check-soap-wsdl-cache.patch
+259-skip-pdo-sqlite-2g-test-on-php5.patch
