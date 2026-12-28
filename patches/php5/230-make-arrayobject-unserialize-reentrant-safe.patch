@@ -1,0 +1,87 @@
+Description: Keep ArrayObject storage valid during re-entrant unserialize
+ ArrayObject::unserialize() previously destroyed its current storage while
+ intern->array still pointed at the zval being destroyed. An element's
+ __destruct() can call back into the same ArrayObject and enter unserialize()
+ again, causing the nested call to operate on a freed zval. Parsing directly
+ into intern->array also lets a custom unserialize handler replace that
+ destination while the outer parse is still using it.
+
+ Install a safe empty array before releasing the old storage, parse the new
+ value into a private zval, and only publish it after parsing succeeds. This
+ keeps re-entrant destructors and custom unserialize handlers from invalidating
+ the active destination. Add a regression test for a destructor that calls
+ ArrayObject::unserialize() while its containing storage is being replaced.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/spl/spl_array.c
++++ b/ext/spl/spl_array.c
+@@ -1754,7 +1754,7 @@
+ 	int buf_len;
+ 	const unsigned char *p, *s;
+ 	php_unserialize_data_t var_hash;
+-	zval *pmembers, *pflags = NULL;
++	zval *pmembers, *pflags = NULL, *p_array = NULL, *old_array;
+ 	HashTable *aht;
+ 	long flags;
+ 
+@@ -1806,16 +1806,28 @@
+ 		}
+ 		intern->ar_flags &= ~SPL_ARRAY_CLONE_MASK;
+ 		intern->ar_flags |= flags & SPL_ARRAY_CLONE_MASK;
+-		zval_ptr_dtor(&intern->array);
++		old_array = intern->array;
+ 		ALLOC_INIT_ZVAL(intern->array);
+-		if (!php_var_unserialize(&intern->array, &p, s + buf_len, &var_hash TSRMLS_CC)
+-				|| (Z_TYPE_P(intern->array) != IS_ARRAY && Z_TYPE_P(intern->array) != IS_OBJECT)) {
+-			zval_ptr_dtor(&intern->array);
++		array_init(intern->array);
++		/* An element destructor can re-enter; detach storage before releasing it. */
++		zval_ptr_dtor(&old_array);
++
++		/* Parse privately so a custom unserialize handler cannot replace the active destination. */
++		ALLOC_INIT_ZVAL(p_array);
++		if (!php_var_unserialize(&p_array, &p, s + buf_len, &var_hash TSRMLS_CC)
++				|| (Z_TYPE_P(p_array) != IS_ARRAY && Z_TYPE_P(p_array) != IS_OBJECT)) {
++			zval_ptr_dtor(&p_array);
++			old_array = intern->array;
+ 			ALLOC_INIT_ZVAL(intern->array);
+ 			array_init(intern->array);
++			zval_ptr_dtor(&old_array);
+ 			goto outexcept;
+ 		}
+-		var_push_dtor(&var_hash, &intern->array);
++		var_push_dtor(&var_hash, &p_array);
++		old_array = intern->array;
++		intern->array = p_array;
++		p_array = NULL;
++		zval_ptr_dtor(&old_array);
+ 	}
+ 	if (*p != ';') {
+ 		goto outexcept;
+--- /dev/null
++++ b/ext/spl/tests/arrayobject_unserialize_reentrant_destructor.phpt
+@@ -0,0 +1,22 @@
++--TEST--
++ArrayObject::unserialize detaches its old storage before running element destructors
++--FILE--
++<?php
++class ReenterArrayObjectUnserialize
++{
++	public function __destruct()
++	{
++		static $entered = false;
++		if (!$entered) {
++			$entered = true;
++			$GLOBALS['target']->unserialize('x:i:0;a:0:{};m:a:0:{}');
++		}
++	}
++}
++
++$GLOBALS['target'] = new ArrayObject(array(new ReenterArrayObjectUnserialize()));
++$GLOBALS['target']->unserialize('x:i:0;a:1:{s:1:"k";i:42;};m:a:0:{}');
++var_dump($GLOBALS['target']['k']);
++?>
++--EXPECT--
++int(42)

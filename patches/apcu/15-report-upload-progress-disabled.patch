@@ -1,0 +1,45 @@
+Description: Report APCu RFC1867 upload progress as disabled
+ The upload progress callback is deliberately disabled in this build and is no
+ longer registered with the multipart parser.  Cache information must report
+ that state even when the optional multipart event support was compiled in.
+ Add a PHPT check so the diagnostic cannot claim tracking is active again.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/apc_cache.c
++++ b/apc_cache.c
+@@ -1675,11 +1675,8 @@
+     add_assoc_long(info, "start_time", cache->header->stime);
+     add_assoc_double(info, "mem_size", (double)cache->header->mem_size);
+ 
+-#ifdef MULTIPART_EVENT_FORMDATA
+-    add_assoc_long(info, "file_upload_progress", 1);
+-#else
++    /* Upload progress tracking is disabled in this build. */
+     add_assoc_long(info, "file_upload_progress", 0);
+-#endif
+ #if APC_MMAP
+     add_assoc_stringl(info, "memory_type", "mmap", sizeof("mmap")-1, 1);
+ #else
+--- a/tests/apc_rfc1867_disabled.phpt
++++ b/tests/apc_rfc1867_disabled.phpt
+@@ -0,0 +1,18 @@
++--TEST--
++APCu cache info reports disabled RFC1867 upload progress
++--SKIPIF--
++<?php require_once(dirname(__FILE__) . '/skipif.inc'); ?>
++--INI--
++apc.enabled=1
++apc.enable_cli=1
++--FILE--
++<?php
++if (defined('APCU_APC_FULL_BC') && APCU_APC_FULL_BC) {
++	$info = apc_cache_info('user');
++} else {
++	$info = apcu_cache_info();
++}
++var_dump($info['file_upload_progress']);
++?>
++--EXPECT--
++int(0)

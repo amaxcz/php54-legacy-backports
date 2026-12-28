@@ -1,0 +1,49 @@
+Description: Use byte offsets for partial GD font-header reads
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/gd/gd.c
++++ b/ext/gd/gd.c
+@@ -1518,7 +1518,8 @@
+ 	 */
+ 	font = (gdFontPtr) emalloc(sizeof(gdFont));
+ 	b = 0;
+-	while (b < hdr_size && (n = php_stream_read(stream, (char*)&font[b], hdr_size - b))) {
++	/* b counts bytes, so advance in the byte view when a stream returns short reads. */
++	while (b < hdr_size && (n = php_stream_read(stream, (char *)font + b, hdr_size - b))) {
+ 		b += n;
+ 	}
+ 
+
+--- a/ext/gd/tests/imageloadfont_partial_header_stream.phpt
++++ b/ext/gd/tests/imageloadfont_partial_header_stream.phpt
+@@ -0,0 +1,28 @@
++--TEST--
++imageloadfont handles short reads from a stream wrapper
++--SKIPIF--
++<?php if (!extension_loaded('gd')) die('skip gd not available'); ?>
++--FILE--
++<?php
++class PartialFontStream {
++    public $context;
++    private $data;
++    private $position = 0;
++    function stream_open($path, $mode, $options, &$opened_path) {
++        $this->data = pack('l4', 1, 32, 1, 1) . "\0";
++        return true;
++    }
++    function stream_read($count) {
++        $chunk = substr($this->data, $this->position, 1);
++        $this->position += strlen($chunk);
++        return $chunk;
++    }
++    function stream_eof() { return $this->position >= strlen($this->data); }
++    function stream_stat() { return array(); }
++}
++stream_wrapper_register('partialfont', 'PartialFontStream');
++$font = @imageloadfont('partialfont://font');
++var_dump(is_int($font) && $font > 0);
++?>
++--EXPECT--
++bool(true)

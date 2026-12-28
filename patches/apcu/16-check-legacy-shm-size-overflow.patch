@@ -1,0 +1,29 @@
+Description: Reject overflowing legacy APCu shared-memory sizes
+ The legacy unitless apc.shm_size form is interpreted as megabytes.  On
+ 32-bit builds, multiplying a positive value below one megabyte by 1048576 can
+ overflow signed long and store an invalid size.  Reject values that cannot be
+ represented before performing the multiplication.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/php_apc.c
++++ b/php_apc.c
+@@ -44,6 +44,7 @@
+ #include "ext/standard/flock_compat.h"
+ #include "ext/standard/md5.h"
+ #include "ext/standard/php_var.h"
++#include <limits.h>
+ 
+ #ifdef HAVE_SYS_FILE_H
+ #include <sys/file.h>
+@@ -136,6 +137,9 @@
+ 
+     if (s < 1048576L) {
+         /* if it's less than 1Mb, they are probably using the old syntax */
++        if (s > LONG_MAX / 1048576L) {
++            return FAILURE;
++        }
+         php_error_docref(	
+ 			NULL TSRMLS_CC, E_WARNING, "apc.shm_size now uses M/G suffixes, please update your ini files");
+         s = s * 1048576L;

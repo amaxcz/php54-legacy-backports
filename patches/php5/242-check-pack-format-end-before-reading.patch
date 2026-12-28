@@ -1,0 +1,21 @@
+Description: Check the pack format length before reading a digit
+ The format is a PHP string and has a terminating NUL, but the numeric
+ argument loop tested format[i] before its logical length. Check formatlen
+ first so the parser never reads beyond the supplied format content and the
+ bound remains explicit if string storage changes.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/pack.c
++++ b/ext/standard/pack.c
+@@ -149,7 +149,8 @@
+ 			else if (c >= '0' && c <= '9') {
+ 				arg = atoi(&format[i]);
+ 
+-				while (format[i] >= '0' && format[i] <= '9' && i < formatlen) {
++				/* Check the logical end before reading the NUL-terminated format buffer. */
++				while (i < formatlen && format[i] >= '0' && format[i] <= '9') {
+ 					i++;
+ 				}
+ 			}

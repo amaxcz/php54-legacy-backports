@@ -1,0 +1,31 @@
+Description: Bound LiteSpeed response header name copy
+ litespeed_response_headers() copied the header name into a fixed 2048-byte
+ stack buffer and appended a NUL terminator without checking the name length.
+ A long response header could overwrite the stack when this LiteSpeed SAPI
+ function was called. The code also subtracted a NULL strchr() result before
+ checking whether a colon was present.
+
+ Check for the colon before computing its offset and skip names that cannot
+ fit with their terminator in the local buffer.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/sapi/litespeed/lsapi_main.c
++++ b/sapi/litespeed/lsapi_main.c
+@@ -1216,8 +1216,13 @@
+     while (h) {
+         if ( h->header_len > 0 ) {
+             p = strchr( h->header, ':' );
+-            len = p - h->header;
+-            if (( p )&&( len > 0 )) {
++            if (p) {
++                len = p - h->header;
++            } else {
++                len = 0;
++            }
++            /* The name is copied to this fixed stack buffer and then NUL-terminated. */
++            if (p && len > 0 && (size_t)len < sizeof(headerBuf)) {
+                 memmove( headerBuf, h->header, len );
+                 while( len > 0 && (isspace( headerBuf[len-1])) ) {
+                     --len;

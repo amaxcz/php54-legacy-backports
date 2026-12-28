@@ -10,3 +10,6 @@
 10-preserve-cleanup-state-across-bailout.patch
 11-disable-rfc1867-upload-progress.patch
 14-harden-shared-cache-and-signal-lifetimes.patch
+15-report-upload-progress-disabled.patch
+16-check-legacy-shm-size-overflow.patch
+17-fix-iterator-key-and-chunk-boundary.patch

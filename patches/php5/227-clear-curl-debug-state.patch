@@ -1,0 +1,20 @@
+Description: Clear cURL debug state after releasing the outgoing header buffer
+ curl_debug() frees the previous outgoing-header buffer but leaves its pointer
+ and length set when a later callback supplies no bytes. A subsequent callback
+ can free the same buffer again. Clear both fields immediately after freeing.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/curl/interface.c
++++ b/ext/curl/interface.c
+@@ -1311,6 +1311,9 @@
+ 	if (type == CURLINFO_HEADER_OUT) {
+ 		if (ch->header.str_len) {
+ 			efree(ch->header.str);
++			/* A zero-length header can leave this callback active for later calls. */
++			ch->header.str = NULL;
++			ch->header.str_len = 0;
+ 		}
+ 		if (buf_len > 0) {
+ 			ch->header.str = estrndup(buf, buf_len);

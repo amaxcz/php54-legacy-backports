@@ -1,0 +1,45 @@
+Description: Terminate unpack X-star backtracking
+ In unpack(), the repeat marker '*' is represented by arg == -1. The X type
+ uses that value as a loop bound, so unpack("X*", ...) enters a loop whose
+ counter can never reach -1 and consumes CPU indefinitely.
+
+ Treat X* as a single operation that resets the input position to the start
+ and advances to the next format item. Add a regression test that uses X*
+ between two reads and verifies the second read starts at byte zero.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/pack.c
++++ b/ext/standard/pack.c
+@@ -648,6 +648,14 @@
+ 			RETURN_FALSE;
+ 		}
+ 
++		if (type == 'X' && arg == -1) {
++			/* X* backs up to the start; -1 is a repeat sentinel, not a loop count. */
++			inputpos = 0;
++			formatlen--;
++			format++;
++			continue;
++		}
++
+ 		/* Do actual unpacking */
+ 		for (i = 0; i != arg; i++ ) {
+ 			/* Space for name + number, safe as namelen is ensured <= 200 */
+--- /dev/null
++++ b/ext/standard/tests/strings/unpack_x_star_terminates.phpt
+@@ -0,0 +1,13 @@
++--TEST--
++unpack X* returns to the beginning without looping forever
++--FILE--
++<?php
++var_dump(unpack('Cfirst/X*/Csecond', "\x01\x02"));
++?>
++--EXPECT--
++array(2) {
++  ["first"]=>
++  int(1)
++  ["second"]=>
++  int(1)
++}

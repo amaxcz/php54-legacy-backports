@@ -1,0 +1,55 @@
+Description: Reject random byte lengths OpenSSL cannot process
+ openssl_random_pseudo_bytes() accepts a PHP long but RAND_bytes() accepts an
+ int.  Passing a larger length narrowed the request at the OpenSSL call while
+ the PHP result retained the original size, leaving most of the returned
+ buffer uninitialized.  Reject lengths above INT_MAX and use safe_emalloc()
+ for the trailing NUL byte.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -28,6 +28,7 @@
+ 
+ #include "php.h"
+ #include "php_openssl.h"
++#include <limits.h>
+ 
+ /* PHP Includes */
+ #include "ext/standard/file.h"
+@@ -5101,13 +5102,17 @@
+ 	if (buffer_length <= 0) {
+ 		RETURN_FALSE;
+ 	}
++	/* OpenSSL's random-byte API takes an int length; reject unrepresentable sizes. */
++	if (buffer_length > INT_MAX) {
++		RETURN_FALSE;
++	}
+ 
+ 	if (zstrong_result_returned) {
+ 		zval_dtor(zstrong_result_returned);
+ 		ZVAL_BOOL(zstrong_result_returned, 0);
+ 	}
+ 
+-	buffer = emalloc(buffer_length + 1);
++	buffer = safe_emalloc((size_t)buffer_length, 1, 1);
+ 
+ #ifdef PHP_WIN32
+ 	/* random/urandom equivalent on Windows */
+--- a/ext/standard/tests/openssl/random_pseudo_bytes_length_limit.phpt
++++ b/ext/standard/tests/openssl/random_pseudo_bytes_length_limit.phpt
+@@ -0,0 +1,13 @@
++--TEST--
++openssl_random_pseudo_bytes rejects lengths larger than OpenSSL accepts
++--SKIPIF--
++<?php
++if (PHP_INT_SIZE < 8) die('skip requires 64-bit integer size');
++if (!extension_loaded('openssl')) die('skip openssl extension not loaded');
++?>
++--FILE--
++<?php
++var_dump(openssl_random_pseudo_bytes(2147483648));
++?>
++--EXPECT--
++bool(false)

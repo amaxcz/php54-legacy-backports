@@ -1,0 +1,38 @@
+Description: Reject malformed XBM pixel values before using them
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/gd/libgd/xbm.c
++++ b/ext/gd/libgd/xbm.c
+@@ -135,7 +135,12 @@
+ 			}
+ 			h[3] = ch;
+ 		}
+-		sscanf(h, "%x", &b);
++		/* Malformed hex input must not reuse an uninitialized or prior pixel byte. */
++		b = 0;
++		if (sscanf(h, "%x", &b) != 1) {
++			fail = 1;
++			break;
++		}
+ 		for (bit = 1; bit <= max_bit; bit = bit << 1) {
+ 			gdImageSetPixel(im, x++, y, (b & bit) ? 1 : 0);
+ 			if (x == im->sx) {
+
+--- a/ext/gd/tests/imagecreatefromxbm_rejects_bad_hex_value.phpt
++++ b/ext/gd/tests/imagecreatefromxbm_rejects_bad_hex_value.phpt
+@@ -0,0 +1,13 @@
++--TEST--
++imagecreatefromxbm rejects a non-hex pixel value
++--SKIPIF--
++<?php if (!extension_loaded('gd') || !function_exists('imagecreatefromxbm')) die('skip XBM support not available'); ?>
++--FILE--
++<?php
++$file = tempnam(sys_get_temp_dir(), 'xbm');
++file_put_contents($file, "#define test_width 1\n#define test_height 1\nstatic unsigned char test_bits[] = { 0xGG };\n");
++var_dump(@imagecreatefromxbm($file));
++unlink($file);
++?>
++--EXPECT--
++bool(false)

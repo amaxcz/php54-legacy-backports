@@ -12,3 +12,7 @@
 12-fix-serialize-resize-overflow.patch
 13-harden-incomplete-class-name-handling.patch
 14-guard-object-instantiation-and-reference-cleanup.patch
+15-guard-missing-object-properties-handler.patch
+16-handle-reference-table-rehash-failure.patch
+17-separate-objref-container-from-variable-reference.patch
+18-snapshot-serialization-tables-across-callbacks.patch

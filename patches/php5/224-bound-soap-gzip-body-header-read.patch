@@ -1,0 +1,34 @@
+Description: Reject truncated gzip responses before skipping their header
+ The SOAP HTTP client skips the first ten bytes of a gzip response and passes
+ the remaining length to ZVAL_STRINGL(). A response shorter than the gzip
+ header makes that length negative, which can turn into an invalid allocation
+ and out-of-bounds read.
+
+ Reject a short body before constructing the inflate argument and release the
+ HTTP buffers on this error path, matching the existing decompression failure
+ cleanup. The same SOAP transport path requires an HTTP integration regression
+ test; that test remains pending.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/soap/php_http.c
++++ b/ext/soap/php_http.c
+@@ -1201,6 +1201,17 @@
+ 		if ((strcmp(content_encoding,"gzip") == 0 ||
+ 		     strcmp(content_encoding,"x-gzip") == 0) &&
+ 		     zend_hash_exists(EG(function_table), "gzinflate", sizeof("gzinflate"))) {
++			/* A gzip body must contain the 10-byte header before it is skipped. */
++			if (http_body_size < 10) {
++				efree(content_encoding);
++				efree(http_headers);
++				efree(http_body);
++				if (http_msg) {
++					efree(http_msg);
++				}
++				add_soap_fault(this_ptr, "HTTP", "Can't uncompress compressed response", NULL, NULL TSRMLS_CC);
++				return FALSE;
++			}
+ 			ZVAL_STRING(&func, "gzinflate", 0);
+ 			params[0] = &param;
+ 			ZVAL_STRINGL(params[0], http_body+10, http_body_size-10, 0);

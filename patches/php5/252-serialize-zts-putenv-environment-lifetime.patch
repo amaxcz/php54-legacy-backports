@@ -1,0 +1,277 @@
+Description: Serialize ZTS changes to the process environment across request cleanup
+ PHP's putenv() stores its supplied string in the process-wide environment, while
+ PHP 5.4 tracks the old value in request-local state and restores it at request
+ shutdown. In a ZTS build, another request can observe or replace that state
+ while the first request still owns the storage, leaving getenv() to copy from
+ memory that another request can release. Keep a process-wide TSRM mutex from
+ the first successful environment mutation through request cleanup, and use
+ setenv()/unsetenv() in this path so libc owns copied values rather than
+ request-allocated strings. getenv() copies the borrowed libc value while using
+ the same mutex. If the request-local rollback record cannot be stored, restore
+ the old environment value immediately before releasing the lock.
+ .
+ NTS and Windows behavior are unchanged. This protects the PHP getenv()/putenv()
+ APIs from concurrent PHP requests; it does not serialize direct environment
+ access by unrelated native libraries.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/basic_functions.c
++++ b/ext/standard/basic_functions.c
+@@ -38,6 +38,10 @@
+ #ifdef PHP_WIN32
+ #include "win32/php_win32_globals.h"
+ #include "win32/time.h"
++#endif
++
++#if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++static MUTEX_T putenv_mutex;
+ #endif
+ 
+ typedef struct yy_buffer_state *YY_BUFFER_STATE;
+@@ -3400,7 +3404,18 @@
+ #if defined(HAVE_PUTENV)
+ static void php_putenv_destructor(putenv_entry *pe) /* {{{ */
+ {
++#if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	char *value;
++#endif
+ 	if (pe->previous_value) {
++#if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++		/* setenv() copies the value, so request-owned memory never enters environ. */
++		value = strchr(pe->previous_value, '=');
++		if (value) {
++			setenv(pe->key, value + 1, 1);
++		}
++		efree(pe->previous_value);
++#else
+ #if _MSC_VER >= 1300
+ 		/* VS.Net has a bug in putenv() when setting a variable that
+ 		 * is already set; if the SetEnvironmentVariable() API call
+@@ -3412,6 +3427,7 @@
+ # if defined(PHP_WIN32)
+ 		efree(pe->previous_value);
+ # endif
++#endif
+ 	} else {
+ # if HAVE_UNSETENV
+ 		unsetenv(pe->key);
+@@ -3516,6 +3532,12 @@
+ 
+ PHP_MINIT_FUNCTION(basic) /* {{{ */
+ {
++#if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	putenv_mutex = tsrm_mutex_alloc();
++	if (putenv_mutex == NULL) {
++		return FAILURE;
++	}
++#endif
+ #ifdef ZTS
+ 	ts_allocate_id(&basic_globals_id, sizeof(php_basic_globals), (ts_allocate_ctor) basic_globals_ctor, (ts_allocate_dtor) basic_globals_dtor);
+ #ifdef PHP_WIN32
+@@ -3644,6 +3666,10 @@
+ 
+ PHP_MSHUTDOWN_FUNCTION(basic) /* {{{ */
+ {
++#if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	tsrm_mutex_free(putenv_mutex);
++	putenv_mutex = NULL;
++#endif
+ #ifdef HAVE_SYSLOG_H
+ 	PHP_MSHUTDOWN(syslog)(SHUTDOWN_FUNC_ARGS_PASSTHRU);
+ #endif
+@@ -3706,6 +3732,9 @@
+ 	if (zend_hash_init(&BG(putenv_ht), 1, NULL, (void (*)(void *)) php_putenv_destructor, 0) == FAILURE) {
+ 		return FAILURE;
+ 	}
++# if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	BG(putenv_lock_held) = 0;
++# endif
+ #endif
+ 	BG(user_shutdown_function_names) = NULL;
+ 
+@@ -3738,6 +3767,12 @@
+ 	BG(strtok_zval) = NULL;
+ #ifdef HAVE_PUTENV
+ 	zend_hash_destroy(&BG(putenv_ht));
++# if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	if (BG(putenv_lock_held)) {
++		BG(putenv_lock_held) = 0;
++		tsrm_mutex_unlock(putenv_mutex);
++	}
++# endif
+ #endif
+ 
+ 	if (BG(umask) != -1) {
+@@ -3965,6 +4000,11 @@
+ 	char *ptr, *str;
+ 	int str_len;
+ 	zend_bool local_only = 0;
++#if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	int lock_environment = 0;
++	char *env_copy;
++	size_t env_len;
++#endif
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s|b", &str, &str_len, &local_only) == FAILURE) {
+ 		RETURN_FALSE;
+@@ -4009,10 +4047,39 @@
+ 	}
+ #else
+ 	/* system method returns a const */
++# if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV
++	/* Copy getenv()'s borrowed pointer before a putenv request can restore it. */
++	if (!BG(putenv_lock_held)) {
++		tsrm_mutex_lock(putenv_mutex);
++		lock_environment = 1;
++	}
++# endif
+ 	ptr = getenv(str);
+ 	if (ptr) {
+-		RETURN_STRING(ptr, 1);
++# if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV
++		if (lock_environment) {
++			env_len = strlen(ptr);
++			env_copy = malloc(env_len + 1);
++			if (env_copy) {
++				memcpy(env_copy, ptr, env_len + 1);
++			}
++			tsrm_mutex_unlock(putenv_mutex);
++			if (!env_copy) {
++				RETURN_FALSE;
++			}
++			RETVAL_STRING(env_copy, 1);
++			free(env_copy);
++			return;
++		}
++# endif
++		RETVAL_STRING(ptr, 1);
++		return;
+ 	}
++# if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV
++	if (lock_environment) {
++		tsrm_mutex_unlock(putenv_mutex);
++	}
++# endif
+ #endif
+ 	RETURN_FALSE;
+ }
+@@ -4027,6 +4096,7 @@
+ 	int setting_len;
+ 	char *p, **env;
+ 	putenv_entry pe;
++	int putenv_success;
+ #ifdef PHP_WIN32
+ 	char *value = NULL;
+ 	int equals = 0;
+@@ -4063,6 +4133,13 @@
+ 	}
+ #endif
+ 
++#if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	/* Hold the process environment stable until this request restores it. */
++	if (!BG(putenv_lock_held)) {
++		tsrm_mutex_lock(putenv_mutex);
++		BG(putenv_lock_held) = 1;
++	}
++#endif
+ 	zend_hash_del(&BG(putenv_ht), pe.key, pe.key_len+1);
+ 
+ 	/* find previous value */
+@@ -4072,6 +4149,9 @@
+ #if defined(PHP_WIN32)
+ 			/* must copy previous value because MSVCRT's putenv can free the string without notice */
+ 			pe.previous_value = estrdup(*env);
++#elif defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV
++			/* Keep the saved value private to this request; setenv() copies it on restore. */
++			pe.previous_value = estrdup(*env);
+ #else
+ 			pe.previous_value = *env;
+ #endif
+@@ -4079,26 +4159,43 @@
+ 		}
+ 	}
+ 
+-#if HAVE_UNSETENV
++#if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	if (p) {
++		putenv_success = setenv(pe.key, p + 1, 1) == 0;
++	} else {
++		putenv_success = unsetenv(pe.key) == 0;
++	}
++#elif HAVE_UNSETENV
+ 	if (!p) { /* no '=' means we want to unset it */
+ 		unsetenv(pe.putenv_string);
+ 	}
+-	if (!p || putenv(pe.putenv_string) == 0) { /* success */
++	putenv_success = !p || putenv(pe.putenv_string) == 0;
+ #else
+ # ifndef PHP_WIN32
+-	if (putenv(pe.putenv_string) == 0) { /* success */
++	putenv_success = putenv(pe.putenv_string) == 0;
+ # else
+ 	error_code = SetEnvironmentVariable(pe.key, value);
+ #  if _MSC_VER < 1500
+ 	/* Yet another VC6 bug, unset may return env not found */
+-	if (error_code != 0 ||
+-		(error_code == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND)) {
++	putenv_success = error_code != 0 ||
++		(error_code == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND);
+ #  else
+-	if (error_code != 0) { /* success */
++	putenv_success = error_code != 0;
+ #  endif
+ # endif
+ #endif
+-		zend_hash_add(&BG(putenv_ht), pe.key, pe.key_len + 1, (void **) &pe, sizeof(putenv_entry), NULL);
++	if (putenv_success) {
++		if (zend_hash_add(&BG(putenv_ht), pe.key, pe.key_len + 1, (void **) &pe, sizeof(putenv_entry), NULL) == FAILURE) {
++			/* If tracking the change fails, immediately restore the previous environment value. */
++			php_putenv_destructor(&pe);
++#if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++			if (zend_hash_num_elements(&BG(putenv_ht)) == 0 && BG(putenv_lock_held)) {
++				BG(putenv_lock_held) = 0;
++				tsrm_mutex_unlock(putenv_mutex);
++			}
++#endif
++			RETURN_FALSE;
++		}
+ #ifdef HAVE_TZSET
+ 		if (pe.key_len == 2 && !memcmp(pe.key, "TZ", 2)) {
+ 			tzset();
+@@ -4107,12 +4204,22 @@
+ 		RETURN_TRUE;
+ 	} else {
+ #if defined(PHP_WIN32)
++		if (pe.previous_value) {
++			efree(pe.previous_value);
++		}
++#elif defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV
+ 		if (pe.previous_value) {
+ 			efree(pe.previous_value);
+ 		}
+ #endif
+ 		efree(pe.putenv_string);
+ 		efree(pe.key);
++#if defined(ZTS) && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++		if (zend_hash_num_elements(&BG(putenv_ht)) == 0 && BG(putenv_lock_held)) {
++			BG(putenv_lock_held) = 0;
++			tsrm_mutex_unlock(putenv_mutex);
++		}
++#endif
+ 		RETURN_FALSE;
+ 	}
+ }
+--- a/ext/standard/basic_functions.h
++++ b/ext/standard/basic_functions.h
+@@ -164,6 +164,9 @@
+ typedef struct _php_basic_globals {
+ 	HashTable *user_shutdown_function_names;
+ 	HashTable putenv_ht;
++#if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++	zend_bool putenv_lock_held;
++#endif
+ 	zval *strtok_zval;
+ 	char *strtok_string;
+ 	char *locale_string;

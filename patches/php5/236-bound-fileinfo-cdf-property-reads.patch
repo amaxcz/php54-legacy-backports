@@ -1,0 +1,195 @@
+Description: Bound CDF property offsets and reads
+ The CDF property parser accepted a property offset at the section end and
+ then read the type and scalar values without checking that their bytes were
+ present. Its string path read an untrusted length before validating the
+ length field and payload, and failure freed the result while leaving the
+ caller's pointer and count unchanged.
+
+ Validate the complete section and property table before forming payload
+ pointers, check every scalar and string read against the section end, guard
+ property-count growth, and clear the freed result state on failure. Comments
+ call out the section-bound invariant and cleanup ownership.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/fileinfo/libmagic/cdf.c
++++ b/ext/fileinfo/libmagic/cdf.c
+@@ -786,6 +786,9 @@
+ 		errno = EFTYPE;
+ 		goto out;
+ 	}
++	if (sh.sh_len < sizeof(sh) ||
++	    cdf_check_stream_offset(sst, h, shp, sh.sh_len, __LINE__) == -1)
++		goto out;
+ 	sh.sh_properties = CDF_TOLE4(shp->sh_properties);
+ #define CDF_PROP_LIMIT (UINT32_MAX / (4 * sizeof(*inp)))
+ 	if (sh.sh_properties > CDF_PROP_LIMIT)
+@@ -793,7 +796,8 @@
+ 	DPRINTF(("section len: %u properties %u\n", sh.sh_len,
+ 	    sh.sh_properties));
+ 	if (*maxcount) {
+-		if (*maxcount > CDF_PROP_LIMIT)
++		if (*maxcount > CDF_PROP_LIMIT ||
++		    sh.sh_properties > CDF_PROP_LIMIT - *maxcount)
+ 			goto out;
+ 		*maxcount += sh.sh_properties;
+ 		inp = CAST(cdf_property_info_t *,
+@@ -813,26 +817,32 @@
+ 	    offs + sizeof(sh)));
+ 	e = CAST(const uint8_t *, (const void *)
+ 	    (((const char *)(const void *)shp) + sh.sh_len));
+-	if (cdf_check_stream_offset(sst, h, e, 0, __LINE__) == -1)
++	if (p > e ||
++	    cdf_check_stream_offset(sst, h, e, 0, __LINE__) == -1)
+ 		goto out;
+ 	for (i = 0; i < sh.sh_properties; i++) {
+ 		size_t ofs, tail = (i << 1) + 1;
+-		if (cdf_check_stream_offset(sst, h, p, tail * sizeof(uint32_t),
++		if (tail + 1 > (size_t)(e - p) / sizeof(uint32_t) ||
++		    cdf_check_stream_offset(sst, h, p, (tail + 1) * sizeof(uint32_t),
+ 		    __LINE__) == -1)
+ 			goto out;
+ 		ofs = CDF_GETUINT32(p, tail);
+-		q = (const uint8_t *)(const void *)
+-		    ((const char *)(const void *)p + ofs
+-		    - 2 * sizeof(uint32_t));
+-		if (q < p || q > e) {
+-			DPRINTF(("Ran of the end %p > %p\n", q, e));
+-			goto out;
+-		}
++		if (ofs < 2 * sizeof(uint32_t) ||
++		    ofs - 2 * sizeof(uint32_t) > (size_t)(e - p)) {
++			DPRINTF(("Invalid property offset %u\n", (unsigned int)ofs));
++			goto out;
++		}
++		/* Property offsets are untrusted; require the type and every payload read to stay in-section. */
++		q = p + ofs - 2 * sizeof(uint32_t);
++		if ((size_t)(e - q) < sizeof(uint32_t))
++			goto out;
+ 		inp[i].pi_id = CDF_GETUINT32(p, i << 1);
+ 		inp[i].pi_type = CDF_GETUINT32(q, 0);
+ 		DPRINTF(("%" SIZE_T_FORMAT "u) id=%x type=%x offs=0x%tx,0x%x\n",
+ 		    i, inp[i].pi_id, inp[i].pi_type, q - p, offs));
+ 		if (inp[i].pi_type & CDF_VECTOR) {
++			if ((size_t)(e - q) < 2 * sizeof(uint32_t))
++				goto out;
+ 			nelements = CDF_GETUINT32(q, 1);
+ 			if (nelements > CDF_ELEMENT_LIMIT || nelements == 0) {
+ 				DPRINTF(("CDF_VECTOR with nelements == %"
+@@ -854,12 +864,16 @@
+ 		case CDF_SIGNED16:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(s16) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&s16, &q[o4], sizeof(s16));
+ 			inp[i].pi_s16 = CDF_TOLE2(s16);
+ 			break;
+ 		case CDF_SIGNED32:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(s32) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&s32, &q[o4], sizeof(s32));
+ 			inp[i].pi_s32 = CDF_TOLE4((uint32_t)s32);
+ 			break;
+@@ -867,24 +881,32 @@
+ 		case CDF_UNSIGNED32:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(u32) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&u32, &q[o4], sizeof(u32));
+ 			inp[i].pi_u32 = CDF_TOLE4(u32);
+ 			break;
+ 		case CDF_SIGNED64:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(s64) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&s64, &q[o4], sizeof(s64));
+ 			inp[i].pi_s64 = CDF_TOLE8((uint64_t)s64);
+ 			break;
+ 		case CDF_UNSIGNED64:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(u64) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&u64, &q[o4], sizeof(u64));
+ 			inp[i].pi_u64 = CDF_TOLE8((uint64_t)u64);
+ 			break;
+ 		case CDF_FLOAT:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(u32) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&u32, &q[o4], sizeof(u32));
+ 			u32 = CDF_TOLE4(u32);
+ 			memcpy(&inp[i].pi_f, &u32, sizeof(inp[i].pi_f));
+@@ -892,6 +914,8 @@
+ 		case CDF_DOUBLE:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(u64) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&u64, &q[o4], sizeof(u64));
+ 			u64 = CDF_TOLE8((uint64_t)u64);
+ 			memcpy(&inp[i].pi_d, &u64, sizeof(inp[i].pi_d));
+@@ -900,8 +924,8 @@
+ 		case CDF_LENGTH32_WSTRING:
+ 			if (nelements > 1) {
+ 				size_t nelem = inp - *info;
+-				if (*maxcount > CDF_PROP_LIMIT
+-				    || nelements > CDF_PROP_LIMIT)
++				if (*maxcount > CDF_PROP_LIMIT ||
++				    nelements > CDF_PROP_LIMIT - *maxcount)
+ 					goto out;
+ 				*maxcount += nelements;
+ 				inp = CAST(cdf_property_info_t *,
+@@ -914,7 +938,14 @@
+ 			for (j = 0; j < nelements && i < sh.sh_properties; 
+ 			    j++, i++) 
+ 			{
+-				uint32_t l = CDF_GETUINT32(q, o);
++				uint32_t l;
++
++				if (o4 > (size_t)(e - q) ||
++				    sizeof(uint32_t) > (size_t)(e - q) - o4)
++					goto out;
++				l = CDF_GETUINT32(q, o);
++				if ((size_t)l > (size_t)(e - q) - o4 - sizeof(l))
++					goto out;
+ 				inp[i].pi_str.s_len = l;
+ 				inp[i].pi_str.s_buf = (const char *)
+ 				    (const void *)(&q[o4 + sizeof(l)]);
+@@ -925,7 +956,8 @@
+ 				if (l & 1)
+ 					l++;
+ 				o += l >> 1;
+-				if (q + o >= e)
++				/* o is in 32-bit words; keep the next element offset within this section. */
++				if (o > (size_t)(e - q) / sizeof(uint32_t))
+ 					goto out;
+ 				o4 = o * sizeof(uint32_t);
+ 			}
+@@ -934,6 +966,8 @@
+ 		case CDF_FILETIME:
+ 			if (inp[i].pi_type & CDF_VECTOR)
+ 				goto unknown;
++			if (o4 > (size_t)(e - q) || sizeof(tp) > (size_t)(e - q) - o4)
++				goto out;
+ 			(void)memcpy(&tp, &q[o4], sizeof(tp));
+ 			inp[i].pi_tp = CDF_TOLE8((uint64_t)tp);
+ 			break;
+@@ -951,6 +985,10 @@
+ 	return 0;
+ out:
+ 	free(*info);
++	/* The caller treats FAILURE as ownership returned; do not leave freed state behind. */
++	*info = NULL;
++	*count = 0;
++	*maxcount = 0;
+ 	return -1;
+ }
+ 

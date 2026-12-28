@@ -1,0 +1,62 @@
+Description: Bound GD2 compressed chunk sizes before allocation
+ GD2 compressed chunk sizes come from the image index and are signed ints. The
+ loader uses their maximum plus one to size compBuf, so INT_MAX overflows that
+ addition and oversized values can request attacker-controlled allocations.
+ Negative values are later passed to the chunk reader. The invalid chunkMax
+ branch also returned without releasing the image and chunk index.
+
+ Compute the bounded uncompressed chunk size first, reject negative or
+ compressBound-exceeding compressed sizes before taking the maximum, and route
+ invalid chunk dimensions through the existing cleanup label. The largest legal
+ compressed chunk is bounded by zlib's bound for the raw chunk.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/gd/libgd/gd_gd2.c
++++ b/ext/gd/libgd/gd_gd2.c
+@@ -283,9 +283,17 @@
+ 	nc = ncx * ncy;
+ 
+ 	if (gd2_compressed(fmt)) {
++		chunkMax = cs * bytesPerPixel * cs;
++		if (chunkMax <= 0) {
++			goto fail2;
++		}
+ 		/* Find the maximum compressed chunk size. */
+ 		compMax = 0;
+ 		for (i = 0; (i < nc); i++) {
++			/* Chunk sizes come from the file; bound them before compMax + 1. */
++			if (chunkIdx[i].size < 0 || chunkIdx[i].size == INT_MAX || chunkIdx[i].size > (int)compressBound(chunkMax)) {
++				goto fail2;
++			}
+ 			if (chunkIdx[i].size > compMax) {
+ 				compMax = chunkIdx[i].size;
+ 			}
+@@ -293,10 +301,6 @@
+ 		compMax++;
+ 
+ 		/* Allocate buffers */
+-		chunkMax = cs * bytesPerPixel * cs;
+-		if (chunkMax <= 0) {
+-			return 0;
+-		}
+ 		chunkBuf = gdCalloc(chunkMax, 1);
+ 		compBuf = gdCalloc(compMax, 1);
+ 
+--- /dev/null
++++ b/ext/gd/tests/gd2_reject_invalid_chunk_size.phpt
+@@ -0,0 +1,13 @@
++--TEST--
++GD2 rejects a negative compressed chunk size before allocation or read
++--SKIPIF--
++<?php
++if (!function_exists('imagecreatefromstring') || !defined('IMG_GD2')) die('skip GD2 support not available');
++?>
++--FILE--
++<?php
++$data = pack('a4', 'gd2') . pack('n', 2) . pack('n', 1) . pack('n', 1) . pack('n', 64) . pack('n', 2) . pack('n', 1) . pack('n', 1) . pack('N', 0) . pack('N', -1);
++var_dump(@imagecreatefromstring($data));
++?>
++--EXPECT--
++bool(false)

@@ -1,0 +1,359 @@
+Description: Keep igbinary traversal safe across nested callbacks
+ Object serialization can invoke userland __sleep() or Serializable::serialize()
+ while an enclosing array or property table is being traversed. A callback can
+ remove the zval currently being serialized, invalidating the bucket iterator
+ and value pointer. Snapshot the traversed tables with added zval references
+ before descending, then release those references on every ordinary return path.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -1003,6 +1003,8 @@
+ /** Serializes array or objects inner properties. */
+ inline static int igbinary_serialize_array(struct igbinary_serialize_data *igsd, zval *z, bool object, bool incomplete_class TSRMLS_DC) {
+ 	HashTable *h;
++	HashTable snapshot;
++	zval *tmp;
+ 	HashPosition pos;
+ 	size_t n;
+ 	zval **d;
+@@ -1011,6 +1013,7 @@
+ 	uint key_len;
+ 	int key_type;
+ 	ulong key_index;
++	int result = 0;
+ 
+ 	/* hash */
+ 	/* Some internal object handlers do not expose a properties table. */
+@@ -1045,6 +1048,14 @@
+ 
+ 		RETURN_1_IF_NON_ZERO(igbinary_serialize32(igsd, (uint32_t)n TSRMLS_CC));
+ 	}
++
++	/*
++	 * A nested object serializer can run __sleep() and mutate this table.
++	 * Keep the entries and zvals alive for the full traversal.
++	 */
++	zend_hash_init(&snapshot, n, NULL, ZVAL_PTR_DTOR, 0);
++	zend_hash_copy(&snapshot, h, (copy_ctor_func_t) zval_add_ref, (void *)&tmp, sizeof(zval *));
++	h = &snapshot;
+ 
+ 	/* serialize properties. */
+ 	zend_hash_internal_pointer_reset_ex(h, &pos);
+@@ -1063,29 +1074,44 @@
+ 
+ 		switch (key_type) {
+ 			case HASH_KEY_IS_LONG:
+-				RETURN_1_IF_NON_ZERO(igbinary_serialize_long(igsd, key_index TSRMLS_CC));
++				if (igbinary_serialize_long(igsd, key_index TSRMLS_CC) != 0) {
++					result = 1;
++					goto done;
++				}
+ 				break;
+ 
+ 			case HASH_KEY_IS_STRING:
+-				RETURN_1_IF_NON_ZERO(igbinary_serialize_string(igsd, key, key_len-1 TSRMLS_CC));
++				if (igbinary_serialize_string(igsd, key, key_len-1 TSRMLS_CC) != 0) {
++					result = 1;
++					goto done;
++				}
+ 				break;
+ 
+ 			default:
+ 				zend_error(E_ERROR, "igbinary_serialize_array: key is not string nor array");
+ 				/* not reached */
+-				return 1;
++				result = 1;
++				goto done;
+ 		}
+ 
+ 		/* we should still add element even if it's not OK,
+ 		 * since we already wrote the length of the array before */
+ 		if (zend_hash_get_current_data_ex(h, (void *)&d, &pos) != SUCCESS || d == NULL) {
+-			RETURN_1_IF_NON_ZERO(igbinary_serialize_null(igsd TSRMLS_CC));
++			if (igbinary_serialize_null(igsd TSRMLS_CC) != 0) {
++				result = 1;
++				goto done;
++			}
+ 		} else {
+-			RETURN_1_IF_NON_ZERO(igbinary_serialize_zval(igsd, *d TSRMLS_CC));
++			if (igbinary_serialize_zval(igsd, *d TSRMLS_CC) != 0) {
++				result = 1;
++				goto done;
++			}
+ 		}
+ 	}
+ 
+-	return 0;
++done:
++	zend_hash_destroy(&snapshot);
++	return result;
+ }
+ /* }}} */
+ /* {{{ igbinary_serialize_array_ref */
+@@ -1139,7 +1165,11 @@
+ inline static int igbinary_serialize_array_sleep(struct igbinary_serialize_data *igsd, zval *z, HashTable *h, zend_class_entry *ce, bool incomplete_class TSRMLS_DC) {
+ 	HashPosition pos;
+ 	HashTable *properties;
+-	size_t n = zend_hash_num_elements(h);
++	HashTable h_snapshot;
++	HashTable properties_snapshot;
++	bool have_properties_snapshot = false;
++	size_t n;
++	int result = 0;
+ 	zval **d;
+ 	zval **v;
+ 
+@@ -1151,6 +1181,18 @@
+ 	/* Do not invoke an optional object handler that is not implemented. */
+ 	properties = Z_OBJ_HT_P(z)->get_properties ? Z_OBJPROP_P(z) : NULL;
+ 
++	/* Nested callbacks may mutate either the __sleep() list or object properties. */
++	zend_hash_init(&h_snapshot, zend_hash_num_elements(h), NULL, ZVAL_PTR_DTOR, 0);
++	zend_hash_copy(&h_snapshot, h, (copy_ctor_func_t) zval_add_ref, (void *)&d, sizeof(zval *));
++	h = &h_snapshot;
++	if (properties != NULL) {
++		zend_hash_init(&properties_snapshot, zend_hash_num_elements(properties), NULL, ZVAL_PTR_DTOR, 0);
++		zend_hash_copy(&properties_snapshot, properties, (copy_ctor_func_t) zval_add_ref, (void *)&v, sizeof(zval *));
++		properties = &properties_snapshot;
++		have_properties_snapshot = true;
++	}
++	n = zend_hash_num_elements(h);
++
+ 	/* Decrease array size by one, because of magic member (with class name) */
+ 	if (n > 0 && incomplete_class && zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))) {
+ 		--n;
+@@ -1158,21 +1200,39 @@
+ 
+ 	/* Serialize array id. */
+ 	if (n <= 0xff) {
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, igbinary_type_array8 TSRMLS_CC));
++		if (igbinary_serialize8(igsd, igbinary_type_array8 TSRMLS_CC) != 0) {
++			result = 1;
++			goto done;
++		}
+ 
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, (uint8_t)n TSRMLS_CC));
++		if (igbinary_serialize8(igsd, (uint8_t)n TSRMLS_CC) != 0) {
++			result = 1;
++			goto done;
++		}
+ 	} else if (n <= 0xffff) {
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, igbinary_type_array16 TSRMLS_CC));
++		if (igbinary_serialize8(igsd, igbinary_type_array16 TSRMLS_CC) != 0) {
++			result = 1;
++			goto done;
++		}
+ 
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize16(igsd, (uint16_t)n TSRMLS_CC));
++		if (igbinary_serialize16(igsd, (uint16_t)n TSRMLS_CC) != 0) {
++			result = 1;
++			goto done;
++		}
+ 	} else {
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, igbinary_type_array32 TSRMLS_CC));
++		if (igbinary_serialize8(igsd, igbinary_type_array32 TSRMLS_CC) != 0) {
++			result = 1;
++			goto done;
++		}
+ 
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize32(igsd, (uint32_t)n TSRMLS_CC));
++		if (igbinary_serialize32(igsd, (uint32_t)n TSRMLS_CC) != 0) {
++			result = 1;
++			goto done;
++		}
+ 	}
+ 
+ 	if (n == 0) {
+-		return 0;
++		goto done;
+ 	}
+ 
+ 	zend_hash_internal_pointer_reset_ex(h, &pos);
+@@ -1199,24 +1259,28 @@
+ 			 * since we already wrote the length of the array before
+ 			 * serialize null as key-value pair */
+ 			if (igbinary_serialize_null(igsd TSRMLS_CC) != 0) {
+-				return 1;
++				result = 1;
++				goto done;
+ 			}
+ 		} else {
+ 			if (properties == NULL) {
+ 				php_error_docref(NULL TSRMLS_CC, E_NOTICE, "Cannot serialize object properties returned by __sleep()");
+ 				/* Emit exactly one placeholder for this missing property. */
+ 				if (igbinary_serialize_null(igsd TSRMLS_CC) != 0) {
+-					return 1;
++					result = 1;
++					goto done;
+ 				}
+ 				continue;
+ 			}
+ 			if (properties && zend_hash_find(properties, Z_STRVAL_PP(d), Z_STRLEN_PP(d) + 1, (void *)&v) == SUCCESS) {
+ 				if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
+-					return 1;
++					result = 1;
++					goto done;
+ 				}
+ 
+ 				if (igbinary_serialize_zval(igsd, *v TSRMLS_CC) != 0) {
+-					return 1;
++					result = 1;
++					goto done;
+ 				}
+ 			} else if (ce) {
+ 				char *prot_name = NULL;
+@@ -1230,11 +1294,15 @@
+ 					if (properties && zend_hash_find(properties, priv_name, prop_name_length + 1, (void *)&v) == SUCCESS) {
+ 						if (igbinary_serialize_string(igsd, priv_name, prop_name_length TSRMLS_CC) != 0) {
+ 							efree(priv_name);
+-							return 1;
++							result = 1;
++							goto done;
+ 						}
+ 
+ 						efree(priv_name);
+-						RETURN_1_IF_NON_ZERO(igbinary_serialize_zval(igsd, *v TSRMLS_CC));
++						if (igbinary_serialize_zval(igsd, *v TSRMLS_CC) != 0) {
++							result = 1;
++							goto done;
++						}
+ 						break;
+ 					}
+ 					efree(priv_name);
+@@ -1245,12 +1313,14 @@
+ 					if (properties && zend_hash_find(properties, prot_name, prop_name_length + 1, (void *)&v) == SUCCESS) {
+ 						if (igbinary_serialize_string(igsd, prot_name, prop_name_length TSRMLS_CC) != 0) {
+ 							efree(prot_name);
+-							return 1;
++							result = 1;
++							goto done;
+ 						}
+ 
+ 						efree(prot_name);
+ 						if (igbinary_serialize_zval(igsd, *v TSRMLS_CC) != 0) {
+-							return 1;
++							result = 1;
++							goto done;
+ 						}
+ 						break;
+ 					}
+@@ -1259,22 +1329,37 @@
+ 					/* no win */
+ 					php_error_docref(NULL TSRMLS_CC, E_NOTICE, "\"%s\" returned as member variable from __sleep() but does not exist", Z_STRVAL_PP(d));
+ 					if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
+-						return 1;
++						result = 1;
++					goto done;
+ 					}
+ 
+-					RETURN_1_IF_NON_ZERO(igbinary_serialize_null(igsd TSRMLS_CC));
++					if (igbinary_serialize_null(igsd TSRMLS_CC) != 0) {
++						result = 1;
++						goto done;
++					}
+ 				} while (0);
+ 
+ 			} else {
+ 				/* if all else fails, just serialize the value in anyway. */
+-				RETURN_1_IF_NON_ZERO(igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC));
++				if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
++					result = 1;
++					goto done;
++				}
+ 
+-				RETURN_1_IF_NON_ZERO(igbinary_serialize_zval(igsd, *v TSRMLS_CC));
++				if (igbinary_serialize_zval(igsd, *v TSRMLS_CC) != 0) {
++					result = 1;
++					goto done;
++				}
+ 			}
+ 		}
+ 	}
+ 
+-	return 0;
++done:
++	if (have_properties_snapshot) {
++		zend_hash_destroy(&properties_snapshot);
++	}
++	zend_hash_destroy(&h_snapshot);
++	return result;
+ }
+ /* }}} */
+ /* {{{ igbinary_serialize_object_name */
+--- a/tests/igbinary_reentrant_sleep_mutation.phpt
++++ b/tests/igbinary_reentrant_sleep_mutation.phpt
+@@ -0,0 +1,71 @@
++--TEST--
++Nested __sleep() may remove the object currently being serialized
++--FILE--
++<?php
++class SerializeParentWithoutSleep {
++    public $child;
++    function __construct() {
++        $this->child = new SerializeReentrantChild($this);
++    }
++}
++class SerializeParentWithSleep {
++    public $child;
++    function __construct() {
++        $this->child = new SerializeReentrantChild($this);
++    }
++    function __sleep() {
++        return array('child');
++    }
++}
++class SerializeParentWithSerializableChild {
++    public $child;
++    function __construct() {
++        $this->child = new SerializeReentrantSerializableChild($this);
++    }
++}
++class SerializeReentrantChild {
++    public $parent;
++    public $value = 1;
++    function __construct($parent) {
++        $this->parent = $parent;
++    }
++    function __sleep() {
++        unset($this->parent->child);
++        return array('value');
++    }
++}
++class SerializeReentrantSerializableChild implements Serializable {
++    public $parent;
++    function __construct($parent) {
++        $this->parent = $parent;
++    }
++    function serialize() {
++        unset($this->parent->child);
++        return 'ok';
++    }
++    function unserialize($serialized) {
++    }
++}
++
++$parent = new SerializeParentWithoutSleep();
++$serialized = igbinary_serialize($parent);
++var_dump(is_string($serialized));
++var_dump(isset($parent->child));
++
++$parent = new SerializeParentWithSleep();
++$serialized = igbinary_serialize($parent);
++var_dump(is_string($serialized));
++var_dump(isset($parent->child));
++
++$parent = new SerializeParentWithSerializableChild();
++$serialized = igbinary_serialize($parent);
++var_dump(is_string($serialized));
++var_dump(isset($parent->child));
++?>
++--EXPECT--
++bool(true)
++bool(false)
++bool(true)
++bool(false)
++bool(true)
++bool(false)

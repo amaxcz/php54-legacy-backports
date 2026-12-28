@@ -1,0 +1,112 @@
+Description: Roll back failed System V semaphore initialization
+ sem_get() must not continue after it fails to acquire SYSVSEM_SETVAL, and it
+ must not return a resource if reading or initializing the semaphore fails.
+ Once the setup transaction has acquired SYSVSEM_SETVAL and incremented
+ SYSVSEM_USAGE, failure paths now undo both operations before returning false.
+ The resource destructor also retries an interrupted semop(), so EINTR does not
+ silently leave the shared semaphore held for the remaining lifetime of a worker.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/sysvsem/sysvsem.c
++++ b/ext/sysvsem/sysvsem.c
+@@ -163,7 +163,9 @@
+ 		opcount++;
+ 	}
+ 
+-	semop(sem_ptr->semid, sop, opcount);
++	/* A signal must not leave the shared lock held by this worker. */
++	while (semop(sem_ptr->semid, sop, opcount) == -1 && errno == EINTR) {
++	}
+ 	efree(sem_ptr);
+ }
+ /* }}} */
+@@ -191,6 +193,8 @@
+ 	int semid;
+ 	struct sembuf sop[3];
+ 	int count;
++	int semop_errno;
++	int cleanup_errno;
+ 	sysvsem_sem *sem_ptr;
+ 
+ 	if (FAILURE == zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "l|lll", &key, &max_acquire, &perm, &auto_release)) {
+@@ -245,7 +249,8 @@
+ 	/* Get the usage count. */
+ 	count = semctl(semid, SYSVSEM_USAGE, GETVAL, NULL);
+ 	if (count == -1) {
+-		php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed for key 0x%lx: %s", key, strerror(errno));
++		semop_errno = errno;
++		goto sem_get_rollback;
+ 	}
+ 
+ 	/* If we are the only user, then take this opportunity to set the max. */
+@@ -256,20 +261,23 @@
+ 		union semun semarg;
+ 		semarg.val = max_acquire;
+ 		if (semctl(semid, SYSVSEM_SEM, SETVAL, semarg) == -1) {
+-			php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed for key 0x%lx: %s", key, strerror(errno));
++			semop_errno = errno;
++			goto sem_get_rollback;
+ 		}
+ #elif defined(SETVAL_WANTS_PTR)
+ 		/* This is correct for Solaris 2.6 which does not have union semun. */
+ 		{
+ 			int semval = (int) max_acquire;
+ 			if (semctl(semid, SYSVSEM_SEM, SETVAL, &semval) == -1) {
+-				php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed for key 0x%lx: %s", key, strerror(errno));
++				semop_errno = errno;
++				goto sem_get_rollback;
+ 			}
+ 		}
+ #else
+ 		/* This works for i.e. AIX */
+ 		if (semctl(semid, SYSVSEM_SEM, SETVAL, max_acquire) == -1) {
+-			php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed for key 0x%lx: %s", key, strerror(errno));
++			semop_errno = errno;
++			goto sem_get_rollback;
+ 		}
+ #endif
+ 	}
+@@ -280,10 +288,11 @@
+ 	sop[0].sem_op  = -1;
+ 	sop[0].sem_flg = SEM_UNDO;
+ 	while (semop(semid, sop, 1) == -1) {
+-		if (errno != EINTR) {
+-			php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed releasing SYSVSEM_SETVAL for key 0x%lx: %s", key, strerror(errno));
+-			break;
++		if (errno == EINTR) {
++			continue;
+ 		}
++		semop_errno = errno;
++		goto sem_get_rollback;
+ 	}
+ 
+ 	sem_ptr = (sysvsem_sem *) emalloc(sizeof(sysvsem_sem));
+@@ -293,6 +302,26 @@
+ 	sem_ptr->auto_release = auto_release;
+ 
+ 	sem_ptr->id = ZEND_REGISTER_RESOURCE(return_value, sem_ptr, php_sysvsem_module.le_sem);
++	return;
++
++sem_get_rollback:
++	/* Undo the first atomic semop: it acquired SETVAL and incremented USAGE. */
++	sop[0].sem_num = SYSVSEM_SETVAL;
++	sop[0].sem_op = -1;
++	sop[0].sem_flg = SEM_UNDO | IPC_NOWAIT;
++	sop[1].sem_num = SYSVSEM_USAGE;
++	sop[1].sem_op = -1;
++	sop[1].sem_flg = SEM_UNDO | IPC_NOWAIT;
++	while (semop(semid, sop, 2) == -1) {
++		if (errno == EINTR) {
++			continue;
++		}
++		cleanup_errno = errno;
++		php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed rolling back SYSVSEM_SETVAL for key 0x%lx: %s", key, strerror(cleanup_errno));
++		break;
++	}
++	php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed initializing semaphore for key 0x%lx: %s", key, strerror(semop_errno));
++	RETURN_FALSE;
+ }
+ /* }}} */
+ 

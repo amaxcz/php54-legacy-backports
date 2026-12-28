@@ -1,0 +1,74 @@
+Description: Check accumulated XML character data length
+ xml_parse_into_struct() merges successive character-data and CDATA callbacks
+ into an existing PHP string. The old code added two int lengths before
+ reallocating and also formed newlen + 1 in int arithmetic. A long document
+ could overflow the stored length and make the following copy exceed the
+ allocation.
+
+ Check the incoming length against the remaining int range before addition,
+ allocate the terminator using size_t arithmetic, and copy the exact payload
+ bytes. Apply the same guard to both adjacent merge paths.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/xml/xml.c
++++ b/ext/xml/xml.c
+@@ -27,6 +27,7 @@
+ #endif
+ 
+ #include "php.h"
++#include <limits.h>
+ 
+ #define PHP_XML_INTERNAL
+ #include "zend_variables.h"
+@@ -963,10 +964,20 @@
+ 
+ 					/* check if the current tag already has a value - if yes append to that! */
+ 					if (zend_hash_find(Z_ARRVAL_PP(parser->ctag),"value",sizeof("value"),(void **) &myval) == SUCCESS) {
+-						int newlen = Z_STRLEN_PP(myval) + decoded_len;
+-						Z_STRVAL_PP(myval) = erealloc(Z_STRVAL_PP(myval),newlen+1);
+-						strncpy(Z_STRVAL_PP(myval) + Z_STRLEN_PP(myval), decoded_value, decoded_len + 1);
+-						Z_STRLEN_PP(myval) += decoded_len;
++						int oldlen = Z_STRLEN_PP(myval);
++						int newlen;
++
++						/* Zend string lengths are int-sized; reject before the sum and terminator allocation. */
++						if (decoded_len < 0 || decoded_len > INT_MAX - oldlen - 1) {
++							efree(decoded_value);
++							php_error_docref(NULL TSRMLS_CC, E_WARNING, "XML character data is too large");
++							return;
++						}
++						newlen = oldlen + decoded_len;
++						Z_STRVAL_PP(myval) = erealloc(Z_STRVAL_PP(myval), (size_t)newlen + 1);
++						memcpy(Z_STRVAL_PP(myval) + oldlen, decoded_value, decoded_len);
++						Z_STRVAL_PP(myval)[newlen] = '\0';
++						Z_STRLEN_PP(myval) = newlen;
+ 						efree(decoded_value);
+ 					} else {
+ 						add_assoc_string(*(parser->ctag),"value",decoded_value,0);
+@@ -983,10 +994,20 @@
+ 						if (zend_hash_find(Z_ARRVAL_PP(curtag),"type",sizeof("type"),(void **) &mytype) == SUCCESS) {
+ 							if (!strcmp(Z_STRVAL_PP(mytype), "cdata")) {
+ 								if (zend_hash_find(Z_ARRVAL_PP(curtag),"value",sizeof("value"),(void **) &myval) == SUCCESS) {
+-									int newlen = Z_STRLEN_PP(myval) + decoded_len;
+-									Z_STRVAL_PP(myval) = erealloc(Z_STRVAL_PP(myval),newlen+1);
+-									strncpy(Z_STRVAL_PP(myval) + Z_STRLEN_PP(myval), decoded_value, decoded_len + 1);
+-									Z_STRLEN_PP(myval) += decoded_len;
++									int oldlen = Z_STRLEN_PP(myval);
++									int newlen;
++
++									/* Zend string lengths are int-sized; reject before the sum and terminator allocation. */
++									if (decoded_len < 0 || decoded_len > INT_MAX - oldlen - 1) {
++										efree(decoded_value);
++										php_error_docref(NULL TSRMLS_CC, E_WARNING, "XML character data is too large");
++										return;
++									}
++									newlen = oldlen + decoded_len;
++									Z_STRVAL_PP(myval) = erealloc(Z_STRVAL_PP(myval), (size_t)newlen + 1);
++									memcpy(Z_STRVAL_PP(myval) + oldlen, decoded_value, decoded_len);
++									Z_STRVAL_PP(myval)[newlen] = '\0';
++									Z_STRLEN_PP(myval) = newlen;
+ 									efree(decoded_value);
+ 									return;
+ 								}

@@ -1,0 +1,45 @@
+Description: Bound IMAP encoded-word lookahead at the input end
+ imap_mime_header_decode() scanned whitespace after an encoded word without
+ checking the input end, then read the following byte before evaluating its
+ boundary condition. A final encoded word therefore caused an out-of-bounds
+ read.
+
+ Stop the whitespace scan at the string end and check both bytes of the next
+ encoded-word marker before reading them. Add a regression test for an encoded
+ word at the end of the input.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/imap/php_imap.c
++++ b/ext/imap/php_imap.c
+@@ -4301,8 +4301,11 @@
+ 					}
+ 
+ 					offset = end_token+2;
+-					for (i = 0; (string[offset + i] == ' ') || (string[offset + i] == 0x0a) || (string[offset + i] == 0x0d) || (string[offset + i] == '\t'); i++);
+-					if ((string[offset + i] == '=') && (string[offset + i + 1] == '?') && (offset + i < end)) {
++					/* A decoded word may end at end; never inspect the terminator's next byte. */
++					for (i = 0; offset + i < end &&
++							((string[offset + i] == ' ') || (string[offset + i] == 0x0a) ||
++							 (string[offset + i] == 0x0d) || (string[offset + i] == '\t')); i++);
++					if (offset + i + 1 < end && string[offset + i] == '=' && string[offset + i + 1] == '?') {
+ 						offset += i;
+ 					}
+ 					continue;	/*/ Iterate the loop again please. */
+--- /dev/null
++++ b/ext/imap/tests/imap_mime_header_decode_trailing_encoded_word.phpt
+@@ -0,0 +1,13 @@
++--TEST--
++imap_mime_header_decode does not read beyond a final encoded word
++--SKIPIF--
++<?php if (!extension_loaded('imap')) die('skip imap extension not available'); ?>
++--FILE--
++<?php
++$decoded = imap_mime_header_decode('=?UTF-8?Q?hello?=');
++var_dump($decoded[0]->charset);
++var_dump($decoded[0]->text);
++?>
++--EXPECT--
++string(5) "UTF-8"
++string(5) "hello"

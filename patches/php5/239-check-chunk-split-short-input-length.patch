@@ -1,0 +1,26 @@
+Description: Check the short-input chunk_split result length
+ The compatibility branch in chunk_split() adds the ending and original input
+ lengths as int values, then adds a NUL byte in the same int-sized expression.
+ A large ending can overflow before allocation and before the result length is
+ returned to Zend.
+
+ Reject a total that cannot fit both the int string length and terminator
+ allocation before performing the addition.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/string.c
++++ b/ext/standard/string.c
+@@ -2207,6 +2207,11 @@
+ 
+ 	if (chunklen > str_len) {
+ 		/* to maintain BC, we must return original string + ending */
++		/* PHP string lengths are int-sized, including the terminating NUL allocation. */
++		if (endlen > INT_MAX - str_len - 1) {
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Resulting string is too large");
++			RETURN_FALSE;
++		}
+ 		result_len = endlen + str_len;
+ 		result = emalloc(result_len + 1);
+ 		memcpy(result, str, str_len);

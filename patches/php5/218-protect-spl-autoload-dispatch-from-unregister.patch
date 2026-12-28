@@ -1,0 +1,110 @@
+Description: Keep SPL autoload dispatch safe when callbacks unregister handlers
+ During spl_autoload_call(), a user autoloader may unregister itself, another
+ handler, or the complete SPL callback list. The dispatcher currently keeps a
+ HashPosition into the live HashTable across the callback. Removing the bucket
+ frees the position target, so advancing the iterator reads freed memory; removing
+ the complete list also leaves the global table pointer NULL.
+
+ Snapshot the handler keys before invoking user code, then look up each key in
+ the current table before dispatch. Removed handlers are skipped, newly registered
+ handlers wait until the next dispatch, and unregistering the whole list ends the
+ current walk without dereferencing stale buckets. This keeps callbacks in their
+ original order while making mutation during dispatch safe.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/spl/php_spl.c
++++ b/ext/spl/php_spl.c
+@@ -419,6 +419,9 @@
+ 	ulong dummy;
+ 	HashPosition function_pos;
+ 	autoload_func_info *alfi;
++	char **function_keys = NULL;
++	uint *function_key_lens = NULL;
++	uint function_key_count = 0, function_key_index = 0;
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "z", &class_name) == FAILURE || Z_TYPE_P(class_name) != IS_STRING) {
+ 		return;
+@@ -429,11 +432,26 @@
+ 		SPL_G(autoload_running) = 1;
+ 		class_name_len = Z_STRLEN_P(class_name);
+ 		lc_name = zend_str_tolower_dup(Z_STRVAL_P(class_name), class_name_len);
+-		zend_hash_internal_pointer_reset_ex(SPL_G(autoload_functions), &function_pos);
+-		while(zend_hash_has_more_elements_ex(SPL_G(autoload_functions), &function_pos) == SUCCESS) {
+-			zend_hash_get_current_key_ex(SPL_G(autoload_functions), &func_name, &func_name_len, &dummy, 0, &function_pos);
+-			zend_hash_get_current_data_ex(SPL_G(autoload_functions), (void **) &alfi, &function_pos);
+-			zend_call_method(alfi->obj ? &alfi->obj : NULL, alfi->ce, &alfi->func_ptr, func_name, func_name_len, &retval, 1, class_name, NULL TSRMLS_CC);
++		/* Autoload callbacks can mutate this table, so keep stable copies of its keys. */
++		function_key_count = zend_hash_num_elements(SPL_G(autoload_functions));
++		if (function_key_count) {
++			function_keys = safe_emalloc(function_key_count, sizeof(char *), 0);
++			function_key_lens = safe_emalloc(function_key_count, sizeof(uint), 0);
++			zend_hash_internal_pointer_reset_ex(SPL_G(autoload_functions), &function_pos);
++			while (zend_hash_get_current_key_ex(SPL_G(autoload_functions), &func_name, &func_name_len, &dummy, 0, &function_pos) == HASH_KEY_IS_STRING) {
++				function_keys[function_key_index] = estrndup(func_name, func_name_len - 1);
++				function_key_lens[function_key_index] = func_name_len;
++				function_key_index++;
++				zend_hash_move_forward_ex(SPL_G(autoload_functions), &function_pos);
++			}
++			function_key_count = function_key_index;
++		}
++		for (function_key_index = 0; function_key_index < function_key_count; function_key_index++) {
++			/* Skip removed handlers instead of advancing a stale HashPosition. */
++			if (!SPL_G(autoload_functions) || zend_hash_find(SPL_G(autoload_functions), function_keys[function_key_index], function_key_lens[function_key_index], (void **) &alfi) != SUCCESS) {
++				continue;
++			}
++			zend_call_method(alfi->obj ? &alfi->obj : NULL, alfi->ce, &alfi->func_ptr, function_keys[function_key_index], function_key_lens[function_key_index], &retval, 1, class_name, NULL TSRMLS_CC);
+ 			zend_exception_save(TSRMLS_C);
+ 			if (retval) {
+ 				zval_ptr_dtor(&retval);
+@@ -442,7 +460,13 @@
+ 			if (zend_hash_exists(EG(class_table), lc_name, class_name_len + 1)) {
+ 				break;
+ 			}
+-			zend_hash_move_forward_ex(SPL_G(autoload_functions), &function_pos);
++		}
++		for (function_key_index = 0; function_key_index < function_key_count; function_key_index++) {
++			efree(function_keys[function_key_index]);
++		}
++		if (function_keys) {
++			efree(function_keys);
++			efree(function_key_lens);
+ 		}
+ 		zend_exception_restore(TSRMLS_C);
+ 		efree(lc_name);
+--- a/ext/spl/tests/spl_autoload_unregister_during_callback.phpt
++++ b/ext/spl/tests/spl_autoload_unregister_during_callback.phpt
+@@ -0,0 +1,32 @@
++--TEST--
++spl_autoload_unregister during active autoload dispatch
++--FILE--
++<?php
++function first_audit_loader($class) {
++	echo "first\n";
++	spl_autoload_unregister('first_audit_loader');
++	spl_autoload_unregister('second_audit_loader');
++}
++function second_audit_loader($class) {
++	echo "second\n";
++}
++spl_autoload_register('first_audit_loader');
++spl_autoload_register('second_audit_loader');
++var_dump(class_exists('MissingAuditClassOne'));
++echo "after first\n";
++
++function remove_all_audit_loaders($class) {
++	echo "remove all\n";
++	spl_autoload_unregister('spl_autoload_call');
++}
++spl_autoload_register('remove_all_audit_loaders');
++var_dump(class_exists('MissingAuditClassTwo'));
++echo "after all\n";
++?>
++--EXPECT--
++first
++bool(false)
++after first
++remove all
++bool(false)
++after all

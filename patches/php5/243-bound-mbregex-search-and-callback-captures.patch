@@ -1,0 +1,72 @@
+Description: Validate mbregex match offsets before forming string pointers
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/mbstring/php_mbregex.c
++++ b/ext/mbstring/php_mbregex.c
+@@ -968,7 +968,12 @@
+ 				array_init(subpats);
+ 
+ 				for (i = 0; i < regs->num_regs; i++) {
+-					add_next_index_stringl(subpats, string + regs->beg[i], regs->end[i] - regs->beg[i], 1);
++					if (regs->beg[i] >= 0 && regs->beg[i] <= regs->end[i] && regs->end[i] <= string_len) {
++						add_next_index_stringl(subpats, string + regs->beg[i], regs->end[i] - regs->beg[i], 1);
++					} else {
++						/* Unmatched optional captures use -1 offsets; expose an empty capture string. */
++						add_next_index_string(subpats, "", 1);
++					}
+ 				}
+ 
+ 				args[0] = &subpats;
+@@ -1225,6 +1230,12 @@
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "No string given");
+ 		RETURN_FALSE;
+ 	}
++	/* The referenced search string may have changed since setpos() stored this offset. */
++	if (MBREX(search_pos) > (unsigned int)len) {
++		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Position is out of range");
++		MBREX(search_pos) = 0;
++		RETURN_FALSE;
++	}
+ 
+ 	if (MBREX(search_regs)) {
+ 		onig_region_free(MBREX(search_regs), 1);
+
+--- a/ext/mbstring/tests/mb_ereg_search_reject_stale_position.phpt
++++ b/ext/mbstring/tests/mb_ereg_search_reject_stale_position.phpt
+@@ -0,0 +1,18 @@
++--TEST--
++mb_ereg_search() rejects a position made stale by mutation of the referenced search string
++--SKIPIF--
++<?php if (!extension_loaded('mbstring')) die('skip mbstring not available'); ?>
++--FILE--
++<?php
++$subject = 'abcdef';
++$reference =& $subject;
++mb_ereg_search_init($reference, 'a');
++var_dump(mb_ereg_search_setpos(5));
++$subject = 'x';
++var_dump(mb_ereg_search());
++?>
++--EXPECTF--
++bool(true)
++
++Warning: mb_ereg_search(): Position is out of range in %s on line %d
++bool(false)
+
+--- a/ext/mbstring/tests/mb_ereg_replace_callback_unmatched_capture.phpt
++++ b/ext/mbstring/tests/mb_ereg_replace_callback_unmatched_capture.phpt
+@@ -0,0 +1,12 @@
++--TEST--
++mb_ereg_replace_callback() supplies an empty string for an unmatched capture
++--SKIPIF--
++<?php if (!extension_loaded('mbstring')) die('skip mbstring not available'); ?>
++--FILE--
++<?php
++var_dump(mb_ereg_replace_callback('^(a)(b)?$', function ($matches) {
++    return implode('|', $matches);
++}, 'a'));
++?>
++--EXPECT--
++string(3) "a|a|"

@@ -1,0 +1,65 @@
+Description: Keep serialize traversal valid across user callbacks
+ Recursive serialization can invoke __sleep() or Serializable::serialize(),
+ which can delete the current property bucket through another reference to
+ its object. Traverse a snapshot with added zval references so the active pass
+ retains valid buckets and values even when the source table is mutated.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/var.c
++++ b/ext/standard/var.c
+@@ -868,6 +868,13 @@
+ 				ulong index;
+ 				uint key_len;
+ 				HashPosition pos;
++				HashTable snapshot;
++				zval *tmp;
++
++				/* Keep buckets alive: nested callbacks can remove them from the source table. */
++				zend_hash_init(&snapshot, zend_hash_num_elements(myht), NULL, ZVAL_PTR_DTOR, 0);
++				zend_hash_copy(&snapshot, myht, (copy_ctor_func_t) zval_add_ref, (void *)&tmp, sizeof(zval *));
++				myht = &snapshot;
+ 
+ 				zend_hash_internal_pointer_reset_ex(myht, &pos);
+ 				for (;; zend_hash_move_forward_ex(myht, &pos)) {
+@@ -906,6 +913,7 @@
+ 						}
+ 					}
+ 				}
++				zend_hash_destroy(&snapshot);
+ 			}
+ 			smart_str_appendc(buf, '}');
+ 			return;
+--- /dev/null
++++ b/ext/standard/tests/serialize/serialize_sleep_reentrant_parent_mutation.phpt
+@@ -0,0 +1,29 @@
++--TEST--
++serialize keeps its property traversal valid when child __sleep removes the current property
++--FILE--
++<?php
++class SerializeParentMutation {
++    public $child;
++    function __construct() {
++        $this->child = new SerializeChildMutation($this);
++    }
++}
++class SerializeChildMutation {
++    public $parent;
++    public $value = 1;
++    function __construct($parent) {
++        $this->parent = $parent;
++    }
++    function __sleep() {
++        unset($this->parent->child);
++        return array('value');
++    }
++}
++$parent = new SerializeParentMutation();
++$serialized = serialize($parent);
++var_dump(is_string($serialized));
++var_dump(isset($parent->child));
++?>
++--EXPECT--
++bool(true)
++bool(false)

@@ -1,0 +1,58 @@
+Description: Release temporary path allocations on ZIP extraction errors
+ php_zip_extract_file() allocates cwd state with malloc() and may return from a
+ failed directory creation without freeing it for directory entries.  The
+ overlong full-path branch also left the spprintf() buffer allocated.  Release
+ both allocations on their respective error paths and exercise failed
+ directory extraction in PHPT.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/zip/php_zip.c
++++ b/ext/zip/php_zip.c
+@@ -217,8 +217,9 @@
+ 			efree(file_dirname_fullpath);
+ 			if (!is_dir_only) {
+ 				efree(file_basename);
+-				free(new_state.cwd);
+ 			}
++			/* The traversal state is malloc-owned on both directory paths. */
++			free(new_state.cwd);
+ 			return 0;
+ 		}
+ 	}
+@@ -238,6 +239,8 @@
+ 		return 0;
+ 	} else if (len > MAXPATHLEN) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Full extraction path exceed MAXPATHLEN (%i)", MAXPATHLEN);
++		/* This rejected path was never transferred to the archive state. */
++		efree(fullpath);
+ 		efree(file_dirname_fullpath);
+ 		efree(file_basename);
+ 		free(new_state.cwd);
+--- a/ext/zip/tests/zip_extract_directory_mkdir_failure.phpt
++++ b/ext/zip/tests/zip_extract_directory_mkdir_failure.phpt
+@@ -0,0 +1,23 @@
++--TEST--
++ZipArchive releases path state when creating an extracted directory fails
++--SKIPIF--
++<?php if (!extension_loaded('zip')) die('skip zip extension not loaded'); ?>
++--FILE--
++<?php
++$zip_path = tempnam(sys_get_temp_dir(), 'php54-zip-');
++$blocked_path = tempnam(sys_get_temp_dir(), 'php54-zip-dest-');
++$zip = new ZipArchive();
++$zip->open($zip_path, ZIPARCHIVE::OVERWRITE);
++$zip->addEmptyDir('blocked/');
++$zip->close();
++
++$zip = new ZipArchive();
++$zip->open($zip_path);
++var_dump(@$zip->extractTo($blocked_path));
++$zip->close();
++
++unlink($zip_path);
++unlink($blocked_path);
++?>
++--EXPECT--
++bool(false)

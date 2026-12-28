@@ -1,0 +1,19 @@
+Description: Reject EXIF tags with zero components before type-specific reads
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/exif/exif.c
++++ b/ext/exif/exif.c
+@@ -2883,8 +2883,9 @@
+ 		/*return TRUE;*/
+ 	}
+ 
+-	if (components < 0) {
+-		exif_error_docref("exif_read_data#error_ifd" EXIFERR_CC, ImageInfo, E_WARNING, "Process tag(x%04X=%s): Illegal components(%ld)", tag, exif_get_tagname(tag, tagname, -12, tag_table TSRMLS_CC), components);
++	if (components == 0) {
++		/* Zero components can leave format-specific readers with no payload bytes. */
++		exif_error_docref("exif_read_data#error_ifd" EXIFERR_CC, ImageInfo, E_WARNING, "Process tag(x%04X=%s): Illegal component count", tag, exif_get_tagname(tag, tagname, -12, tag_table TSRMLS_CC));
+ 		return FALSE;
+ 	}
+ 

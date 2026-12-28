@@ -1,0 +1,19 @@
+Description: Document OPcache jump target resolution order
+ Pass 1 can add a ZEND_JMP while optimizing string concatenation when NOP
+ removal is disabled. The numeric opline target is intentional here: PHP's
+ extension op_array handler runs before pass_two converts jump indices to
+ runtime addresses. Record that ordering at the insertion site for maintainers.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/Optimizer/pass1_5.c
++++ b/Optimizer/pass1_5.c
+@@ -232,6 +232,7 @@
+ 				}
+ 				if (!((ZEND_OPTIMIZER_PASS_5|ZEND_OPTIMIZER_PASS_10) & OPTIMIZATION_LEVEL)) {
+ 					/* NOP removal is disabled => insert JMP over NOPs */
++					/* The Zend extension handler runs before pass_two resolves this index to jmp_addr. */
+ 					if (last_op-opline >= 3) { /* If we have more than 2 NOPS then JMP over them */
+ 						(opline + 1)->opcode = ZEND_JMP;
+ 						ZEND_OP1(opline + 1).opline_num = last_op - op_array->opcodes; /* that's OK even for ZE2, since opline_num's are resolved in pass 2 later */

@@ -17,6 +17,7 @@ This file records notable security, compatibility, build, and test changes in `p
 - Hardened APCu shared-memory resource handling, recursive binary dumps, reader-held cache entries, lock fallback, mmap cleanup, allocation arithmetic, and signal lifecycle. Invalid binary-load lengths and empty cache keys are rejected consistently.
 - Guarded igbinary object construction and reference cleanup, and corrected OPcache persistence of empty hash tables plus boolean results from constant jump optimization.
 - Fixed the cURL password callback result zval and made successful password callbacks return the complete copied password length.
+- Guarded Phar's no-linked-OpenSSL signature callback against a missing result after exceptions and stopped reading the boolean result after freeing its zval.
 
 ### Documentation
 

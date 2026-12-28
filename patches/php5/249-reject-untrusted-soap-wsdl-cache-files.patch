@@ -1,0 +1,79 @@
+Description: Reject untrusted SOAP WSDL disk cache files
+ The disk cache defaults to a shared /tmp directory and its filename is
+ derived from the WSDL URI. Do not deserialize a cache entry unless it is a
+ regular file owned by the effective PHP user and not writable by other
+ users. Reject symlinks where O_NOFOLLOW is available and check the fixed
+ header and timestamp prefix before the parser reads them.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/soap/php_sdl.c
++++ b/ext/soap/php_sdl.c
+@@ -29,6 +29,9 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <fcntl.h>
++#ifndef ZEND_WIN32
++# include <unistd.h>
++#endif
+ 
+ #ifndef O_BINARY
+ # define O_BINARY 0
+@@ -1546,14 +1549,31 @@
+ 	struct stat st;
+ 	char *in, *buf;
+ 
++#ifdef O_NOFOLLOW
++	f = open(fn, O_RDONLY|O_BINARY|O_NOFOLLOW);
++#else
+ 	f = open(fn, O_RDONLY|O_BINARY);
++#endif
+ 	if (f < 0) {
+ 		return NULL;
+ 	}
+ 	if (fstat(f, &st) != 0) {
++		close(f);
++		return NULL;
++	}
++	/* The default cache directory is shared /tmp; only consume private cache files. */
++#ifndef ZEND_WIN32
++	if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
++		(st.st_mode & (S_IWGRP|S_IWOTH)) != 0) {
+ 		close(f);
+ 		return NULL;
+ 	}
++#endif
++	/* The parser reads the fixed header and timestamp before it can validate the URI. */
++	if (st.st_size < (off_t)(6 + sizeof(time_t) + 4)) {
++		close(f);
++		return NULL;
++	}
+ 	buf = in = emalloc(st.st_size);
+ 	if (read(f, in, st.st_size) != st.st_size) {
+ 		close(f);
+--- /dev/null
++++ b/ext/soap/tests/wsdl_cache_short_header.phpt
+@@ -0,0 +1,22 @@
++--TEST--
++SOAP rejects a truncated disk WSDL cache header before parsing it
++--SKIPIF--
++<?php
++if (!extension_loaded('soap')) die('skip SOAP extension not available');
++?>
++--FILE--
++<?php
++$cache_dir = sys_get_temp_dir() . '/php-soap-cache-' . uniqid();
++if (!mkdir($cache_dir, 0700)) die("skip cannot create cache directory\n");
++ini_set('soap.wsdl_cache_dir', $cache_dir);
++ini_set('soap.wsdl_cache_enabled', '1');
++$wsdl = 'file://' . dirname(__FILE__) . '/test.wsdl';
++$cache = $cache_dir . '/wsdl-' . get_current_user() . '-' . md5($wsdl);
++file_put_contents($cache, 'wsdl');
++$client = new SoapClient($wsdl, array('cache_wsdl' => WSDL_CACHE_DISK));
++var_dump($client instanceof SoapClient);
++@unlink($cache);
++@rmdir($cache_dir);
++?>
++--EXPECT--
++bool(true)

@@ -1,0 +1,47 @@
+Description: Bound mbregex replacement character reads to the input length
+ The replacement parser obtains a multibyte character width from the selected
+ encoding and appends that many bytes without checking how many bytes remain in
+ the replacement string. With a wide encoding and a truncated trailing character,
+ smart_str_appendl() reads beyond the allocated replacement buffer. A zero width
+ from an encoding table would also leave the parser position unchanged.
+
+ Clamp the width to at least one byte and to the remaining replacement length
+ before copying. The regression test uses UTF-32BE and an incomplete final unit.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/mbstring/php_mbregex.c
++++ b/ext/mbstring/php_mbregex.c
+@@ -916,6 +916,12 @@
+ 				p = replace;
+ 				while (i < replace_len) {
+ 					int fwd = (int) php_mb_mbchar_bytes_ex(p, enc);
++					/* A truncated final character must not read past replace_len. */
++					if (fwd < 1) {
++						fwd = 1;
++					} else if (fwd > replace_len - i) {
++						fwd = replace_len - i;
++					}
+ 					n = -1;
+ 					if ((replace_len - i) >= 2 && fwd == 1 &&
+ 					p[0] == '\\' && p[1] >= '0' && p[1] <= '9') {
+--- a/ext/mbstring/tests/mb_ereg_replace_truncated_wide_replacement.phpt
++++ b/ext/mbstring/tests/mb_ereg_replace_truncated_wide_replacement.phpt
+@@ -0,0 +1,16 @@
++--TEST--
++mb_ereg_replace does not read past a truncated wide replacement character
++--SKIPIF--
++<?php
++if (!extension_loaded('mbstring')) die('skip mbstring not available');
++?>
++--FILE--
++<?php
++mb_regex_encoding('UTF-32BE');
++$pattern = chr(0) . chr(0) . chr(0) . 'x';
++$replacement = chr(0) . chr(0) . chr(0) . 'A' . chr(0);
++$result = mb_ereg_replace($pattern, $replacement, $pattern);
++var_dump(strlen($result));
++?>
++--EXPECT--
++int(5)

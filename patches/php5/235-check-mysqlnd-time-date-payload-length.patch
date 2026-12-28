@@ -1,0 +1,51 @@
+Description: Validate binary MySQL TIME and DATE field lengths
+ The prepared-statement TIME and DATE decoders consumed the length-encoded
+ field size without first checking that the length prefix was present. They
+ then read fixed offsets from nonempty payloads even when the server-provided
+ length was shorter than the protocol's fixed representation.
+
+ Check that the length prefix is available, retain the existing packet-end
+ check, and reject short TIME/DATE payloads before reading their fields. The
+ comments document the protocol sizes used by the guard.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/mysqlnd/mysqlnd_ps_codec.c
++++ b/ext/mysqlnd/mysqlnd_ps_codec.c
+@@ -336,8 +336,17 @@
+ 	const zend_uchar *p = *row;
+ 	DBG_ENTER("ps_fetch_time");
+ 
++	if (UNEXPECTED(!ps_fetch_field_length_is_available(pack_len, p))) {
++		ps_fetch_over_read_error(row);
++		DBG_VOID_RETURN;
++	}
+ 	if ((length = php_mysqlnd_net_field_length(row))) {
+ 		if (UNEXPECTED(ps_fetch_is_packet_over_read_with_variable_length(pack_len, row, p, length))) {
++			return;
++		}
++		/* TIME payloads are 8 bytes, or 12 when microseconds are present. */
++		if (UNEXPECTED(length < 8 || (length > 8 && length < 12))) {
++			ps_fetch_over_read_error(row);
+ 			return;
+ 		}
+ 
+@@ -394,8 +403,17 @@
+ 	const zend_uchar *p = *row;
+ 	DBG_ENTER("ps_fetch_date");
+ 
++	if (UNEXPECTED(!ps_fetch_field_length_is_available(pack_len, p))) {
++		ps_fetch_over_read_error(row);
++		DBG_VOID_RETURN;
++	}
+ 	if ((length = php_mysqlnd_net_field_length(row))) {
+ 		if (UNEXPECTED(ps_fetch_is_packet_over_read_with_variable_length(pack_len, row, p, length))) {
++			return;
++		}
++		/* A nonzero DATE payload must contain year, month, and day (four bytes). */
++		if (UNEXPECTED(length < 4)) {
++			ps_fetch_over_read_error(row);
+ 			return;
+ 		}
+ 

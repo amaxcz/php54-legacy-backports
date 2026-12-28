@@ -1,0 +1,38 @@
+Description: Reject str_pad results that exceed the string length limit
+ str_pad() stores its resulting string length in an int. Checking only the
+ padding byte count allows the padding and input lengths together to exceed
+ INT_MAX, which overflows result_len while filling the result buffer and passes
+ an invalid length to RETURN_STRINGL().
+
+ Reject a total result length above INT_MAX before allocating or copying. The
+ regression test uses a low memory_limit so the rejected multi-gigabyte request
+ verifies the guard without attempting a large allocation.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/string.c
++++ b/ext/standard/string.c
+@@ -5314,7 +5314,8 @@
+ 	}
+ 
+ 	num_pad_chars = pad_length - input_len;
+-	if (num_pad_chars >= INT_MAX) {
++	/* Zend string lengths and result_len are int-sized; bound the total length. */
++	if (num_pad_chars > (size_t)(INT_MAX - input_len)) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Padding length is too long");
+ 		return;
+ 	}
+--- a/ext/standard/tests/strings/str_pad_length_overflow.phpt
++++ b/ext/standard/tests/strings/str_pad_length_overflow.phpt
+@@ -0,0 +1,10 @@
++--TEST--
++str_pad rejects a total result length above INT_MAX
++--INI--
++memory_limit=1M
++--FILE--
++<?php
++var_dump(@str_pad("x", 2147483647));
++?>
++--EXPECT--
++NULL

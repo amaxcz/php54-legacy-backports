@@ -1,0 +1,39 @@
+Description: Check openssl_seal output size before allocation
+ openssl_seal() allocates data_len plus the cipher block size and a terminator
+ using int arithmetic. For a sufficiently large input, the addition can overflow
+ before emalloc(), while EVP_SealUpdate() still writes output based on the input
+ length.
+
+ Check the block size and total length against INT_MAX before allocating, and
+ perform the allocation addition in size_t. Return the existing false result and
+ clean up the initialized cipher context when the length is not representable.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -4290,6 +4290,7 @@
+ 	EVP_PKEY **pkeys;
+ 	long * key_resources;	/* so we know what to cleanup */
+ 	int i, len1, len2, *eksl, nkeys;
++	int block_size;
+ 	unsigned char *buf = NULL, **eks;
+ 	char * data; int data_len;
+ 	char *method =NULL;
+@@ -4353,7 +4354,14 @@
+ 	iv = ivlen ? emalloc(ivlen + 1) : NULL;
+ #endif
+ 	/* allocate one byte extra to make room for \0 */
+-	buf = emalloc(data_len + EVP_CIPHER_CTX_block_size(&ctx) + 1);
++	block_size = EVP_CIPHER_CTX_block_size(&ctx);
++	/* EVP output lengths and the PHP string length are int-sized. */
++	if (block_size < 0 || data_len > INT_MAX - block_size - 1) {
++		RETVAL_FALSE;
++		EVP_CIPHER_CTX_cleanup(&ctx);
++		goto clean_exit;
++	}
++	buf = emalloc((size_t)data_len + block_size + 1);
+ 	EVP_CIPHER_CTX_cleanup(&ctx);
+ 
+ 	if (EVP_SealInit(&ctx, cipher, eks, eksl, NULL, pkeys, nkeys) <= 0 ||

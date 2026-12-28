@@ -22,3 +22,6 @@
 22-static-analysis-fixes.patch
 23-handle-shm-read-lock-failure.patch
 24-fix-shared-empty-hash-and-boolean-result.patch
+23-document-pass-two-jump-resolution.patch
+24-restore-shm-protection-after-compile-bailout.patch
+25-guard-trait-precedence-names.patch

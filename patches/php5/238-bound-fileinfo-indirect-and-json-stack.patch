@@ -1,0 +1,89 @@
+Description: Bound indirect magic reads and size JSON parser pointer stack
+ Custom fileinfo magic rules could select an indirect offset and type, after
+ which mget() dereferenced the resulting buffer address without checking that
+ the complete typed read fit in the input. The JSON parser also allocated its
+ zval-pointer stack using sizeof(zval), wasting memory at non-default depth.
+
+ Compute the indirect address with checked signed-offset arithmetic and bound
+ the exact read width before dereferencing it. Allocate the JSON stack by its
+ element type, zval pointer. Comments document both invariants.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/fileinfo/libmagic/softmagic.c
++++ b/ext/fileinfo/libmagic/softmagic.c
+@@ -1133,8 +1133,11 @@
+     int *need_separator, int *returnval)
+ {
+ 	uint32_t soffset, offset = ms->offset;
++	size_t indirect_offset, indirect_size, back;
++	int indirect_type;
+ 	int rv, oneed_separator;
+ 	char *sbuf, *rbuf;
++	const union VALUETYPE *q;
+ 	union VALUETYPE *p = &ms->ms_value;
+ 	struct mlist ml;
+ 
+@@ -1156,9 +1159,46 @@
+ 	if (m->flag & INDIR) {
+ 		int off = m->in_offset;
+ 		if (m->in_op & FILE_OPINDIRECT) {
+-			const union VALUETYPE *q = CAST(const union VALUETYPE *,
+-			    ((const void *)(s + offset + off)));
+-			switch (cvt_flip(m->in_type, flip)) {
++			indirect_type = cvt_flip(m->in_type, flip);
++			switch (indirect_type) {
++			case FILE_BYTE:
++				indirect_size = 1;
++				break;
++			case FILE_SHORT:
++			case FILE_BESHORT:
++			case FILE_LESHORT:
++				indirect_size = 2;
++				break;
++			case FILE_LONG:
++			case FILE_BELONG:
++			case FILE_BEID3:
++			case FILE_LEID3:
++			case FILE_LELONG:
++			case FILE_MELONG:
++				indirect_size = 4;
++				break;
++			default:
++				indirect_size = 0;
++				break;
++			}
++			if (offset > nbytes)
++				return 0;
++			if (off < 0) {
++				back = (size_t)(-(int64_t)off);
++				if (back > offset)
++					return 0;
++				indirect_offset = offset - back;
++			} else {
++				if ((size_t)off > nbytes - offset)
++					return 0;
++				indirect_offset = offset + (size_t)off;
++			}
++			/* Custom magic rules can choose the indirect offset; bound the exact read width. */
++			if (indirect_size && OFFSET_OOB(nbytes, indirect_offset, indirect_size))
++				return 0;
++			q = CAST(const union VALUETYPE *,
++			    ((const void *)(s + indirect_offset)));
++			switch (indirect_type) {
+ 			case FILE_BYTE:
+ 				off = q->b;
+ 				break;
+--- a/ext/json/JSON_parser.c
++++ b/ext/json/JSON_parser.c
+@@ -248,7 +248,8 @@
+ 	jp->error_code = PHP_JSON_ERROR_NONE;
+     jp->stack = (int*)ecalloc(depth, sizeof(int));
+     if (depth > JSON_PARSER_DEFAULT_DEPTH) {
+-        jp->the_zstack = (zval **)safe_emalloc(depth, sizeof(zval), 0);
++        /* the_zstack stores zval pointers, not zval values. */
++        jp->the_zstack = (zval **)safe_emalloc(depth, sizeof(zval *), 0);
+     } else {
+         jp->the_zstack = &jp->the_static_zstack[0];
+     }

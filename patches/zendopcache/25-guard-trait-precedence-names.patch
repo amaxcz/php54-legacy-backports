@@ -1,0 +1,49 @@
+Description: Guard optional trait precedence names during persistence
+ Trait precedence metadata is normally complete when produced by the PHP
+ compiler, but extensions can construct or alter class metadata. Check each
+ optional method/class name both when sizing the shared-memory copy and before
+ passing it to zend_accel_store(), so an incomplete entry cannot dereference
+ or copy a NULL name.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/zend_persist_calc.c
++++ b/zend_persist_calc.c
+@@ -307,8 +307,12 @@
+ 
+ 			while (ce->trait_precedences[i]) {
+ 				if (ce->trait_precedences[i]->trait_method) {
+-					ADD_SIZE(ce->trait_precedences[i]->trait_method->mname_len + 1);
+-					ADD_SIZE(ce->trait_precedences[i]->trait_method->cname_len + 1);
++					if (ce->trait_precedences[i]->trait_method->method_name) {
++						ADD_SIZE(ce->trait_precedences[i]->trait_method->mname_len + 1);
++					}
++					if (ce->trait_precedences[i]->trait_method->class_name) {
++						ADD_SIZE(ce->trait_precedences[i]->trait_method->cname_len + 1);
++					}
+ 					ADD_SIZE(sizeof(zend_trait_method_reference));
+ 				}
+ 
+--- a/zend_persist.c
++++ b/zend_persist.c
+@@ -601,10 +601,15 @@
+ 
+ 			while (ce->trait_precedences[i]) {
+ 				if (ce->trait_precedences[i]->trait_method) {
+-					zend_accel_store(ce->trait_precedences[i]->trait_method->method_name,
+-						ce->trait_precedences[i]->trait_method->mname_len + 1);
+-					zend_accel_store(ce->trait_precedences[i]->trait_method->class_name,
+-						ce->trait_precedences[i]->trait_method->cname_len + 1);
++					/* Extensions can leave precedence metadata incomplete; never copy a NULL name. */
++					if (ce->trait_precedences[i]->trait_method->method_name) {
++						zend_accel_store(ce->trait_precedences[i]->trait_method->method_name,
++							ce->trait_precedences[i]->trait_method->mname_len + 1);
++					}
++					if (ce->trait_precedences[i]->trait_method->class_name) {
++						zend_accel_store(ce->trait_precedences[i]->trait_method->class_name,
++							ce->trait_precedences[i]->trait_method->cname_len + 1);
++					}
+ 					ce->trait_precedences[i]->trait_method->ce = NULL;
+ 					zend_accel_store(ce->trait_precedences[i]->trait_method,
+ 						sizeof(zend_trait_method_reference));

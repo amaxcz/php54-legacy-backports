@@ -1,0 +1,36 @@
+Description: Fail serialization when the object reference table cannot grow
+ When the pointer table reaches its resize limit, rehashing can fail. Do not
+ continue with a saturated table: its bounded probe can return an occupied
+ slot for a different key, which would encode a false object/reference link.
+ Propagate the failure to the serializer so it can abort this serialization.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/src/php5/hash_si_ptr.c
++++ b/src/php5/hash_si_ptr.c
+@@ -180,7 +180,10 @@
+ 
+ 		/* The size increased, so check if we need to expand the map */
+ 		if (h->size / 4 * 3 < h->used) {
+-			(void)hash_si_ptr_rehash(h);
++			if (hash_si_ptr_rehash(h) != 0) {
++				/* A failed resize must not let a later full-table probe masquerade as an existing key. */
++				return SIZE_MAX - 1;
++			}
+ 		}
+ 		return SIZE_MAX;
+ 	} else {
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -1102,6 +1102,10 @@
+ 	}
+ 
+ 	t = hash_si_ptr_find_or_insert(&igsd->objects, key, igsd->objects.used);
++	if (t == SIZE_MAX - 1) {
++		/* Do not encode a reference when the object map could not grow safely. */
++		return 1;
++	}
+ 	if (t == SIZE_MAX) {
+ 		/* This is a brand new object/array/reference entry with a key equal to igsd->references_id */
+ 		return 1;

@@ -1,0 +1,98 @@
+Description: Prevent user stream read callbacks from closing the active stream
+ php_userstreamop_read() continues to use the stream and its userstream state
+ after invoking the userland stream_read() callback, and calls stream_eof()
+ before returning. If either callback calls fclose() for the stream being read,
+ the stream, its read buffer, and php_userstream_data_t are freed while the
+ caller is still using them. This can produce invalid accesses and a crash.
+
+ Set PHP_STREAM_FLAG_NO_FCLOSE for the duration of both callbacks, restoring the
+ previous state immediately afterward. A close attempted by the callback is
+ refused, leaving normal caller-controlled close behavior available after the
+ read operation. Add a regression test that attempts fclose() from both methods.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/main/streams/userspace.c
++++ b/main/streams/userspace.c
+@@ -684,6 +684,7 @@
+ 	zval *retval = NULL;
+ 	zval **args[1];
+ 	int call_result;
++	int close_was_disabled;
+ 	size_t didread = 0;
+ 	php_userstream_data_t *us = (php_userstream_data_t *)stream->abstract;
+ 	zval *zcount;
+@@ -696,12 +697,18 @@
+ 	ZVAL_LONG(zcount, count);
+ 	args[0] = &zcount;
+ 
++	/* A callback can reenter fclose(); keep this stream alive through both callbacks. */
++	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+ 	call_result = call_user_function_ex(NULL,
+ 			&us->object,
+ 			&func_name,
+ 			&retval,
+ 			1, args,
+ 			0, NULL TSRMLS_CC);
++	if (!close_was_disabled) {
++		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
++	}
+ 
+ 	if (call_result == SUCCESS && retval != NULL) {
+ 		convert_to_string(retval);
+@@ -728,11 +735,17 @@
+ 
+ 	ZVAL_STRINGL(&func_name, USERSTREAM_EOF, sizeof(USERSTREAM_EOF)-1, 0);
+ 
++	/* stream_eof() can also reenter fclose() while the caller still owns stream. */
++	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+ 	call_result = call_user_function_ex(NULL,
+ 			&us->object,
+ 			&func_name,
+ 			&retval,
+ 			0, NULL, 0, NULL TSRMLS_CC);
++	if (!close_was_disabled) {
++		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
++	}
+ 
+ 	if (call_result == SUCCESS && retval != NULL && zval_is_true(retval)) {
+ 		stream->eof = 1;
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_read_cannot_close_active_stream.phpt
+@@ -0,0 +1,33 @@
++--TEST--
++User stream read and EOF callbacks cannot close the stream being read
++--FILE--
++<?php
++class ActiveReadCloseWrapper {
++	public $context;
++	function stream_open($path, $mode, $options, &$opened_path) {
++		return true;
++	}
++	function stream_read($count) {
++		global $active_stream;
++	$GLOBALS['read_close_result'] = @fclose($active_stream);
++		return "x";
++	}
++	function stream_eof() {
++		global $active_stream;
++	$GLOBALS['eof_close_result'] = @fclose($active_stream);
++		return true;
++	}
++}
++stream_wrapper_register('activeclose', 'ActiveReadCloseWrapper');
++$active_stream = fopen('activeclose://test', 'r');
++var_dump(fread($active_stream, 1));
++var_dump($GLOBALS['read_close_result']);
++var_dump($GLOBALS['eof_close_result']);
++var_dump(is_resource($active_stream));
++fclose($active_stream);
++?>
++--EXPECT--
++string(1) "x"
++bool(false)
++bool(false)
++bool(true)

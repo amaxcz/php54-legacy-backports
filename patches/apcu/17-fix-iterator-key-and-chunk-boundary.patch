@@ -1,0 +1,48 @@
+Description: Correct APCIterator initial key and active chunk boundary
+ Match the lazy-fetch behavior of current() and valid() so key() returns the
+ first matching key immediately after construction. Stop fetching active
+ slots once the requested chunk is full; still finish the current slot while
+ holding the cache read lock.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/apc_iterator.c
++++ b/apc_iterator.c
+@@ -321,1 +321,2 @@
+-        while(count <= iterator->chunk_size && iterator->slot_idx < apc_user_cache->nslots) {
++        /* Finish the current slot, then stop once the requested chunk is full. */
++        while(count < iterator->chunk_size && iterator->slot_idx < apc_user_cache->nslots) {
+@@ -637,6 +637,6 @@
+     }
+ 
+-    if (iterator->initialized == 0 || apc_stack_size(iterator->stack) == 0) {
++    if (iterator->initialized == 0) {
+         RETURN_FALSE;
+     }
+ 
+--- a/tests/iterator_key_initial.phpt
++++ b/tests/iterator_key_initial.phpt
+@@ -0,0 +1,22 @@
++--TEST--
++APCIterator::key() fetches the first matching item before iteration starts
++--SKIPIF--
++<?php
++if (!extension_loaded('apcu')) die('skip APCu extension not loaded');
++?>
++--INI--
++apc.enable_cli=1
++apc.file_update_protection=0
++--FILE--
++<?php
++apcu_clear_cache();
++apcu_store('iterator-key-initial', 'value');
++if (APCU_APC_FULL_BC) {
++	$it = new APCIterator('user', '/^iterator-key-initial$/');
++} else {
++	$it = new APCIterator('/^iterator-key-initial$/');
++}
++var_dump($it->key());
++?>
++--EXPECT--
++string(20) "iterator-key-initial"

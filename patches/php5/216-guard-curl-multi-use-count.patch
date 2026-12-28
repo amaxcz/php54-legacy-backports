@@ -1,0 +1,69 @@
+Description: Decrement curl multi use count only for attached handles
+ curl_multi_remove_handle() decremented ch->uses before checking whether the
+ easy handle belonged to the requested multi handle.  Removing an unattached
+ or already removed handle could make the count negative and prevent resource
+ cleanup later.  Check membership before changing the count or deleting the
+ list entry; keep the libcurl call and return value unchanged.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/curl/multi.c
++++ b/ext/curl/multi.c
+@@ -138,6 +138,8 @@
+ 	zval      *z_ch;
+ 	php_curlm *mh;
+ 	php_curl  *ch;
++	zend_llist_element *elem;
++	zend_bool found = 0;
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "rr", &z_mh, &z_ch) == FAILURE) {
+ 		return;
+@@ -146,10 +148,21 @@
+ 	ZEND_FETCH_RESOURCE(mh, php_curlm *, &z_mh, -1, le_curl_multi_handle_name, le_curl_multi_handle);
+ 	ZEND_FETCH_RESOURCE(ch, php_curl *, &z_ch, -1, le_curl_name, le_curl);
+ 
+-	--ch->uses;
+-
+-	zend_llist_del_element( &mh->easyh, &z_ch, 
+-							(int (*)(void *, void *)) curl_compare_resources );
++	for (elem = mh->easyh.head; elem; elem = elem->next) {
++		if (curl_compare_resources((zval *)elem->data, &z_ch)) {
++			found = 1;
++			break;
++		}
++	}
++
++	/* Only an attached easy handle owns a use-count reference in this list. */
++	if (found) {
++		if (ch->uses > 0) {
++			ch->uses--;
++		}
++		zend_llist_del_element(&mh->easyh, &z_ch,
++							(int (*)(void *, void *)) curl_compare_resources);
++	}
+ 	
+ 	RETURN_LONG((long) curl_multi_remove_handle(mh->multi, ch->cp));
+ }
+--- a/ext/curl/tests/curl_multi_remove_missing_handle.phpt
++++ b/ext/curl/tests/curl_multi_remove_missing_handle.phpt
+@@ -0,0 +1,19 @@
++--TEST--
++curl_multi_remove_handle does not corrupt use tracking for an unattached handle
++--SKIPIF--
++<?php if (!extension_loaded('curl')) die('skip curl extension not loaded'); ?>
++--FILE--
++<?php
++$first = curl_multi_init();
++$second = curl_multi_init();
++$easy = curl_init();
++curl_multi_remove_handle($first, $easy);
++curl_multi_add_handle($second, $easy);
++curl_multi_remove_handle($second, $easy);
++curl_close($easy);
++curl_multi_close($first);
++curl_multi_close($second);
++echo "ok\n";
++?>
++--EXPECT--
++ok

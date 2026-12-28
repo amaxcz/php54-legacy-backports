@@ -1,0 +1,36 @@
+Description: Bound the Windows drive-letter probe in file URL parsing
+ The file URL parser checks for a drive-letter colon at e + 5 after seeing
+ three slashes.  For the shortest input, file:///, that address is beyond the
+ NUL-terminated input buffer.  Check the explicit input end before reading it
+ and cover the boundary with a parse_url() regression test.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/url.c
++++ b/ext/standard/url.c
+@@ -159,7 +159,7 @@
+ 						/* support windows drive letters as in:
+ 						   file:///c:/somedir/file.txt
+ 						*/
+-						if (*(e + 5) == ':') {
++						if (e + 5 < ue && *(e + 5) == ':') {
+ 							s = e + 4;
+ 						}
+ 						goto nohost;
+--- a/ext/standard/tests/url/parse_url_file_empty_path.phpt
++++ b/ext/standard/tests/url/parse_url_file_empty_path.phpt
+@@ -0,0 +1,13 @@
++--TEST--
++parse_url handles the shortest file URL without reading beyond the input
++--FILE--
++<?php
++var_dump(parse_url('file:///'));
++?>
++--EXPECT--
++array(2) {
++  ["scheme"]=>
++  string(4) "file"
++  ["path"]=>
++  string(1) "/"
++}

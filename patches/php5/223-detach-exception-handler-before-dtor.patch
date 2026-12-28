@@ -1,0 +1,62 @@
+Description: Detach exception handlers before invoking their destructor
+ restore_exception_handler() currently destroys EG(user_exception_handler) while
+ the global still points to that zval. An object handler's __destruct() can call
+ restore_exception_handler() recursively, causing the same zval/object to be
+ destroyed again and producing invalid reads in the Zend object store.
+
+ Move the current handler out of the global slot and install the previous handler
+ before calling zval_ptr_dtor(). A reentrant restore then observes the proper
+ remaining stack state. Add a regression test for a handler destructor that
+ restores the handler again.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/Zend/zend_builtin_functions.c
++++ b/Zend/zend_builtin_functions.c
+@@ -1642,13 +1642,16 @@
+    Restores the previously defined exception handler function */
+ ZEND_FUNCTION(restore_exception_handler)
+ {
+-	if (EG(user_exception_handler)) {
+-		zval_ptr_dtor(&EG(user_exception_handler));
+-	}
++	zval *zeh = EG(user_exception_handler);
++
++	/* A handler destructor can call restore_exception_handler() recursively. */
+ 	if (zend_ptr_stack_num_elements(&EG(user_exception_handlers))==0) {
+ 		EG(user_exception_handler) = NULL;
+ 	} else {
+ 		EG(user_exception_handler) = zend_ptr_stack_pop(&EG(user_exception_handlers));
++	}
++	if (zeh) {
++		zval_ptr_dtor(&zeh);
+ 	}
+ 	RETURN_TRUE;
+ }
+--- a/Zend/tests/restore_exception_handler_reentrant_destructor.phpt
++++ b/Zend/tests/restore_exception_handler_reentrant_destructor.phpt
+@@ -0,0 +1,23 @@
++--TEST--
++restore_exception_handler is safe when the old handler destructor restores again
++--FILE--
++<?php
++function previous_exception_handler($e) {}
++class ReentrantExceptionHandler {
++	function __invoke($e) {}
++	function __destruct() {
++		echo "destructor\n";
++		restore_exception_handler();
++	}
++}
++set_exception_handler('previous_exception_handler');
++set_exception_handler(new ReentrantExceptionHandler());
++var_dump(restore_exception_handler());
++var_dump(restore_exception_handler());
++echo "after\n";
++?>
++--EXPECT--
++destructor
++bool(true)
++bool(true)
++after

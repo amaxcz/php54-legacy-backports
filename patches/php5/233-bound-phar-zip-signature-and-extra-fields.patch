@@ -1,0 +1,111 @@
+Description: Bound ZIP Phar signature and extra-field parsing
+ The ZIP Phar parser allocated the declared uncompressed signature size before
+ proving that the bytes fit before the central directory. The declared 32-bit
+ length could therefore force a very large allocation from a truncated archive,
+ and the verifier later narrows the signature length to int.
+
+ The Unix3 extra-field parser also read its fixed fields without checking that
+ the field itself contained them, and skipped optional symlink bytes without
+ subtracting them from the remaining extra-area length. Validate each field
+ against its own declared payload and keep the remaining-length counter exact.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/phar/zip.c
++++ b/ext/phar/zip.c
+@@ -17,6 +17,7 @@
+ */
+ 
+ #include "phar_internal.h"
++#include <limits.h>
+ 
+ #define PHAR_GET_16(var) ((php_uint16)((((php_uint16)var[0]) & 0xff) | \
+ 	(((php_uint16)var[1]) & 0xff) << 8))
+@@ -46,41 +47,48 @@
+ 		phar_zip_unix3 unix3;
+ 	} h;
+ 	int read;
++	php_uint16 extra_size;
++	php_uint16 skip;
+ 
+ 	do {
++		if (len < sizeof(h.header)) {
++			return FAILURE;
++		}
+ 		if (sizeof(h.header) != php_stream_read(fp, (char *) &h.header, sizeof(h.header))) {
+ 			return FAILURE;
+ 		}
+ 
+-		if (len < sizeof(h.header)) {
++		extra_size = PHAR_GET_16(h.header.size);
++		if (extra_size > len - sizeof(h.header)) {
+ 			return FAILURE;
+ 		}
+ 		if (h.header.tag[0] != 'n' || h.header.tag[1] != 'u') {
+ 			/* skip to next header */
+-			php_uint16 skip = PHAR_GET_16(h.header.size);
+-			if ((size_t)len < (size_t)skip + 4) {
++			if (php_stream_seek(fp, extra_size, SEEK_CUR) < 0) {
+ 				return FAILURE;
+ 			}
+-			php_stream_seek(fp, skip, SEEK_CUR);
+-			len -= skip + 4;
++			len -= extra_size + sizeof(h.header);
+ 			continue;
++		}
++
++		/* The fixed Unix3 fields must fit inside this field, not just the whole extra area. */
++		if (extra_size < sizeof(h.unix3) - sizeof(h.header)) {
++			return FAILURE;
+ 		}
+ 
+ 		/* unix3 header found */
+ 		read = php_stream_read(fp, (char *) &(h.unix3.crc32), sizeof(h.unix3) - sizeof(h.header));
+-		if (read < 0 || (size_t)len < (size_t)read + 4) {
++		if (read < 0 || (size_t)read != sizeof(h.unix3) - sizeof(h.header)) {
+ 			return FAILURE;
+ 		}
+-		len -= read + 4;
+-
+-		if (sizeof(h.unix3) - sizeof(h.header) != read) {
++		len -= read + sizeof(h.header);
++
++		/* The remaining Unix3 bytes are the optional symlink name; skip only those bytes. */
++		skip = extra_size - read;
++		if (skip > len || (skip && php_stream_seek(fp, skip, SEEK_CUR) < 0)) {
+ 			return FAILURE;
+ 		}
+-
+-		if (PHAR_GET_16(h.unix3.size) > sizeof(h.unix3) - 4) {
+-			/* skip symlink filename - we may add this support in later */
+-			php_stream_seek(fp, PHAR_GET_16(h.unix3.size) - sizeof(h.unix3.size), SEEK_CUR);
+-		}
++		len -= skip;
+ 
+ 		/* set permissions */
+ 		entry->flags &= PHAR_ENT_COMPRESSION_MASK;
+@@ -423,6 +431,7 @@
+ 			size_t read;
+ 			php_stream *sigfile;
+ 			char *sig;
++			off_t sig_data_offset, cdir_offset;
+ 
+ 			pefree(entry.filename, entry.is_persistent);
+ 			sigfile = php_stream_fopen_tmpfile();
+@@ -441,6 +450,15 @@
+ 				php_stream_write(sigfile, metadata, PHAR_GET_16(locator.comment_len));
+ 			}
+ 			php_stream_seek(fp, sizeof(phar_zip_file_header) + entry.header_offset + entry.filename_len + PHAR_GET_16(zipentry.extra_len), SEEK_SET);
++			sig_data_offset = php_stream_tell(fp);
++			cdir_offset = (off_t) PHAR_GET_32(locator.cdir_offset);
++			/* The ZIP entry size is untrusted; bound it by the actual data region and verifier's int length. */
++			if (sig_data_offset < 0 || sig_data_offset > cdir_offset || entry.uncompressed_filesize < 9 ||
++					entry.uncompressed_filesize > INT_MAX + 8U ||
++					(off_t) entry.uncompressed_filesize > cdir_offset - sig_data_offset) {
++				php_stream_close(sigfile);
++				PHAR_ZIP_FAIL("signature size exceeds ZIP data bounds");
++			}
+ 			sig = (char *) emalloc(entry.uncompressed_filesize);
+ 			read = php_stream_read(fp, sig, entry.uncompressed_filesize);
+ 			if (read != entry.uncompressed_filesize || read <= 8) {

@@ -1,0 +1,114 @@
+Description: Protect array_multisort from reentrant string conversion
+ When SORT_STRING, SORT_NATURAL, or locale string comparison converts an
+ object value, its __toString() method can mutate the source array while the
+ sort comparator is traversing raw Bucket pointers. Sort a private bucket
+ snapshot in this case and publish the sorted snapshot after all callbacks
+ have returned. This keeps comparator buckets alive without changing the
+ normal scalar sorting path.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/array.c
++++ b/ext/standard/array.c
+@@ -3781,9 +3781,12 @@
+ {
+ 	zval***			args;
+ 	zval***			arrays;
++	zval***			original_arrays = NULL;
++	zval**			sort_arrays = NULL;
+ 	Bucket***		indirect;
+ 	Bucket*			p;
+ 	HashTable*		hash;
++	zval			tmp;
+ 	int				argc;
+ 	int				array_size;
+ 	int				num_arrays = 0;
+@@ -3891,6 +3894,37 @@
+ 		RETURN_TRUE;
+ 	}
+ 
++	/*
++	 * A string comparator can invoke userland __toString(). Keep its Bucket
++	 * pointers in private tables until qsort has finished all such callbacks.
++	 */
++	for (i = 0; i < num_arrays; i++) {
++		int column_sort_type = ARRAYG(multisort_flags)[MULTISORT_TYPE][i] & ~PHP_SORT_FLAG_CASE;
++		if (column_sort_type == PHP_SORT_STRING || column_sort_type == PHP_SORT_NATURAL
++#if HAVE_STRCOLL
++			|| column_sort_type == PHP_SORT_LOCALE_STRING
++#endif
++		) {
++			for (p = Z_ARRVAL_PP(arrays[i])->pListHead; p; p = p->pListNext) {
++				if (Z_TYPE_PP((zval **)p->pData) == IS_OBJECT) {
++					original_arrays = (zval ***)safe_emalloc(num_arrays, sizeof(zval **), 0);
++					sort_arrays = (zval **)safe_emalloc(num_arrays, sizeof(zval *), 0);
++					for (k = 0; k < num_arrays; k++) {
++						original_arrays[k] = arrays[k];
++						ALLOC_INIT_ZVAL(sort_arrays[k]);
++						array_init_size(sort_arrays[k], array_size);
++						zend_hash_copy(Z_ARRVAL_P(sort_arrays[k]), Z_ARRVAL_PP(arrays[k]), (copy_ctor_func_t) zval_add_ref, (void *)&tmp, sizeof(zval *));
++						arrays[k] = &sort_arrays[k];
++					}
++					break;
++				}
++			}
++			if (original_arrays != NULL) {
++				break;
++			}
++		}
++	}
++
+ 	/* Create the indirection array. This array is of size MxN, where
+ 	 * M is the number of entries in each input array and N is the number
+ 	 * of the input arrays + 1. The last column is NULL to indicate the end
+@@ -3941,6 +3975,21 @@
+ 	}
+ 	HANDLE_UNBLOCK_INTERRUPTIONS();
+ 
++	if (original_arrays != NULL) {
++		for (i = 0; i < num_arrays; i++) {
++			/*
++			 * Publish the sorted snapshot after callbacks: their structural edits
++			 * to these sort arguments cannot invalidate the completed ordering.
++			 */
++			zval_dtor(*original_arrays[i]);
++			Z_TYPE_PP(original_arrays[i]) = IS_ARRAY;
++			Z_ARRVAL_PP(original_arrays[i]) = Z_ARRVAL_P(sort_arrays[i]);
++			efree(sort_arrays[i]);
++		}
++		efree(sort_arrays);
++		efree(original_arrays);
++	}
++
+ 	/* Clean up. */
+ 	for (i = 0; i < array_size; i++) {
+ 		efree(indirect[i]);
+
+--- a/ext/standard/tests/array/array_multisort_string_compare_reentrant_mutation.phpt
++++ b/ext/standard/tests/array/array_multisort_string_compare_reentrant_mutation.phpt
+@@ -0,0 +1,23 @@
++--TEST--
++array_multisort() remains safe when __toString() mutates the source array
++--FILE--
++<?php
++class MultiSortMutator {
++    public $value;
++    function __construct($value) { $this->value = $value; }
++    function __toString() {
++        global $values;
++        unset($values[0]);
++        return $this->value;
++    }
++}
++$values = array(new MultiSortMutator('b'), new MultiSortMutator('a'), new MultiSortMutator('c'));
++var_dump(array_multisort($values, SORT_STRING));
++foreach ($values as $value) {
++    echo $value->value;
++}
++echo "\n";
++?>
++--EXPECT--
++bool(true)
++abc
+

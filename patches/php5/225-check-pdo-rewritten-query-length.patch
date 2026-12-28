@@ -1,0 +1,87 @@
+Description: Check PDO query rewrite length before signed additions
+ pdo_parse_params() accumulates the original query length and each quoted or
+ rewritten placeholder length in an int. A large query or quoted value can
+ overflow this sum before emalloc(), while the output length is also returned
+ through an int pointer. On 32-bit this can allocate a short buffer and then
+ copy longer pieces into it; on other platforms it can request an invalid size.
+
+ Add a checked length helper and use it in each live placeholder rewrite path.
+ Allocate the terminating byte with a size_t expression to avoid overflowing
+ newbuffer_len + 1. Reject invalid or oversized quoted lengths through PDO's
+ existing error path before the output buffer is built.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/pdo/pdo_sql_parser.c
++++ b/ext/pdo/pdo_sql_parser.c
+@@ -22,6 +22,7 @@
+ #include "php.h"
+ #include "php_pdo_driver.h"
+ #include "php_pdo_int.h"
++#include <limits.h>
+ 
+ #define PDO_PARSER_TEXT 1
+ #define PDO_PARSER_BIND 2
+@@ -414,6 +415,16 @@
+ 	struct placeholder *next;
+ };
+ 
++static int pdo_add_query_length(int *query_len, int addition)
++{
++	/* The public PDO query length is int-sized; reject before signed overflow. */
++	if (addition < 0 || *query_len > INT_MAX - addition) {
++		return FAILURE;
++	}
++	*query_len += addition;
++	return SUCCESS;
++}
++
+ PDO_API int pdo_parse_params(pdo_stmt_t *stmt, char *inquery, int inquery_len, 
+ 	char **outquery, int *outquery_len TSRMLS_DC)
+ {
+@@ -604,12 +616,16 @@
+ 				plc->quoted = Z_STRVAL_P(param->parameter);
+ 				plc->qlen = Z_STRLEN_P(param->parameter);
+ 			}
+-			newbuffer_len += plc->qlen;
++			if (pdo_add_query_length(&newbuffer_len, plc->qlen) == FAILURE) {
++				pdo_raise_impl_error(stmt->dbh, stmt, "HY001", "query length is too large" TSRMLS_CC);
++				ret = -1;
++				goto clean_up;
++			}
+ 		}
+ 
+ rewrite:
+ 		/* allocate output buffer */
+-		newbuffer = emalloc(newbuffer_len + 1);
++		newbuffer = emalloc((size_t)newbuffer_len + 1);
+ 		*outquery = newbuffer;
+ 
+ 		/* and build the query */
+@@ -669,7 +685,12 @@
+ 			plc->quoted = idxbuf;
+ 			plc->qlen = strlen(plc->quoted);
+ 			plc->freeq = 1;
+-			newbuffer_len += plc->qlen;
++			if (pdo_add_query_length(&newbuffer_len, plc->qlen) == FAILURE) {
++				pdo_raise_impl_error(stmt->dbh, stmt, "HY001", "query length is too large" TSRMLS_CC);
++				ret = -1;
++				efree(name);
++				goto clean_up;
++			}
+ 
+ 			if (!skip_map && stmt->named_rewrite_template) {
+ 				/* create a mapping */
+@@ -702,6 +723,11 @@
+ 			efree(name);
+ 			plc->quoted = "?";
+ 			plc->qlen = 1;
++			if (pdo_add_query_length(&newbuffer_len, plc->qlen) == FAILURE) {
++				pdo_raise_impl_error(stmt->dbh, stmt, "HY001", "query length is too large" TSRMLS_CC);
++				ret = -1;
++				goto clean_up;
++			}
+ 		}
+ 
+ 		goto rewrite;

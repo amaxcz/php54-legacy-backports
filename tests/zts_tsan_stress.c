@@ -34,6 +34,11 @@ static void *worker_main(void *arg) {
             "$r = include $f;"
             "if (($i %% 7) === 0 && function_exists('opcache_invalidate')) { opcache_invalidate($f, true); }"
             "if (($i %% 11) === 0 && function_exists('opcache_get_status')) { opcache_get_status(false); }"
+            /* A long value widens the window where getenv() copies a pointer
+             * that another request is unsetting during request shutdown. */
+            "$expected = str_repeat(chr(65 + %d), 65536) . (%d * 100000 + %d);"
+            "if (!putenv('PHP54_TSAN_SHARED=' . $expected)) { throw new Exception('putenv failed'); }"
+            "$e = getenv('PHP54_TSAN_SHARED'); if ($e !== $expected) { throw new Exception('putenv/getenv value changed'); }"
             "if (function_exists('apcu_store')) {"
             "  $k = 'tsan_' . (%d %% 4);"
             "  apcu_store($k, array('i' => %d, 'r' => $r), 5);"
@@ -43,7 +48,7 @@ static void *worker_main(void *arg) {
             "    igbinary_unserialize($b);"
             "  }"
             "}",
-            w->script_dir, w->tid, w->tid, w->tid, i, i, i);
+            w->script_dir, w->tid, w->tid, w->tid, i, w->tid, w->tid, i, i, i);
 
         zend_try {
             if (zend_eval_string(code, NULL, "zts_tsan_stress" TSRMLS_CC) == FAILURE) {
