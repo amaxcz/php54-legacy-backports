@@ -39,6 +39,11 @@ static void *worker_main(void *arg) {
             "$expected = str_repeat(chr(65 + %d), 65536) . (%d * 100000 + %d);"
             "if (!putenv('PHP54_TSAN_SHARED=' . $expected)) { throw new Exception('putenv failed'); }"
             "$e = getenv('PHP54_TSAN_SHARED'); if ($e !== $expected) { throw new Exception('putenv/getenv value changed'); }"
+            /* Exercise PHP's wrappers around libc's shared hostent results. */
+            "$ips = gethostbynamel('localhost');"
+            "if (!is_array($ips) || !in_array('127.0.0.1', $ips, true)) { throw new Exception('localhost lookup failed'); }"
+            "$ip = gethostbyname('localhost'); if ($ip !== '127.0.0.1') { throw new Exception('localhost address changed'); }"
+            "$host = gethostbyaddr('127.0.0.1'); if (!is_string($host) || $host === '') { throw new Exception('reverse lookup failed'); }"
             "if (function_exists('apcu_store')) {"
             "  $k = 'tsan_' . (%d %% 4);"
             "  apcu_store($k, array('i' => %d, 'r' => $r), 5);"

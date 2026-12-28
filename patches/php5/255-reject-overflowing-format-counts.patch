@@ -1,0 +1,88 @@
+Description: Reject overflowing repetition counts in pack and unpack
+ Both format parsers pass repetition counts to int-sized allocation and
+ indexing code. Parsing an oversized decimal count with atoi() has undefined
+ behavior, while INT_MAX also overflows pack()'s current argument index. Parse
+ counts digit by digit and reject values before they reach either operation.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/pack.c
++++ b/ext/standard/pack.c
+@@ -53,6 +53,27 @@
+ #include <netinet/in.h>
+ #endif
+ 
++/* Leave room for the pack parser's currentarg + count operation. */
++static int php_pack_parse_count(const char *format, int formatlen, int *count)
++{
++	int value = 0;
++	int digit;
++	const int max_count = INT_MAX - 1;
++
++	while (formatlen > 0 && *format >= '0' && *format <= '9') {
++		digit = *format - '0';
++		if (value > (max_count - digit) / 10) {
++			return FAILURE;
++		}
++		value = value * 10 + digit;
++		format++;
++		formatlen--;
++	}
++
++	*count = value;
++	return SUCCESS;
++}
++
+ #define INC_OUTPUTPOS(a,b) \
+ 	if ((a) < 0 || ((INT_MAX - outputpos)/((int)b)) < (a)) { \
+ 		efree(argv);	\
+@@ -147,7 +168,13 @@
+ 				i++;
+ 			}
+ 			else if (c >= '0' && c <= '9') {
+-				arg = atoi(&format[i]);
++				if (php_pack_parse_count(&format[i], formatlen - i, &arg) == FAILURE) {
++					php_error_docref(NULL TSRMLS_CC, E_WARNING, "Format argument is too large");
++					efree(argv);
++					efree(formatcodes);
++					efree(formatargs);
++					RETURN_FALSE;
++				}
+ 
+ 				/* Check the logical end before reading the NUL-terminated format buffer. */
+ 				while (i < formatlen && format[i] >= '0' && format[i] <= '9') {
+@@ -548,7 +575,11 @@
+ 			c = *format;
+ 
+ 			if (c >= '0' && c <= '9') {
+-				arg = atoi(format);
++				if (php_pack_parse_count(format, formatlen, &arg) == FAILURE) {
++					php_error_docref(NULL TSRMLS_CC, E_WARNING, "Format argument is too large");
++					zval_dtor(return_value);
++					RETURN_FALSE;
++				}
+ 
+ 				while (formatlen > 0 && *format >= '0' && *format <= '9') {
+ 					format++;
+--- a/ext/standard/tests/strings/pack_format_count_overflow.phpt
++++ b/ext/standard/tests/strings/pack_format_count_overflow.phpt
+@@ -0,0 +1,18 @@
++--TEST--
++pack() and unpack() reject repetition counts that exceed int range
++--FILE--
++<?php
++var_dump(pack('C999999999999999999999', 1));
++var_dump(unpack('C999999999999999999999', "\0"));
++var_dump(pack('C2147483647', 1));
++var_dump(unpack('C2147483647', "\0"));
++?>
++--EXPECTF--
++Warning: pack(): Format argument is too large in %s on line %d
++bool(false)
++Warning: unpack(): Format argument is too large in %s on line %d
++bool(false)
++Warning: pack(): Format argument is too large in %s on line %d
++bool(false)
++Warning: unpack(): Format argument is too large in %s on line %d
++bool(false)

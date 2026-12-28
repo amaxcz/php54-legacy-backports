@@ -19,6 +19,9 @@ This file records notable security, compatibility, build, and test changes in `p
 - Fixed the cURL password callback result zval and made successful password callbacks return the complete copied password length.
 - Guarded Phar's no-linked-OpenSSL signature callback against a missing result after exceptions and stopped reading the boolean result after freeing its zval.
 - Bounded serialized object-length parsing and reject truncated headers before pointer advancement.
+- Reject overflowing decimal repetition counts in `pack()` and `unpack()` before they reach int-sized sizing and indexing logic.
+- Serialized ZTS access to legacy host resolver results before copying them into PHP-managed values.
+- Stopped PDO grouped fetch processing when a `PDO::FETCH_FUNC` callback throws without producing a result, preserving the pending exception instead of passing a NULL zval to array insertion.
 
 ### Documentation
 

@@ -1,0 +1,271 @@
+Description: Serialize ZTS access to legacy hostent resolver results
+ The non-reentrant gethostbyname() and gethostbyaddr() interfaces may return
+ process-shared hostent storage. Their libc lock is released before PHP reads
+ the returned structure, so concurrent ZTS requests can observe overwritten
+ pointers or address data. Protect each lookup through copying its result into
+ local storage, and release the mutex before PHP allocates return values. NTS
+ and Windows builds keep their existing resolver path.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/dns.c
++++ b/ext/standard/dns.c
+@@ -23,6 +23,7 @@
+ /* {{{ includes */
+ #include "php.h"
+ #include "php_network.h"
++#include <stdlib.h>
+ 
+ #if HAVE_SYS_SOCKET_H
+ #include <sys/socket.h>
+@@ -123,6 +124,34 @@
+ static char *php_gethostbyaddr(char *ip);
+ static char *php_gethostbyname(char *name);
+ 
++#if defined(ZTS) && !defined(PHP_WIN32)
++/* libc's non-reentrant host lookup APIs return process-shared storage. */
++static MUTEX_T php_dns_hostent_mutex;
++# define PHP_DNS_HOSTENT_LOCK() tsrm_mutex_lock(php_dns_hostent_mutex)
++# define PHP_DNS_HOSTENT_UNLOCK() tsrm_mutex_unlock(php_dns_hostent_mutex)
++#else
++# define PHP_DNS_HOSTENT_LOCK()
++# define PHP_DNS_HOSTENT_UNLOCK()
++#endif
++
++int php_dns_init(void)
++{
++#if defined(ZTS) && !defined(PHP_WIN32)
++	php_dns_hostent_mutex = tsrm_mutex_alloc();
++	return php_dns_hostent_mutex ? SUCCESS : FAILURE;
++#else
++	return SUCCESS;
++#endif
++}
++
++void php_dns_shutdown(void)
++{
++#if defined(ZTS) && !defined(PHP_WIN32)
++	tsrm_mutex_free(php_dns_hostent_mutex);
++	php_dns_hostent_mutex = NULL;
++#endif
++}
++
+ #ifdef HAVE_GETHOSTNAME
+ /* {{{ proto string gethostname()
+    Get the host name of the current machine */
+@@ -183,30 +212,62 @@
+ #endif
+ 	struct in_addr addr;
+ 	struct hostent *hp;
+-
++#if defined(ZTS) && !defined(PHP_WIN32)
++	char hostname[MAXHOSTNAMELEN + 1];
++	size_t hostname_len;
++
++	PHP_DNS_HOSTENT_LOCK();
++#endif
+ #if HAVE_IPV6 && HAVE_INET_PTON
+ 	if (inet_pton(AF_INET6, ip, &addr6)) {
+ 		hp = gethostbyaddr((char *) &addr6, sizeof(addr6), AF_INET6);
+ 	} else if (inet_pton(AF_INET, ip, &addr)) {
+ 		hp = gethostbyaddr((char *) &addr, sizeof(addr), AF_INET);
+ 	} else {
++#if defined(ZTS) && !defined(PHP_WIN32)
++		PHP_DNS_HOSTENT_UNLOCK();
++#endif
+ 		return NULL;
+ 	}
+ #else
+ 	addr.s_addr = inet_addr(ip);
+ 
+ 	if (addr.s_addr == -1) {
++#if defined(ZTS) && !defined(PHP_WIN32)
++		PHP_DNS_HOSTENT_UNLOCK();
++#endif
+ 		return NULL;
+ 	}
+ 
+ 	hp = gethostbyaddr((char *) &addr, sizeof(addr), AF_INET);
+ #endif
+ 
++#if defined(ZTS) && !defined(PHP_WIN32)
++	if (!hp || hp->h_name == NULL || hp->h_name[0] == '\0') {
++		hp = NULL;
++		hostname_len = strlen(ip);
++	} else {
++		hostname_len = strlen(hp->h_name);
++		if (hostname_len > MAXHOSTNAMELEN) {
++			hostname_len = MAXHOSTNAMELEN;
++		}
++	}
++
++	if (hp) {
++		memcpy(hostname, hp->h_name, hostname_len);
++	} else {
++		memcpy(hostname, ip, hostname_len);
++	}
++	hostname[hostname_len] = '\0';
++	PHP_DNS_HOSTENT_UNLOCK();
++	return estrdup(hostname);
++#else
+ 	if (!hp || hp->h_name == NULL || hp->h_name[0] == '\0') {
+ 		return estrdup(ip);
+ 	}
+ 
+ 	return estrdup(hp->h_name);
++#endif
+ }
+ /* }}} */
+ 
+@@ -240,8 +301,13 @@
+ 	char *hostname;
+ 	int hostname_len;
+ 	struct hostent *hp;
++#if defined(ZTS) && !defined(PHP_WIN32)
++	struct in_addr *addresses;
++	size_t address_count = 0, i;
++#else
+ 	struct in_addr in;
+ 	int i;
++#endif
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &hostname, &hostname_len) == FAILURE) {
+ 		return;
+@@ -253,17 +319,59 @@
+ 		RETURN_FALSE;
+ 	}
+ 
++#if defined(ZTS) && !defined(PHP_WIN32)
++	PHP_DNS_HOSTENT_LOCK();
++	hp = gethostbyname(hostname);
++	if (hp == NULL || hp->h_addr_list == NULL) {
++		PHP_DNS_HOSTENT_UNLOCK();
++		RETURN_FALSE;
++	}
++
++	while (hp->h_addr_list[address_count] != NULL) {
++		address_count++;
++	}
++	if (address_count > ((size_t)-1) / sizeof(*addresses)) {
++		PHP_DNS_HOSTENT_UNLOCK();
++		RETURN_FALSE;
++	}
++	addresses = (struct in_addr *) malloc(address_count * sizeof(*addresses));
++	if (addresses == NULL) {
++		PHP_DNS_HOSTENT_UNLOCK();
++		RETURN_FALSE;
++	}
++	for (i = 0; i < address_count; i++) {
++		memcpy(&addresses[i], hp->h_addr_list[i], sizeof(addresses[i]));
++	}
++	PHP_DNS_HOSTENT_UNLOCK();
++
++	array_init(return_value);
++	for (i = 0; i < address_count; i++) {
++		char address[sizeof("255.255.255.255")];
++		char *address_text;
++
++		PHP_DNS_HOSTENT_LOCK();
++		address_text = inet_ntoa(addresses[i]);
++		if (address_text != NULL) {
++			memcpy(address, address_text, sizeof(address));
++		}
++		PHP_DNS_HOSTENT_UNLOCK();
++		if (address_text != NULL) {
++			add_next_index_string(return_value, address, 1);
++		}
++	}
++	free(addresses);
++#else
+ 	hp = gethostbyname(hostname);
+ 	if (hp == NULL || hp->h_addr_list == NULL) {
+ 		RETURN_FALSE;
+ 	}
+ 
+ 	array_init(return_value);
+-
+ 	for (i = 0 ; hp->h_addr_list[i] != 0 ; i++) {
+ 		in = *(struct in_addr *) hp->h_addr_list[i];
+ 		add_next_index_string(return_value, inet_ntoa(in), 1);
+ 	}
++#endif
+ }
+ /* }}} */
+ 
+@@ -272,9 +380,31 @@
+ {
+ 	struct hostent *hp;
+ 	struct in_addr in;
+-
++#if defined(ZTS) && !defined(PHP_WIN32)
++	char address[sizeof("255.255.255.255")];
++	char *address_text;
++
++	PHP_DNS_HOSTENT_LOCK();
++#endif
+ 	hp = gethostbyname(name);
+ 
++#if defined(ZTS) && !defined(PHP_WIN32)
++	if (!hp || hp->h_addr_list == NULL || !*(hp->h_addr_list)) {
++		PHP_DNS_HOSTENT_UNLOCK();
++		return estrdup(name);
++	}
++
++	memcpy(&in.s_addr, *(hp->h_addr_list), sizeof(in.s_addr));
++	address_text = inet_ntoa(in);
++	if (address_text == NULL) {
++		PHP_DNS_HOSTENT_UNLOCK();
++		return estrdup(name);
++	}
++	memcpy(address, address_text, sizeof(address));
++	PHP_DNS_HOSTENT_UNLOCK();
++
++	return estrdup(address);
++#else
+ 	if (!hp || !*(hp->h_addr_list)) {
+ 		return estrdup(name);
+ 	}
+@@ -282,6 +412,7 @@
+ 	memcpy(&in.s_addr, *(hp->h_addr_list), sizeof(in.s_addr));
+ 
+ 	return estrdup(inet_ntoa(in));
++#endif
+ }
+ /* }}} */
+ 
+--- a/ext/standard/php_dns.h
++++ b/ext/standard/php_dns.h
+@@ -54,6 +54,8 @@
+ PHP_FUNCTION(gethostbyaddr);
+ PHP_FUNCTION(gethostbyname);
+ PHP_FUNCTION(gethostbynamel);
++int php_dns_init(void);
++void php_dns_shutdown(void);
+ 
+ #ifdef HAVE_GETHOSTNAME
+ PHP_FUNCTION(gethostname);
+--- a/ext/standard/basic_functions.c
++++ b/ext/standard/basic_functions.c
+@@ -3538,6 +3538,13 @@
+ 		return FAILURE;
+ 	}
+ #endif
++	if (php_dns_init() == FAILURE) {
++#if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
++		tsrm_mutex_free(putenv_mutex);
++		putenv_mutex = NULL;
++#endif
++		return FAILURE;
++	}
+ #ifdef ZTS
+ 	ts_allocate_id(&basic_globals_id, sizeof(php_basic_globals), (ts_allocate_ctor) basic_globals_ctor, (ts_allocate_dtor) basic_globals_dtor);
+ #ifdef PHP_WIN32
+@@ -3666,6 +3673,7 @@
+ 
+ PHP_MSHUTDOWN_FUNCTION(basic) /* {{{ */
+ {
++	php_dns_shutdown();
+ #if defined(ZTS) && HAVE_PUTENV && HAVE_SETENV && HAVE_UNSETENV && !defined(PHP_WIN32)
+ 	tsrm_mutex_free(putenv_mutex);
+ 	putenv_mutex = NULL;

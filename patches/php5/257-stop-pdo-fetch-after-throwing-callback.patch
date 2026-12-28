@@ -1,0 +1,49 @@
+Description: Stop PDO fetch processing when a FETCH_FUNC callback throws
+ PDO::FETCH_FUNC passes each fetched row to a user callback. When the callback
+ throws, zend_call_function() can return SUCCESS while leaving its requested
+ retval pointer NULL. With PDO::FETCH_GROUP, the old code assigned that NULL
+ pointer to the row result and passed it to the array insertion helpers. Stop
+ the row operation when no callback result was produced, and release the row
+ values prepared for the callback. The pending exception remains untouched for
+ normal Zend exception propagation.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/pdo/pdo_stmt.c
++++ b/ext/pdo/pdo_stmt.c
+@@ -1214,6 +1214,12 @@
+ 				if (zend_call_function(&stmt->fetch.func.fci, &stmt->fetch.func.fcc TSRMLS_CC) == FAILURE) {
+ 					pdo_raise_impl_error(stmt->dbh, stmt, "HY000", "could not call user-supplied function" TSRMLS_CC);
+ 					return 0;
++				} else if (!retval) {
++					/* A throwing callback can leave retval NULL while the call reports success. */
++					while (idx--) {
++						zval_ptr_dtor(&stmt->fetch.func.values[idx]);
++					}
++					return 0;
+ 				} else {
+ 					if (return_all) {
+ 						zval_ptr_dtor(&return_value); /* we don't need that */
+--- /dev/null
++++ b/ext/pdo/tests/bug_fetch_func_group_exception.phpt
+@@ -0,0 +1,19 @@
++--TEST--
++PDO::FETCH_FUNC with PDO::FETCH_GROUP preserves callback exceptions
++--SKIPIF--
++<?php if (!extension_loaded('pdo_sqlite')) die('skip pdo_sqlite not available'); ?>
++--FILE--
++<?php
++$db = new PDO('sqlite::memory:');
++$stmt = $db->query('SELECT 1 AS group_key, 2 AS value');
++try {
++    $stmt->fetchAll(PDO::FETCH_FUNC | PDO::FETCH_GROUP, function ($value) {
++        throw new Exception('fetch callback failed');
++    });
++    echo "exception not propagated\n";
++} catch (Exception $e) {
++    echo $e->getMessage(), "\n";
++}
++?>
++--EXPECT--
++fetch callback failed

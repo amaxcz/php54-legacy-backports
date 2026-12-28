@@ -251,3 +251,6 @@ fix-fpm-trace-uintptr-header.patch
 252-serialize-zts-putenv-environment-lifetime.patch
 253-guard-phar-fallback-signature-callback-result.patch
 254-bound-unserialize-object-length-parser.patch
+255-reject-overflowing-format-counts.patch
+256-protect-zts-hostent-results.patch
+257-stop-pdo-fetch-after-throwing-callback.patch
