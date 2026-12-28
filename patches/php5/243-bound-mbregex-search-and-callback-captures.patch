@@ -35,21 +35,20 @@ Last-Update: 2026-12-28
 
 --- a/ext/mbstring/tests/mb_ereg_search_reject_stale_position.phpt
 +++ b/ext/mbstring/tests/mb_ereg_search_reject_stale_position.phpt
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,17 @@
 +--TEST--
-+mb_ereg_search() rejects a position made stale by mutation of the referenced search string
++mb_ereg_search() rejects a position advanced past the end by an empty match
 +--SKIPIF--
 +<?php if (!extension_loaded('mbstring')) die('skip mbstring not available'); ?>
 +--FILE--
 +<?php
-+$subject = 'abcdef';
-+$reference =& $subject;
-+mb_ereg_search_init($reference, 'a');
-+var_dump(mb_ereg_search_setpos(5));
-+$subject = 'x';
++mb_ereg_search_init('x', 'x*');
++var_dump(mb_ereg_search());
++var_dump(mb_ereg_search());
 +var_dump(mb_ereg_search());
 +?>
 +--EXPECTF--
++bool(true)
 +bool(true)
 +
 +Warning: mb_ereg_search(): Position is out of range in %s on line %d
@@ -69,4 +68,4 @@ Last-Update: 2026-12-28
 +}, 'a'));
 +?>
 +--EXPECT--
-+string(3) "a|a|"
++string(4) "a|a|"

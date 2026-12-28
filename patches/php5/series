@@ -238,7 +238,6 @@ fix-fpm-trace-uintptr-header.patch
 238-bound-fileinfo-indirect-and-json-stack.patch
 239-check-chunk-split-short-input-length.patch
 240-terminate-unpack-x-star.patch
-241-release-shared-getter-result-after-write-copy.patch
 242-check-pack-format-end-before-reading.patch
 243-bound-mbregex-search-and-callback-captures.patch
 244-bound-dns-a6-partial-address-byte.patch

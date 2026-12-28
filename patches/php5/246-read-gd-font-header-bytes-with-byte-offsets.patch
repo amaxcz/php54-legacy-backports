@@ -18,7 +18,7 @@ Last-Update: 2026-12-28
 
 --- a/ext/gd/tests/imageloadfont_partial_header_stream.phpt
 +++ b/ext/gd/tests/imageloadfont_partial_header_stream.phpt
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,41 @@
 +--TEST--
 +imageloadfont handles short reads from a stream wrapper
 +--SKIPIF--
@@ -40,6 +40,19 @@ Last-Update: 2026-12-28
 +    }
 +    function stream_eof() { return $this->position >= strlen($this->data); }
 +    function stream_stat() { return array(); }
++    function stream_tell() { return $this->position; }
++    function stream_seek($offset, $whence = SEEK_SET) {
++        if ($whence == SEEK_SET) {
++            $this->position = $offset;
++        } elseif ($whence == SEEK_CUR) {
++            $this->position += $offset;
++        } elseif ($whence == SEEK_END) {
++            $this->position = strlen($this->data) + $offset;
++        } else {
++            return false;
++        }
++        return $this->position >= 0;
++    }
 +}
 +stream_wrapper_register('partialfont', 'PartialFontStream');
 +$font = @imageloadfont('partialfont://font');

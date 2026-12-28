@@ -11,9 +11,57 @@ Last-Update: 2026-12-28
  
 -	if (components < 0) {
 -		exif_error_docref("exif_read_data#error_ifd" EXIFERR_CC, ImageInfo, E_WARNING, "Process tag(x%04X=%s): Illegal components(%ld)", tag, exif_get_tagname(tag, tagname, -12, tag_table TSRMLS_CC), components);
-+	if (components == 0) {
++	if (components <= 0) {
 +		/* Zero components can leave format-specific readers with no payload bytes. */
 +		exif_error_docref("exif_read_data#error_ifd" EXIFERR_CC, ImageInfo, E_WARNING, "Process tag(x%04X=%s): Illegal component count", tag, exif_get_tagname(tag, tagname, -12, tag_table TSRMLS_CC));
  		return FALSE;
  	}
  
+
+--- a/ext/exif/tests/bug68799.phpt
++++ b/ext/exif/tests/bug68799.phpt
+@@ -39,6 +39,7 @@
+ 
+ ?>
+ --EXPECTF--
++Warning: exif_read_data(bug68799.jpg): Process tag(x9C9D=Author     ): Illegal component count in %s on line %d
+ Array
+ (
+     [FileName] => bug68799.jpg
+@@ -46,7 +47,7 @@
+     [FileSize] => 735
+     [FileType] => 2
+     [MimeType] => image/jpeg
+-    [SectionsFound] => ANY_TAG, IFD0, WINXP
++    [SectionsFound] => ANY_TAG, IFD0
+     [COMPUTED] => Array
+         (
+             [html] => width="1" height="1"
+@@ -59,5 +60,4 @@
+     [XResolution] => 96/1
+     [YResolution] => 96/1
+     [ResolutionUnit] => 2
+-    [Author] => 
+ )
+
+--- a/ext/exif/tests/bug73737.phpt
++++ b/ext/exif/tests/bug73737.phpt
+@@ -8,5 +8,5 @@
+ 	var_dump($exif);
+ ?>
+ --EXPECTF--
+-Warning: exif_thumbnail(bug73737.tiff): Error in TIFF: filesize(x0030) less than start of IFD dir(x10102) in %s line %d
++Warning: exif_thumbnail(bug73737.tiff): Process tag(x0100=ImageWidth ): Illegal component count in %s on line %d
+ bool(false)
+
+--- a/ext/exif/tests/bug78910.phpt
++++ b/ext/exif/tests/bug78910.phpt
+@@ -11,7 +11,7 @@
+ 
+ Warning: exif_read_data(%s): Process tag(x927C=MakerNote  ): Illegal format code 0x2020, suppose BYTE in %s on line %d
+ 
+-Warning: exif_read_data(%s): IFD data too short: 0x0000 offset 0x000C in %s on line %d
++Warning: exif_read_data(%s): Process tag(x927C=MakerNote  ): Illegal component count in %s on line %d
+ 
+ Warning: exif_read_data(%s): Invalid TIFF file in %s on line %d
+ bool(false)

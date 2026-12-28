@@ -1,9 +1,8 @@
-Description: Keep igbinary traversal safe across nested callbacks
- Object serialization can invoke userland __sleep() or Serializable::serialize()
- while an enclosing array or property table is being traversed. A callback can
- remove the zval currently being serialized, invalidating the bucket iterator
- and value pointer. Snapshot the traversed tables with added zval references
- before descending, then release those references on every ordinary return path.
+Description: Keep igbinary object traversal safe across callbacks
+ Nested object callbacks can mutate an enclosing object's property table or the
+ selected property list returned by __sleep(). Retain the selected entries before
+ descending into nested object serialization, then release them on every ordinary
+ return path. Regular PHP arrays retain their original reference semantics.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
@@ -19,30 +18,34 @@ Last-Update: 2026-12-28
  	HashPosition pos;
  	size_t n;
  	zval **d;
-@@ -1011,6 +1013,7 @@
+@@ -1011,6 +1013,8 @@
  	uint key_len;
  	int key_type;
  	ulong key_index;
 +	int result = 0;
++	bool have_snapshot = false;
  
  	/* hash */
  	/* Some internal object handlers do not expose a properties table. */
-@@ -1045,6 +1048,14 @@
+@@ -1044,6 +1048,17 @@
+ 		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, igbinary_type_array32 TSRMLS_CC));
  
  		RETURN_1_IF_NON_ZERO(igbinary_serialize32(igsd, (uint32_t)n TSRMLS_CC));
- 	}
++	}
 +
 +	/*
 +	 * A nested object serializer can run __sleep() and mutate this table.
 +	 * Keep the entries and zvals alive for the full traversal.
 +	 */
-+	zend_hash_init(&snapshot, n, NULL, ZVAL_PTR_DTOR, 0);
-+	zend_hash_copy(&snapshot, h, (copy_ctor_func_t) zval_add_ref, (void *)&tmp, sizeof(zval *));
-+	h = &snapshot;
++	if (object) {
++		zend_hash_init(&snapshot, n, NULL, ZVAL_PTR_DTOR, 0);
++		zend_hash_copy(&snapshot, h, (copy_ctor_func_t) zval_add_ref, (void *)&tmp, sizeof(zval *));
++		h = &snapshot;
++		have_snapshot = true;
+ 	}
  
  	/* serialize properties. */
- 	zend_hash_internal_pointer_reset_ex(h, &pos);
-@@ -1063,29 +1074,44 @@
+@@ -1063,29 +1078,46 @@
  
  		switch (key_type) {
  			case HASH_KEY_IS_LONG:
@@ -79,21 +82,26 @@ Last-Update: 2026-12-28
 +			}
  		} else {
 -			RETURN_1_IF_NON_ZERO(igbinary_serialize_zval(igsd, *d TSRMLS_CC));
+-		}
+-	}
+-
+-	return 0;
 +			if (igbinary_serialize_zval(igsd, *d TSRMLS_CC) != 0) {
 +				result = 1;
 +				goto done;
 +			}
- 		}
- 	}
- 
--	return 0;
++		}
++	}
++
 +done:
-+	zend_hash_destroy(&snapshot);
++	if (have_snapshot) {
++		zend_hash_destroy(&snapshot);
++	}
 +	return result;
  }
  /* }}} */
  /* {{{ igbinary_serialize_array_ref */
-@@ -1139,7 +1165,11 @@
+@@ -1139,7 +1171,11 @@
  inline static int igbinary_serialize_array_sleep(struct igbinary_serialize_data *igsd, zval *z, HashTable *h, zend_class_entry *ce, bool incomplete_class TSRMLS_DC) {
  	HashPosition pos;
  	HashTable *properties;
@@ -106,7 +114,7 @@ Last-Update: 2026-12-28
  	zval **d;
  	zval **v;
  
-@@ -1151,6 +1181,18 @@
+@@ -1151,6 +1187,18 @@
  	/* Do not invoke an optional object handler that is not implemented. */
  	properties = Z_OBJ_HT_P(z)->get_properties ? Z_OBJPROP_P(z) : NULL;
  
@@ -125,41 +133,44 @@ Last-Update: 2026-12-28
  	/* Decrease array size by one, because of magic member (with class name) */
  	if (n > 0 && incomplete_class && zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))) {
  		--n;
-@@ -1158,21 +1200,39 @@
+@@ -1158,21 +1206,39 @@
  
  	/* Serialize array id. */
  	if (n <= 0xff) {
 -		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, igbinary_type_array8 TSRMLS_CC));
+-
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, (uint8_t)n TSRMLS_CC));
 +		if (igbinary_serialize8(igsd, igbinary_type_array8 TSRMLS_CC) != 0) {
 +			result = 1;
 +			goto done;
 +		}
- 
--		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, (uint8_t)n TSRMLS_CC));
++
 +		if (igbinary_serialize8(igsd, (uint8_t)n TSRMLS_CC) != 0) {
 +			result = 1;
 +			goto done;
 +		}
  	} else if (n <= 0xffff) {
 -		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, igbinary_type_array16 TSRMLS_CC));
+-
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize16(igsd, (uint16_t)n TSRMLS_CC));
 +		if (igbinary_serialize8(igsd, igbinary_type_array16 TSRMLS_CC) != 0) {
 +			result = 1;
 +			goto done;
 +		}
- 
--		RETURN_1_IF_NON_ZERO(igbinary_serialize16(igsd, (uint16_t)n TSRMLS_CC));
++
 +		if (igbinary_serialize16(igsd, (uint16_t)n TSRMLS_CC) != 0) {
 +			result = 1;
 +			goto done;
 +		}
  	} else {
 -		RETURN_1_IF_NON_ZERO(igbinary_serialize8(igsd, igbinary_type_array32 TSRMLS_CC));
+-
+-		RETURN_1_IF_NON_ZERO(igbinary_serialize32(igsd, (uint32_t)n TSRMLS_CC));
 +		if (igbinary_serialize8(igsd, igbinary_type_array32 TSRMLS_CC) != 0) {
 +			result = 1;
 +			goto done;
 +		}
- 
--		RETURN_1_IF_NON_ZERO(igbinary_serialize32(igsd, (uint32_t)n TSRMLS_CC));
++
 +		if (igbinary_serialize32(igsd, (uint32_t)n TSRMLS_CC) != 0) {
 +			result = 1;
 +			goto done;
@@ -172,7 +183,7 @@ Last-Update: 2026-12-28
  	}
  
  	zend_hash_internal_pointer_reset_ex(h, &pos);
-@@ -1199,24 +1259,28 @@
+@@ -1199,24 +1265,28 @@
  			 * since we already wrote the length of the array before
  			 * serialize null as key-value pair */
  			if (igbinary_serialize_null(igsd TSRMLS_CC) != 0) {
@@ -191,7 +202,7 @@ Last-Update: 2026-12-28
  				}
  				continue;
  			}
-			if (zend_hash_find(properties, Z_STRVAL_PP(d), Z_STRLEN_PP(d) + 1, (void *)&v) == SUCCESS) {
+ 			if (properties && zend_hash_find(properties, Z_STRVAL_PP(d), Z_STRLEN_PP(d) + 1, (void *)&v) == SUCCESS) {
  				if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
 -					return 1;
 +					result = 1;
@@ -201,11 +212,11 @@ Last-Update: 2026-12-28
  				if (igbinary_serialize_zval(igsd, *v TSRMLS_CC) != 0) {
 -					return 1;
 +					result = 1;
-+						goto done;
++					goto done;
  				}
  			} else if (ce) {
  				char *prot_name = NULL;
-@@ -1230,11 +1294,15 @@
+@@ -1230,11 +1300,15 @@
  					if (properties && zend_hash_find(properties, priv_name, prop_name_length + 1, (void *)&v) == SUCCESS) {
  						if (igbinary_serialize_string(igsd, priv_name, prop_name_length TSRMLS_CC) != 0) {
  							efree(priv_name);
@@ -223,7 +234,7 @@ Last-Update: 2026-12-28
  						break;
  					}
  					efree(priv_name);
-@@ -1245,12 +1313,14 @@
+@@ -1245,12 +1319,14 @@
  					if (properties && zend_hash_find(properties, prot_name, prop_name_length + 1, (void *)&v) == SUCCESS) {
  						if (igbinary_serialize_string(igsd, prot_name, prop_name_length TSRMLS_CC) != 0) {
  							efree(prot_name);
@@ -240,13 +251,13 @@ Last-Update: 2026-12-28
  						}
  						break;
  					}
-@@ -1259,22 +1329,37 @@
+@@ -1259,22 +1335,37 @@
  					/* no win */
  					php_error_docref(NULL TSRMLS_CC, E_NOTICE, "\"%s\" returned as member variable from __sleep() but does not exist", Z_STRVAL_PP(d));
  					if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
 -						return 1;
 +						result = 1;
-+						goto done;
++					goto done;
  					}
  
 -					RETURN_1_IF_NON_ZERO(igbinary_serialize_null(igsd TSRMLS_CC));
@@ -259,21 +270,26 @@ Last-Update: 2026-12-28
  			} else {
  				/* if all else fails, just serialize the value in anyway. */
 -				RETURN_1_IF_NON_ZERO(igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC));
+-
+-				RETURN_1_IF_NON_ZERO(igbinary_serialize_zval(igsd, *v TSRMLS_CC));
+-			}
+-		}
+-	}
+-
+-	return 0;
 +				if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
 +					result = 1;
 +					goto done;
 +				}
- 
--				RETURN_1_IF_NON_ZERO(igbinary_serialize_zval(igsd, *v TSRMLS_CC));
++
 +				if (igbinary_serialize_zval(igsd, *v TSRMLS_CC) != 0) {
 +					result = 1;
 +					goto done;
 +				}
- 			}
- 		}
- 	}
- 
--	return 0;
++			}
++		}
++	}
++
 +done:
 +	if (have_properties_snapshot) {
 +		zend_hash_destroy(&properties_snapshot);
@@ -283,6 +299,7 @@ Last-Update: 2026-12-28
  }
  /* }}} */
  /* {{{ igbinary_serialize_object_name */
+
 --- a/tests/igbinary_reentrant_sleep_mutation.phpt
 +++ b/tests/igbinary_reentrant_sleep_mutation.phpt
 @@ -0,0 +1,71 @@
