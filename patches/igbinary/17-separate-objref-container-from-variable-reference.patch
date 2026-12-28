@@ -1,0 +1,94 @@
+Description: Preserve PHP reference aliases while separating object handles
+ An igbinary objref records shared object identity, while the surrounding ref
+ marker records an explicit PHP variable alias. Keep these cases distinct when
+ decoding: a standalone objref gets its own zval container, while an objref
+ directly wrapped in a ref marker reuses the reference container.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -186,6 +186,7 @@
+ 	size_t wakeup_vars_capacity;	/**< Deferred __wakeup() capacity. */
+ 
+ 	size_t depth;					/**< Current unserialize nesting depth. */
++	bool objref_is_variable_ref;	/**< Next direct objref is wrapped by a PHP ref marker. */
+ 	int error;						/**< Error number. Not used. */
+ 	smart_str string0_buf;			/**< Temporary buffer for strings */
+ };
+@@ -1574,6 +1575,7 @@
+ 	igsd->string0_buf = empty_str;
+ 
+ 	igsd->depth = 0;
++	igsd->objref_is_variable_ref = false;
+ 	igsd->error = 0;
+ 	igsd->dtor_vars = NULL;
+ 	igsd->dtor_vars_count = 0;
+@@ -2441,9 +2443,21 @@
+ 	Z_ADDREF_PP(z);
+ 
+ 	if (t == igbinary_type_objref8 || t == igbinary_type_objref16 || t == igbinary_type_objref32) {
+-		if (!Z_ISREF_PP(z)) {
+-			Z_SET_ISREF_TO_PP(z, false);
+-		}
++		zval *referenced_zval = (zval *)igsd->references[n];
++		if (Z_ISREF_P(referenced_zval) && !igsd->objref_is_variable_ref) {
++			zval *object_copy;
++			/* objref shares the object handle, not an unrelated PHP variable container. */
++			ALLOC_ZVAL(object_copy);
++			INIT_PZVAL_COPY(object_copy, referenced_zval);
++			zval_copy_ctor(object_copy);
++			*z = object_copy;
++		} else {
++			*z = referenced_zval;
++			Z_ADDREF_PP(z);
++		}
++	} else {
++		*z = igsd->references[n];
++		Z_ADDREF_PP(z);
+ 	}
+ 
+ 	return 0;
+@@ -2488,9 +2502,16 @@
+ 				zend_error(E_WARNING, "igbinary_unserialize_zval: nested ref is invalid");
+ 				return 1;
+ 			}
++			/* A direct objref under this marker represents an explicit PHP variable alias. */
++			igsd->objref_is_variable_ref = igsd->buffer_offset < igsd->buffer_size &&
++				(igsd->buffer[igsd->buffer_offset] == igbinary_type_objref8 ||
++				 igsd->buffer[igsd->buffer_offset] == igbinary_type_objref16 ||
++				 igsd->buffer[igsd->buffer_offset] == igbinary_type_objref32);
+ 			if (igbinary_unserialize_zval(igsd, z TSRMLS_CC)) {
++				igsd->objref_is_variable_ref = false;
+ 				return 1;
+ 			}
++			igsd->objref_is_variable_ref = false;
+ 			/* Scalar types should be added to the references hash */
+ 			/* unless they're already added */
+ 			/* in references list: marked as ref */
+
+--- /dev/null
++++ b/tests/object_reference_aliases.phpt
+@@ -0,0 +1,21 @@
++--TEST--
++igbinary separates shared object identity from explicit variable references
++--SKIPIF--
++<?php if (!extension_loaded('igbinary')) die('skip igbinary not available'); ?>
++--FILE--
++<?php
++$obj = (object) array('value' => 'original');
++$input = array($obj, $obj);
++$decoded = igbinary_unserialize(igbinary_serialize($input));
++$decoded[0] = (object) array('value' => 'replacement');
++echo $decoded[1]->value, "\n";
++$aliases = array();
++$aliases[0] =& $obj;
++$aliases[1] =& $obj;
++$decoded_aliases = igbinary_unserialize(igbinary_serialize($aliases));
++$decoded_aliases[0] = (object) array('value' => 'alias replacement');
++echo $decoded_aliases[1]->value, "\n";
++?>
++--EXPECT--
++original
++alias replacement
