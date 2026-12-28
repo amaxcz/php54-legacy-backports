@@ -191,7 +191,7 @@ Last-Update: 2026-12-28
  				}
  				continue;
  			}
- 			if (properties && zend_hash_find(properties, Z_STRVAL_PP(d), Z_STRLEN_PP(d) + 1, (void *)&v) == SUCCESS) {
+			if (zend_hash_find(properties, Z_STRVAL_PP(d), Z_STRLEN_PP(d) + 1, (void *)&v) == SUCCESS) {
  				if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
 -					return 1;
 +					result = 1;
@@ -201,7 +201,7 @@ Last-Update: 2026-12-28
  				if (igbinary_serialize_zval(igsd, *v TSRMLS_CC) != 0) {
 -					return 1;
 +					result = 1;
-+					goto done;
++						goto done;
  				}
  			} else if (ce) {
  				char *prot_name = NULL;
@@ -246,7 +246,7 @@ Last-Update: 2026-12-28
  					if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
 -						return 1;
 +						result = 1;
-+					goto done;
++						goto done;
  					}
  
 -					RETURN_1_IF_NON_ZERO(igbinary_serialize_null(igsd TSRMLS_CC));
