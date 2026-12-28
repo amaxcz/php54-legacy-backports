@@ -1,0 +1,309 @@
+Description: Fix initialization, allocation, and worker lifecycle errors
+ Correct one-time initialization of extended DES tables, stop sem_get after
+ failing to acquire its initialization semaphore, and pass the expected
+ integer argument to Solaris semctl. Abort Apache startup when PHP startup
+ fails. Track XML-RPC base64 allocation failures and prevent failed or
+ truncated buffers from reaching value and string constructors. Check
+ Continuity request allocation and startup, clear its request context before
+ freeing it, and fix TSRMLS usage and idle worker retirement in the Caudium
+ and thttpd SAPIs.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/php_crypt_r.c
++++ b/ext/standard/php_crypt_r.c
+@@ -80,9 +80,9 @@
+ void _crypt_extended_init_r(void)
+ {
+ #ifdef PHP_WIN32
+-	LONG volatile initialized = 0;
++	static LONG volatile initialized = 0;
+ #elif defined(HAVE_ATOMIC_H) /* Solaris 10 defines atomic API within */
+-	volatile unsigned int initialized = 0;
++	static volatile unsigned int initialized = 0;
+ #else
+ 	static volatile sig_atomic_t initialized = 0;
+ #endif
+@@ -92,6 +92,7 @@
+ #endif
+ 
+ 	if (!initialized) {
++		_crypt_extended_init();
+ #ifdef PHP_WIN32
+ 		InterlockedIncrement(&initialized);
+ #elif defined(HAVE_SYNC_FETCH_AND_ADD)
+@@ -99,8 +100,9 @@
+ #elif defined(HAVE_ATOMIC_H) /* Solaris 10 defines atomic API within */
+ 		membar_producer();
+ 		atomic_add_int(&initialized, 1);
+-#endif
+-		_crypt_extended_init();
++#else
++		initialized = 1;
++#endif
+ 	}
+ #ifdef ZTS
+ 	tsrm_mutex_unlock(php_crypt_extended_init_lock);
+--- a/ext/sysvsem/sysvsem.c
++++ b/ext/sysvsem/sysvsem.c
+@@ -238,7 +238,7 @@
+ 	while (semop(semid, sop, 3) == -1) {
+ 		if (errno != EINTR) {
+ 			php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed acquiring SYSVSEM_SETVAL for key 0x%lx: %s", key, strerror(errno));
+-			break;
++			RETURN_FALSE;
+ 		}
+ 	}
+ 
+@@ -260,8 +260,11 @@
+ 		}
+ #elif defined(SETVAL_WANTS_PTR)
+ 		/* This is correct for Solaris 2.6 which does not have union semun. */
+-		if (semctl(semid, SYSVSEM_SEM, SETVAL, &max_acquire) == -1) {
+-			php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed for key 0x%lx: %s", key, strerror(errno));
++		{
++			int semval = (int) max_acquire;
++			if (semctl(semid, SYSVSEM_SEM, SETVAL, &semval) == -1) {
++				php_error_docref(NULL TSRMLS_CC, E_WARNING, "failed for key 0x%lx: %s", key, strerror(errno));
++			}
+ 		}
+ #else
+ 		/* This works for i.e. AIX */
+--- a/sapi/apache2handler/sapi_apache2.c
++++ b/sapi/apache2handler/sapi_apache2.c
+@@ -537,7 +537,9 @@
+ 	tsrm_startup(1, 1, 0, NULL);
+ #endif
+ 	sapi_startup(&apache2_sapi_module);
+-	apache2_sapi_module.startup(&apache2_sapi_module);
++	if (apache2_sapi_module.startup(&apache2_sapi_module) == FAILURE) {
++		return HTTP_INTERNAL_SERVER_ERROR;
++	}
+ 	apr_pool_cleanup_register(pconf, NULL, php_apache_server_shutdown, apr_pool_cleanup_null);
+ 	php_apache_add_version(pconf);
+ 
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -682,7 +682,9 @@
+ 	tsrm_startup(1, 1, 0, NULL);
+ #endif
+ 	sapi_startup(&apache2_sapi_module);
+-	apache2_sapi_module.startup(&apache2_sapi_module);
++	if (apache2_sapi_module.startup(&apache2_sapi_module) == FAILURE) {
++		return HTTP_INTERNAL_SERVER_ERROR;
++	}
+ 	apr_pool_cleanup_register(pconf, NULL, php_apache_server_shutdown, apr_pool_cleanup_null);
+ 	php_apache_add_version(pconf);
+ 
+--- a/ext/xmlrpc/libxmlrpc/base64.h
++++ b/ext/xmlrpc/libxmlrpc/base64.h
+@@ -15,6 +15,7 @@
+   int length;
+   char *ptr;
+   int offset;
++  int failed;
+ };
+ 
+ void buffer_new(struct buffer_st *b);
+--- a/ext/xmlrpc/libxmlrpc/base64.c
++++ b/ext/xmlrpc/libxmlrpc/base64.c
+@@ -15,6 +15,7 @@
+ /*  ENCODE  --	Encode binary file into base64.  */
+ #include <stdlib.h>
+ #include <ctype.h>
++#include <limits.h>
+ 
+ #include "base64.h"
+ 
+@@ -22,20 +23,39 @@
+ {
+   b->length = 512;
+   b->data = malloc(sizeof(char)*(b->length));
++  b->offset = 0;
++  b->failed = (b->data == NULL);
++  if (b->failed) {
++    b->length = 0;
++    b->ptr = NULL;
++    return;
++  }
+   b->data[0] = 0;
+   b->ptr = b->data;
+-  b->offset = 0;
+ }
+ 
+ void buffer_add(struct buffer_st *b, char c)
+ {
+-  *(b->ptr++) = c;
+-  b->offset++;
+-  if (b->offset == b->length) {
++  char *new_data;
++
++  if (b->failed) {
++    return;
++  }
++  if (b->offset >= b->length) {
++    if (b->length > INT_MAX - 512) {
++      b->failed = 1;
++      return;
++    }
++    new_data = realloc(b->data, b->length + 512);
++    if (!new_data) {
++      b->failed = 1;
++      return;
++    }
++    b->data = new_data;
+     b->length += 512;
+-    b->data = realloc(b->data, b->length);
+-    b->ptr = b->data + b->offset;
+-  }
++  }
++  b->data[b->offset++] = c;
++  b->ptr = b->data + b->offset;
+ }
+ 
+ void buffer_delete(struct buffer_st *b)
+@@ -45,6 +65,7 @@
+   b->offset = 0;
+   b->ptr = NULL;
+   b->data = NULL;
++  b->failed = 0;
+ }
+ 
+ void base64_encode_xmlrpc(struct buffer_st *b, const char *source, int length)
+--- a/ext/xmlrpc/libxmlrpc/xml_to_soap.c
++++ b/ext/xmlrpc/libxmlrpc/xml_to_soap.c
+@@ -364,7 +364,9 @@
+ 			else if (!strcmp(type, TOKEN_BASE64)) {
+ 				struct buffer_st buf;
+ 				base64_decode_xmlrpc(&buf, el->text.str, el->text.len);
+-				XMLRPC_SetValueBase64(xCurrent, buf.data, buf.offset);
++				if (!buf.failed) {
++					XMLRPC_SetValueBase64(xCurrent, buf.data, buf.offset);
++				}
+ 				buffer_delete(&buf);
+ 			}
+ 		}
+@@ -530,7 +532,9 @@
+ 				struct buffer_st buf;
+ 				pAttrType = TOKEN_BASE64;
+ 				base64_encode_xmlrpc(&buf, XMLRPC_GetValueBase64(node), XMLRPC_GetValueStringLen(node));
+-				simplestring_addn(&elem_val->text, buf.data, buf.offset );
++				if (!buf.failed) {
++					simplestring_addn(&elem_val->text, buf.data, buf.offset );
++				}
+ 				buffer_delete(&buf);
+ 			}
+ 			break;
+--- a/ext/xmlrpc/libxmlrpc/xml_to_dandarpc.c
++++ b/ext/xmlrpc/libxmlrpc/xml_to_dandarpc.c
+@@ -105,7 +105,9 @@
+          else if(!strcmp(type, ATTR_BASE64)) {
+             struct buffer_st buf;
+             base64_decode_xmlrpc(&buf, el->text.str, el->text.len);
+-            XMLRPC_SetValueBase64(xCurrent, buf.data, buf.offset);
++            if (!buf.failed) {
++               XMLRPC_SetValueBase64(xCurrent, buf.data, buf.offset);
++            }
+             buffer_delete(&buf);
+          }
+       }
+@@ -228,7 +230,9 @@
+                struct buffer_st buf;
+                pAttrType = ATTR_BASE64;
+                base64_encode_xmlrpc(&buf, XMLRPC_GetValueBase64(node), XMLRPC_GetValueStringLen(node));
+-               simplestring_addn(&elem_val->text, buf.data, buf.offset );
++               if (!buf.failed) {
++                   simplestring_addn(&elem_val->text, buf.data, buf.offset );
++               }
+                buffer_delete(&buf);
+             }
+             break;
+--- a/ext/xmlrpc/libxmlrpc/xml_to_xmlrpc.c
++++ b/ext/xmlrpc/libxmlrpc/xml_to_xmlrpc.c
+@@ -140,7 +140,9 @@
+ 		else if (!strcmp(el->name, ELEM_BASE64)) {
+          struct buffer_st buf;
+          base64_decode_xmlrpc(&buf, el->text.str, el->text.len);
+-         XMLRPC_SetValueBase64(current_val, buf.data, buf.offset);
++         if (!buf.failed) {
++            XMLRPC_SetValueBase64(current_val, buf.data, buf.offset);
++         }
+          buffer_delete(&buf);
+ 		}
+ 		else {
+@@ -243,7 +245,9 @@
+                struct buffer_st buf;
+                elem_val->name = strdup(ELEM_BASE64);
+                base64_encode_xmlrpc(&buf, XMLRPC_GetValueBase64(node), XMLRPC_GetValueStringLen(node));
+-               simplestring_addn(&elem_val->text, buf.data, buf.offset );
++               if (!buf.failed) {
++                   simplestring_addn(&elem_val->text, buf.data, buf.offset );
++               }
+                buffer_delete(&buf);
+             }
+             break;
+--- a/sapi/continuity/capi.c
++++ b/sapi/continuity/capi.c
+@@ -465,7 +465,9 @@
+    logFmsg(0, "mod/php: Copyright (c) 1999-2005 The PHP Group. All rights reserved.");
+ 
+    sapi_startup(&capi_sapi_module);
+-   capi_sapi_module.startup(&capi_sapi_module);
++   if (capi_sapi_module.startup(&capi_sapi_module) == FAILURE) {
++      return STATUS_ERROR;
++   }
+ 
+    return STATUS_PROCEED;
+ }
+@@ -478,6 +480,9 @@
+    TSRMLS_FETCH();
+ 
+    request_context = (capi_request_context *) malloc(sizeof(capi_request_context));
++   if (!request_context) {
++      return STATUS_ERROR;
++   }
+    request_context->t = t;
+    request_context->read_post_bytes = -1;
+ 
+@@ -487,6 +492,7 @@
+    retval = capi_module_main(NSLS_C TSRMLS_CC);
+    capi_request_dtor(NSLS_C TSRMLS_CC);
+ 
++   SG(server_context) = NULL;
+    free(request_context);
+ 
+    /*
+--- a/sapi/caudium/caudium.c
++++ b/sapi/caudium/caudium.c
+@@ -628,7 +628,7 @@
+   }
+ 
+   /* Let PHP5 handle the deconding of the AUTH */
+-  php_handle_auth_data(lookup_string_header("HTTP_AUTHORIZATION", NULL), TSRMLS_C);
++  php_handle_auth_data(lookup_string_header("HTTP_AUTHORIZATION", NULL) TSRMLS_CC);
+    /* Swap out this thread and release the interpreter lock to allow
+    * Pike threads to run. We wait since the above would otherwise require
+    * a lot of unlock/lock.
+--- a/sapi/thttpd/thttpd.c
++++ b/sapi/thttpd/thttpd.c
+@@ -601,16 +601,17 @@
+ {
+ 	int do_work = 50;
+ 	httpd_conn *hc;
++	TSRMLS_FETCH();
+ 
+ 	while (do_work) {
+ 		hc = dequeue_request();
+ 
+ 		if (!hc) {
+-/*			do_work--; */
++			do_work--;
+ 			thread_usleep(500000);
+ 			continue;
+ 		}
+-/*		do_work = 50; */
++		do_work = 50;
+ 
+ 		thread_atomic_dec(nr_free_threads);
+ 

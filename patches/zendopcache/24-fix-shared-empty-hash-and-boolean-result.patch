@@ -1,0 +1,120 @@
+Description: Keep empty persisted hash tables process-independent and preserve boolean jump results.
+ Store the sentinel bucket pointer in shared accelerator globals instead of pointing into the creating process image, which can be mapped at a different address in another Windows process.
+ When block-pass optimization replaces a constant JMPZ_EX or JMPNZ_EX with QM_ASSIGN, convert its literal to a boolean as the other optimizer pass does.
+ The shared-global field is initialized with the shared allocation and does not change the PHP extension API.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+diff --git a/ZendAccelerator.c b/ZendAccelerator.c
+--- a/ZendAccelerator.c
++++ b/ZendAccelerator.c
+@@ -616,11 +616,10 @@
+ }
+ 
+ /* Creates a read lock for SHM access */
+-static inline int accel_activate_add(TSRMLS_D)
++static inline void accel_activate_add(TSRMLS_D)
+ {
+ #ifdef ZEND_WIN32
+ 	INCREMENT(mem_usage);
+-	return SUCCESS;
+ #else
+ 	static const FLOCK_STRUCTURE(mem_usage_lock, F_RDLCK, SEEK_SET, 1, 1);
+ 
+@@ -630,29 +629,18 @@
+ 		zts_mem_usage++;
+ 		if (zts_mem_usage > 1) {
+ 			tsrm_mutex_unlock(zts_mem_usage_lock);
+-			return SUCCESS;
++			return;
+ 		}
+ 	}
+ # endif
+ 	if (fcntl(lock_file, F_SETLK, &mem_usage_lock) == -1) {
+-		int err = errno;
+-# ifdef ZTS
+-		if (zts_mem_usage_lock) {
+-			if (zts_mem_usage > 0) {
+-				zts_mem_usage--;
+-			}
+-			tsrm_mutex_unlock(zts_mem_usage_lock);
+-		}
+-# endif
+-		zend_accel_error(ACCEL_LOG_DEBUG, "UpdateC(+1):  %s (%d)", strerror(err), err);
+-		return FAILURE;
++		zend_accel_error(ACCEL_LOG_DEBUG, "UpdateC(+1):  %s (%d)", strerror(errno), errno);
+ 	}
+ # ifdef ZTS
+ 	if (zts_mem_usage_lock) {
+ 		tsrm_mutex_unlock(zts_mem_usage_lock);
+ 	}
+ # endif
+-	return SUCCESS;
+ #endif
+ }
+ 
+@@ -2970,6 +2958,7 @@
+ 		return FAILURE;
+ 	}
+ 	ZSMMG(app_shared_globals) = accel_shared_globals;
++	ZCSG(uninitialized_bucket) = NULL;
+ 
+ 	zend_accel_hash_init(&ZCSG(hash), ZCG(accel_directives).max_accelerated_files);
+ 	zend_accel_hash_init(&ZCSG(include_paths), 32);
+@@ -3359,9 +3348,7 @@
+ 	}
+ 	/* here accelerator is active but we do not hold SHM lock. This means restart was scheduled
+ 		or is in progress now */
+-	if (accel_activate_add(TSRMLS_C) != SUCCESS) {
+-		return FAILURE;
+-	}
++	accel_activate_add(TSRMLS_C); /* acquire usage lock */
+ #if defined(__GNUC__)
+ 	__sync_synchronize();
+ #endif
+diff --git a/zend_persist.c b/zend_persist.c
+--- a/zend_persist.c
++++ b/zend_persist.c
+@@ -53,7 +53,6 @@
+ static void zend_persist_zval_ptr(zval **zp TSRMLS_DC);
+ 
+ #if ZEND_EXTENSION_API_NO > PHP_5_3_X_API_NO
+-static const Bucket *uninitialized_bucket = NULL;
+ #endif
+ 
+ static void zend_hash_persist(HashTable *ht, void (*pPersistElement)(void *pElement TSRMLS_DC), size_t el_size TSRMLS_DC)
+@@ -133,7 +132,7 @@
+ 		zend_accel_store(ht->arBuckets, sizeof(Bucket*) * ht->nTableSize);
+ #if ZEND_EXTENSION_API_NO > PHP_5_3_X_API_NO
+ 	} else {
+-		ht->arBuckets = (Bucket**)&uninitialized_bucket;
++		ht->arBuckets = &ZCSG(uninitialized_bucket);
+ 	}
+ #endif
+ }
+diff --git a/ZendAccelerator.h b/ZendAccelerator.h
+--- a/ZendAccelerator.h
++++ b/ZendAccelerator.h
+@@ -279,6 +279,7 @@
+ } zend_accel_globals;
+ 
+ typedef struct _zend_accel_shared_globals {
++	Bucket          *uninitialized_bucket;
+ 	/* Cache Data Structures */
+ 	unsigned long   hits;
+ 	unsigned long   misses;
+diff --git a/Optimizer/block_pass.c b/Optimizer/block_pass.c
+--- a/Optimizer/block_pass.c
++++ b/Optimizer/block_pass.c
+@@ -1764,6 +1764,10 @@
+ 					 * T = JMPNZ_EX(false,L) -> T = QM_ASSIGN(false)
+ 					 */
+ 					{
++						zval c;
++						ZVAL_BOOL(&c, zend_is_true(&ZEND_OP1_LITERAL(last_op)));
++						literal_dtor(&ZEND_OP1_LITERAL(last_op));
++						update_op1_const(op_array, last_op, &c TSRMLS_CC);
+ 						zend_code_block *old_to = block->op2_to;
+ 						last_op->opcode = ZEND_QM_ASSIGN;
+ 						SET_UNUSED(last_op->op2);

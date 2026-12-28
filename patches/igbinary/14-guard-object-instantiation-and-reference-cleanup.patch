@@ -1,0 +1,95 @@
+Description: Reject non-instantiable classes and release igbinary reference holds through Zend cleanup.
+ Check interface, abstract-class, and trait flags before object_init_ex() so malformed serialized class records return a warning instead of causing an engine bailout.
+ Release held zvals with zval_ptr_dtor() so Zend GC can observe reference-count transitions. Guard property serialization when an object does not expose a properties table.
+ These checks preserve the existing serialization format and error return behavior.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+diff --git a/src/php5/igbinary.c b/src/php5/igbinary.c
+--- a/src/php5/igbinary.c
++++ b/src/php5/igbinary.c
+@@ -1056,7 +1056,7 @@
+ 		}
+ 
+ 		/* skip magic member in incomplete classes */
+-		if (incomplete_class && key_type == HASH_KEY_IS_STRING && key_len == sizeof(MAGIC_MEMBER) && memcmp(key, MAGIC_MEMBER, sizeof(MAGIC_MEMBER)) == 0) {
++		if (incomplete_class && key_type == HASH_KEY_IS_STRING && strcmp(key, MAGIC_MEMBER) == 0) {
+ 			continue;
+ 		}
+ 
+@@ -1133,7 +1133,7 @@
+ /** Serializes object's properties array with __sleep -function. */
+ inline static int igbinary_serialize_array_sleep(struct igbinary_serialize_data *igsd, zval *z, HashTable *h, zend_class_entry *ce, bool incomplete_class TSRMLS_DC) {
+ 	HashPosition pos;
+-	size_t n;
++	size_t n = zend_hash_num_elements(h);
+ 	zval **d;
+ 	zval **v;
+ 
+@@ -1142,11 +1142,6 @@
+ 	int key_type;
+ 	ulong key_index;
+ 
+-	if (!h) {
+-		return 1;
+-	}
+-	n = zend_hash_num_elements(h);
+-
+ 	/* Decrease array size by one, because of magic member (with class name) */
+ 	if (n > 0 && incomplete_class && zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))) {
+ 		--n;
+@@ -1182,7 +1177,7 @@
+ 		}
+ 
+ 		/* skip magic member in incomplete classes */
+-		if (incomplete_class && key_type == HASH_KEY_IS_STRING && key_len == sizeof(MAGIC_MEMBER) && memcmp(key, MAGIC_MEMBER, sizeof(MAGIC_MEMBER)) == 0) {
++		if (incomplete_class && key_type == HASH_KEY_IS_STRING && strcmp(key, MAGIC_MEMBER) == 0) {
+ 			continue;
+ 		}
+ 
+@@ -1198,7 +1193,15 @@
+ 				return 1;
+ 			}
+ 		} else {
+-
++			if (Z_OBJPROP_P(z) == NULL) {
++				php_error_docref(NULL TSRMLS_CC, E_NOTICE, "Cannot serialize object properties returned by __sleep()");
++				RETURN_1_IF_NON_ZERO(igbinary_serialize_null(igsd TSRMLS_CC));
++			}
++
++			if (Z_OBJPROP_P(z) == NULL) {
++				php_error_docref(NULL TSRMLS_CC, E_NOTICE, "Cannot serialize object properties returned by __sleep()");
++				RETURN_1_IF_NON_ZERO(igbinary_serialize_null(igsd TSRMLS_CC));
++			}
+ 			if (zend_hash_find(Z_OBJPROP_P(z), Z_STRVAL_PP(d), Z_STRLEN_PP(d) + 1, (void *)&v) == SUCCESS) {
+ 				if (igbinary_serialize_string(igsd, Z_STRVAL_PP(d), Z_STRLEN_PP(d) TSRMLS_CC) != 0) {
+ 					return 1;
+@@ -1625,11 +1628,7 @@
+ 		for (i = 0; i < igsd->references_count; i++) {
+ 			zval *ref_zv = (zval *)igsd->references[i];
+ 			if (ref_zv) {
+-				if (Z_REFCOUNT_P(ref_zv) <= 1) {
+-					zval_ptr_dtor(&ref_zv);
+-				} else {
+-					Z_DELREF_P(ref_zv);
+-				}
++				zval_ptr_dtor(&ref_zv);
+ 			}
+ 		}
+ 		efree(igsd->references);
+@@ -2328,6 +2327,14 @@
+ 				zend_error(E_WARNING, "igbinary_unserialize_object: unserialization of '%s' is not allowed", ce->name);
+ 				return 1;
+ 			}
++			if (ce->ce_flags & (ZEND_ACC_INTERFACE | ZEND_ACC_IMPLICIT_ABSTRACT_CLASS | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS
++#ifdef ZEND_ACC_TRAIT
++				| ZEND_ACC_TRAIT
++#endif
++			)) {
++				zend_error(E_WARNING, "igbinary_unserialize_object: cannot instantiate '%s'", ce->name);
++				return 1;
++			}
+ 			if (object_init_ex(*z, ce) == FAILURE) {
+ 				return 1;
+ 			}

@@ -195,3 +195,17 @@ fix-fpm-slowlog-trace-failure.patch
 fix-ftp-test-bind-retry.patch
 fix-multipart-upload-limits-and-retry-state.patch
 fix-session-upload-progress-runtime-guard.patch
+fix-stream-pointer-and-callback-result-warnings.patch
+fix-cgi-path-validator-progress.patch
+fix-fpm-active-event-lifetime.patch
+fix-fpm-prefix-path-use-after-free.patch
+fix-imap-headers-subject-bounds.patch
+fix-litespeed-argv-title-bounds.patch
+fix-lsapi-request-boundaries.patch
+fix-stream-filter-flush-bounds.patch
+fix-stream-mmap-range-to-eof.patch
+fix-verified-runtime-boundaries-and-fpm.patch
+fix-runtime-audit-boundaries.patch
+fix-audit-0544-runtime-and-sapi-errors.patch
+fix-extension-parser-and-callback-safety.patch
+fix-curl-password-callback-result.patch

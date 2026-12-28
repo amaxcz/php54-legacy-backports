@@ -1,0 +1,97 @@
+Description: Validate LSAPI environment and header index boundaries
+ Consume and validate the environment-list terminator even when a request has
+ zero entries. Check parsed key/value and header offsets before access, include
+ the final indexed header in validation, and bound suEXEC records.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/sapi/litespeed/lsapilib.c
++++ b/sapi/litespeed/lsapilib.c
+@@ -473,6 +473,10 @@
+     if ( count < 0 || count > 8192 )
+         return -1;
+     if (count == 0) {
++        if (*pBegin > pEnd || (size_t)(pEnd - *pBegin) < 4 ||
++            memcmp(*pBegin, "\0\0\0\0", 4) != 0)
++            return -1;
++        *pBegin += 4;
+         return 0;
+     }
+     if (!pEnvList) {
+@@ -487,10 +491,13 @@
+         keyLen = (keyLen << 8) + *((unsigned char *)((*pBegin)++));
+         valLen = *((unsigned char *)((*pBegin)++));
+         valLen = (valLen << 8) + *((unsigned char *)((*pBegin)++));
+-        if ( *pBegin + keyLen + valLen > pEnd )
+-            return -1;
+         if (( !keyLen )||( !valLen ))
+             return -1;
++        if ((size_t)(pEnd - *pBegin) < (size_t)keyLen ||
++            (size_t)(pEnd - *pBegin) - (size_t)keyLen < (size_t)valLen)
++            return -1;
++        if ((*pBegin)[keyLen - 1] != '\0' || (*pBegin)[keyLen + valLen - 1] != '\0')
++            return -1;
+ 
+         pEnvList->pKey = *pBegin;
+         *pBegin += keyLen;
+@@ -501,7 +508,8 @@
+         pEnvList->valLen = valLen - 1;
+         ++pEnvList;
+     }
+-    if ( memcmp( *pBegin, "\0\0\0\0", 4 ) != 0 )
++    if (*pBegin > pEnd || (size_t)(pEnd - *pBegin) < 4 ||
++        memcmp( *pBegin, "\0\0\0\0", 4 ) != 0)
+         return -1;
+     *pBegin += 4;
+     return 0;
+@@ -537,7 +545,7 @@
+ static void fixHeaderIndexEndian( LSAPI_Request * pReq )
+ {
+     int i;
+-    for( i = 0; i < H_TRANSFER_ENCODING; ++i )
++    for( i = 0; i <= H_TRANSFER_ENCODING; ++i )
+     {
+         if ( pReq->m_pHeaderIndex->m_headerOff[i] )
+         {
+@@ -880,7 +888,7 @@
+ {
+     lsapi_MD5_CTX md5ctx;
+     unsigned char achMD5[16];
+-    if ( len < 32 )
++    if ( len < 32 || ugidLen < 8 || !pAuth || !pUgid )
+         return -1;
+     memmove( achMD5, pAuth + 16, 16 );
+     memmove( pAuth + 16, s_pSecret, 16 );
+@@ -913,17 +921,17 @@
+     if ( i >= 0 )
+     {
+         pEnv = pReq->m_pSpecialEnvList + i;
+-        if (( *pEnv->pKey == '\000' )&&
+-            ( strcmp( pEnv->pKey+1, "SUEXEC_AUTH" ) == 0 ))
++        if ( i >= 1 && pEnv->keyLen == sizeof("SUEXEC_AUTH") &&
++            *pEnv->pKey == '\000' && strcmp( pEnv->pKey+1, "SUEXEC_AUTH" ) == 0 )
+         {
+             --pReq->m_pHeader->m_cntSpecialEnv;
+             pAuth = pEnv--;
+-            if (( *pEnv->pKey == '\000' )&&
+-                ( strcmp( pEnv->pKey+1, "SUEXEC_UGID" ) == 0 ))
++            if (pEnv->keyLen == sizeof("SUEXEC_UGID") && pEnv->valLen >= 8 &&
++                *pEnv->pKey == '\000' && strcmp( pEnv->pKey+1, "SUEXEC_UGID" ) == 0)
+             {
+                 --pReq->m_pHeader->m_cntSpecialEnv;
+                 uid = *(uint32_t *)pEnv->pValue;
+-                gid = *(((uint32_t *)pEnv->pValue) + 1 ); 
++                gid = *(((uint32_t *)pEnv->pValue) + 1 );
+                 //fprintf( stderr, "LSAPI: SUEXEC_UGID set UID: %d, GID: %d\n", uid, gid );
+             }
+             else
+@@ -1064,7 +1072,7 @@
+     }
+     {
+         int i;
+-        for (i = 0; i < H_TRANSFER_ENCODING; ++i) {
++        for (i = 0; i <= H_TRANSFER_ENCODING; ++i) {
+             int off = pReq->m_pHeaderIndex->m_headerOff[i];
+             int len = pReq->m_pHeaderIndex->m_headerLen[i];
+             if (off < 0 || len < 0 || off >= pReq->m_pHeader->m_httpHeaderLen ||

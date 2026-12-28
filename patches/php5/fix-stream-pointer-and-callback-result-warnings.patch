@@ -1,0 +1,48 @@
+Description: Use byte-correct stream buffers and initialize user callback results
+ Keep read-buffer reallocations typed consistently with php_stream::readbuf.
+ Initialize callback results before zend_try so the failure state is defined when
+ the compiler cannot follow zend_bailout control flow.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/main/streams/streams.c
++++ b/main/streams/streams.c
+@@ -637,7 +637,7 @@
+ 						 * TODO: this can fail for persistent streams */
+ 						if (stream->readbuflen - stream->writepos < bucket->buflen) {
+ 							size_t newlen;
+-							char *newbuf;
++							unsigned char *newbuf;
+ 							if (bucket->buflen > SIZE_MAX - stream->readbuflen) {
+ 								err_flag = 1;
+ 								break;
+@@ -722,7 +722,7 @@
+ 			 * TODO: this can fail for persistent streams */
+ 			if (stream->readbuflen - stream->writepos < stream->chunk_size) {
+ 				size_t newlen;
+-				char *newbuf;
++				unsigned char *newbuf;
+ 				if (stream->chunk_size > SIZE_MAX - stream->readbuflen) {
+ 					return;
+ 				}
+--- a/main/streams/userspace.c
++++ b/main/streams/userspace.c
+@@ -338,7 +338,7 @@
+ 	php_userstream_data_t *us;
+ 	zval *zfilename, *zmode, *zopened, *zoptions, *zretval = NULL, *zfuncname;
+ 	zval **args[4];
+-	int call_result;
++	int call_result = FAILURE;
+ 	php_stream *stream = NULL;
+ 	zend_bool old_in_user_include;
+ 
+@@ -450,7 +450,7 @@
+ 	php_userstream_data_t *us;
+ 	zval *zfilename, *zoptions, *zretval = NULL, *zfuncname;
+ 	zval **args[2];
+-	int call_result;
++	int call_result = FAILURE;
+ 	php_stream *stream = NULL;
+ 
+ 	/* Try to catch bad usage without preventing flexibility */

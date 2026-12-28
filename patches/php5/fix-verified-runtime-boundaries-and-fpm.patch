@@ -1,0 +1,233 @@
+Description: Fix verified multipart, FPM and stream boundary errors
+ Count every multipart body part before inspecting its disposition header. Remove
+ one-shot FPM timers before invoking callbacks so they can be rescheduled, reject
+ missing scoreboards and failed socket addresses safely, consume FastCGI padding,
+ and validate LiteSpeed socket addresses. Require exact typed FPM query/header
+ matches and handle negative stream writes and the CLI callback failure sentinel.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/main/rfc1867.c
++++ b/main/rfc1867.c
+@@ -836,6 +836,11 @@
+ 		skip_upload = 0;
+ 
+ 		if (!multipart_buffer_headers(mbuff, &header TSRMLS_CC)) {
++			goto fileupload_done;
++		}
++
++		if (--body_parts_cnt < 0) {
++			php_error_docref(NULL TSRMLS_CC, E_WARNING, "Multipart body parts limit exceeded %d. To increase the limit change max_multipart_body_parts in php.ini.", body_parts_limit);
+ 			goto fileupload_done;
+ 		}
+ 
+@@ -843,11 +848,6 @@
+ 			char *pair = NULL;
+ 			int end = 0;
+ 
+-			if (--body_parts_cnt < 0) {
+-				php_error_docref(NULL TSRMLS_CC, E_WARNING, "Multipart body parts limit exceeded %d. To increase the limit change max_multipart_body_parts in php.ini.", body_parts_limit);
+-				goto fileupload_done;
+-			}
+-
+ 			while (isspace(*cd)) {
+ 				++cd;
+ 			}
+--- a/sapi/fpm/fpm/fpm_events.c
++++ b/sapi/fpm/fpm/fpm_events.c
+@@ -435,22 +435,24 @@
+ 			fpm_clock_get(&now);
+ 			if (q->ev) {
+ 				if (timercmp(&now, &q->ev->timeout, >) || timercmp(&now, &q->ev->timeout, ==)) {
+-					fpm_event_fire(q->ev);
+-					/* sanity check */
+-					if (fpm_globals.parent_pid != getpid()) {
+-						return;
+-					}
+ 					if (q->ev->flags & FPM_EV_PERSIST) {
+-						fpm_event_set_timeout(q->ev, now);
+-					} else { /* delete the event */
++						struct fpm_event_s *ev = q->ev;
++						fpm_event_set_timeout(ev, now);
++						fpm_event_fire(ev);
++						/* sanity check */
++						if (fpm_globals.parent_pid != getpid()) {
++							return;
++						}
++					} else { /* delete the event before its callback can re-add it */
++						struct fpm_event_s *ev = q->ev;
+ 						q2 = q;
+ 						if (q->prev) {
+ 							q->prev->next = q->next;
+ 						}
+-						if (q->next) {
++					if (q->next) {
+ 							q->next->prev = q->prev;
+ 						}
+-						if (q == fpm_event_queue_timer) {
++					if (q == fpm_event_queue_timer) {
+ 							fpm_event_queue_timer = q->next;
+ 							if (fpm_event_queue_timer) {
+ 								fpm_event_queue_timer->prev = NULL;
+@@ -458,6 +460,11 @@
+ 						}
+ 						q = q->next;
+ 						free(q2);
++						fpm_event_fire(ev);
++						/* sanity check */
++						if (fpm_globals.parent_pid != getpid()) {
++							return;
++						}
+ 						continue;
+ 					}
+ 				}
+--- a/sapi/fpm/fpm/fpm_scoreboard.c
++++ b/sapi/fpm/fpm/fpm_scoreboard.c
+@@ -172,6 +172,9 @@
+ 	if (!scoreboard) {
+ 		scoreboard = fpm_scoreboard;
+ 	}
++	if (!scoreboard) {
++		return NULL;
++	}
+ 
+ 	if (child_index < 0) {
+ 		child_index = fpm_scoreboard_i;
+--- a/main/streams/xp_socket.c
++++ b/main/streams/xp_socket.c
+@@ -256,8 +256,10 @@
+ 	if (want_addr) {
+ 		ret = recvfrom(sock->socket, buf, buflen, flags, (struct sockaddr*)&sa, &sl);
+ 		ret = (ret == SOCK_CONN_ERR) ? -1 : ret;
+-		php_network_populate_name_from_sockaddr((struct sockaddr*)&sa, sl,
+-			textaddr, textaddrlen, addr, addrlen TSRMLS_CC);
++		if (ret >= 0 && sl > 0) {
++			php_network_populate_name_from_sockaddr((struct sockaddr*)&sa, sl,
++				textaddr, textaddrlen, addr, addrlen TSRMLS_CC);
++		}
+ 	} else {
+ 		ret = recv(sock->socket, buf, buflen, flags);
+ 		ret = (ret == SOCK_CONN_ERR) ? -1 : ret;
+--- a/sapi/fpm/fpm/fastcgi.c
++++ b/sapi/fpm/fpm/fastcgi.c
+@@ -599,6 +599,14 @@
+ 			}
+ 			len = (hdr.contentLengthB1 << 8) | hdr.contentLengthB0;
+ 			padding = hdr.paddingLength;
++		}
++		if (hdr.type != FCGI_PARAMS || len != 0) {
++			req->keep = 0;
++			return 0;
++		}
++		if (padding && safe_read(req, buf, padding) != padding) {
++			req->keep = 0;
++			return 0;
+ 		}
+ 	} else if (hdr.type == FCGI_GET_VALUES) {
+ 		unsigned char *p = buf + sizeof(fcgi_header);
+--- a/sapi/cgi/fastcgi.c
++++ b/sapi/cgi/fastcgi.c
+@@ -999,6 +999,14 @@
+ 			}
+ 			len = (hdr.contentLengthB1 << 8) | hdr.contentLengthB0;
+ 			padding = hdr.paddingLength;
++		}
++		if (hdr.type != FCGI_PARAMS || len != 0) {
++			req->keep = 0;
++			return 0;
++		}
++		if (padding && safe_read(req, buf, padding) != padding) {
++			req->keep = 0;
++			return 0;
+ 		}
+ 	} else if (hdr.type == FCGI_GET_VALUES) {
+ 		unsigned char *p = buf + sizeof(fcgi_header);
+--- a/sapi/litespeed/lsapilib.c
++++ b/sapi/litespeed/lsapilib.c
+@@ -2369,14 +2369,17 @@
+     while( isspace( *pBind ) )
+         ++pBind;
+ 
+-    strncpy( achAddr, pBind, 256 );
++    if (strlen(pBind) >= sizeof(achAddr))
++        return -1;
++    memcpy(achAddr, pBind, strlen(pBind) + 1);
+ 
+     switch( *p )
+     {
+     case '/':
+         pAddr->sa_family = AF_UNIX;
+-        strncpy( ((struct sockaddr_un *)pAddr)->sun_path, p,
+-                sizeof(((struct sockaddr_un *)pAddr)->sun_path) );
++        if (strlen(p) >= sizeof(((struct sockaddr_un *)pAddr)->sun_path))
++            return -1;
++        strcpy(((struct sockaddr_un *)pAddr)->sun_path, p);
+         return 0;
+ 
+     case '[':
+@@ -2453,13 +2456,14 @@
+ 
+ int LSAPI_CreateListenSock( const char * pBind, int backlog )
+ {
+-    char serverAddr[128];
++    struct sockaddr_storage serverAddr;
+     int ret;
+     int fd = -1;
+-    ret = LSAPI_ParseSockAddr( pBind, (struct sockaddr *)serverAddr );
++    memset(&serverAddr, 0, sizeof(serverAddr));
++    ret = LSAPI_ParseSockAddr( pBind, (struct sockaddr *)&serverAddr );
+     if ( !ret )
+     {
+-        fd = LSAPI_CreateListenSock2( (struct sockaddr *)serverAddr, backlog );
++        fd = LSAPI_CreateListenSock2( (struct sockaddr *)&serverAddr, backlog );
+     }
+     return fd;
+ }
+--- a/sapi/fpm/fpm/fpm_php.c
++++ b/sapi/fpm/fpm/fpm_php.c
+@@ -287,7 +287,8 @@
+ 			/* ensure the key is a string */
+ 			if (zend_hash_get_current_key_ex(Z_ARRVAL_PP(data), &string_key, &string_len, &num_key, 0, NULL) == HASH_KEY_IS_STRING) {
+ 				/* compare to our key */
+-				if (!strncmp(string_key, key, string_len)) {
++				if (Z_TYPE_PP(tmp) == IS_STRING && string_len == strlen(key) + 1 &&
++						!memcmp(string_key, key, string_len)) {
+ 					return Z_STRVAL_PP(tmp);
+ 				}
+ 			}
+--- a/sapi/fpm/fpm/fpm_log.c
++++ b/sapi/fpm/fpm/fpm_log.c
+@@ -306,7 +306,9 @@
+ 								h = (sapi_header_struct*)zend_llist_get_next_ex(&sapi_headers->headers, &pos);
+ 								continue;
+ 							}
+-							if (!strstr(h->header, format)) {
++							if (h->header_len < format_len + 2 ||
++									strncasecmp(h->header, format, format_len) != 0 ||
++									h->header[format_len] != ':' || h->header[format_len + 1] != ' ') {
+ 								h = (sapi_header_struct*)zend_llist_get_next_ex(&sapi_headers->headers, &pos);
+ 								continue;
+ 							}
+--- a/main/streams/userspace.c
++++ b/main/streams/userspace.c
+@@ -658,7 +658,7 @@
+ 	didwrite = 0;
+ 	if (call_result == SUCCESS && retval != NULL) {
+ 		convert_to_long(retval);
+-		didwrite = Z_LVAL_P(retval);
++		didwrite = Z_LVAL_P(retval) < 0 ? 0 : (size_t)Z_LVAL_P(retval);
+ 	} else if (call_result == FAILURE) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "%s::" USERSTREAM_WRITE " is not implemented!",
+ 				us->wrapper->classname);
+--- a/sapi/cli/php_cli.c
++++ b/sapi/cli/php_cli.c
+@@ -260,7 +260,7 @@
+ 	if (cli_shell_callbacks.cli_shell_write) {
+ 		size_t shell_wrote;
+ 		shell_wrote = cli_shell_callbacks.cli_shell_write(str, str_length TSRMLS_CC);
+-		if (shell_wrote > -1) {
++		if (shell_wrote != (size_t)-1) {
+ 			return shell_wrote;
+ 		}
+ 	}

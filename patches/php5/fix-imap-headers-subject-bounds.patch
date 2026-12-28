@@ -1,0 +1,30 @@
+Description: Bound IMAP header subject formatting
+ Fetch the subject into a fixed-size temporary buffer before appending it to
+ the bounded header line, leaving space for the message-size suffix.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/imap/php_imap.c
++++ b/ext/imap/php_imap.c
+@@ -1682,8 +1682,18 @@
+ 			}
+ 			strlcat(tmp, "} ", sizeof(tmp));
+ 		}
+-		mail_fetchsubject(t = tmp + strlen(tmp), imap_le_struct->imap_stream, msgno, (long)25);
+-		snprintf(t += strlen(t), sizeof(tmp) - strlen(tmp), " (%ld chars)", cache->rfc822_size);
++		{
++			char subject[26];
++			size_t tmp_len;
++
++			subject[0] = '\0';
++			mail_fetchsubject(subject, imap_le_struct->imap_stream, msgno, (long)25);
++			strlcat(tmp, subject, sizeof(tmp));
++			tmp_len = strlen(tmp);
++			if (tmp_len < sizeof(tmp) - 1) {
++				snprintf(tmp + tmp_len, sizeof(tmp) - tmp_len, " (%ld chars)", cache->rfc822_size);
++			}
++		}
+ 		add_next_index_string(return_value, tmp, 1);
+ 	}
+ }

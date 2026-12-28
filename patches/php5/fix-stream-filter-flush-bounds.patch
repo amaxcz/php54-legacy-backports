@@ -1,0 +1,121 @@
+Description: Preserve stream buffer bounds while flushing filters
+ Run each filter in its chain, update the read buffer length after successful
+ growth, and release temporary buckets when a filter or allocation fails.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/main/streams/filter.c
++++ b/main/streams/filter.c
+@@ -333,7 +333,17 @@
+ {
+ 	php_stream_filter_prepend_ex(chain, filter TSRMLS_CC);
+ }
++
++static void php_stream_filter_free_brigade(php_stream_bucket_brigade *brigade TSRMLS_DC)
++{
++	php_stream_bucket *bucket;
+ 
++	while ((bucket = brigade->head)) {
++		php_stream_bucket_unlink(bucket TSRMLS_CC);
++		php_stream_bucket_delref(bucket TSRMLS_CC);
++	}
++}
++
+ PHPAPI int php_stream_filter_append_ex(php_stream_filter_chain *chain, php_stream_filter *filter TSRMLS_DC)
+ {
+ 	php_stream *stream = chain->stream;
+@@ -398,10 +408,23 @@
+ 					bucket = brig_outp->head;
+ 					/* Grow buffer to hold this bucket if need be.
+ 					   TODO: See warning in main/stream/streams.c::php_stream_fill_read_buffer */
+-					if (stream->readbuflen - stream->writepos < bucket->buflen) {
+-						stream->readbuflen += bucket->buflen;
+-						stream->readbuf = perealloc(stream->readbuf, stream->readbuflen, stream->is_persistent);
++					if (bucket->buflen > SIZE_MAX - stream->readbuflen) {
++						php_stream_filter_free_brigade(brig_inp TSRMLS_CC);
++						php_stream_filter_free_brigade(brig_outp TSRMLS_CC);
++						return FAILURE;
+ 					}
++					if (stream->writepos > stream->readbuflen ||
++						stream->readbuflen - stream->writepos < bucket->buflen) {
++						size_t newlen = stream->readbuflen + bucket->buflen;
++						unsigned char *newbuf = perealloc(stream->readbuf, newlen, stream->is_persistent);
++						if (!newbuf) {
++							php_stream_filter_free_brigade(brig_inp TSRMLS_CC);
++							php_stream_filter_free_brigade(brig_outp TSRMLS_CC);
++							return FAILURE;
++						}
++						stream->readbuf = newbuf;
++						stream->readbuflen = newlen;
++					}
+ 					memcpy(stream->readbuf + stream->writepos, bucket->buf, bucket->buflen);
+ 					stream->writepos += bucket->buflen;
+ 
+@@ -449,12 +472,16 @@
+ 	for(current = filter; current; current = current->next) {
+ 		php_stream_filter_status_t status;
+ 
+-		status = filter->fops->filter(stream, filter, inp, outp, NULL, flags TSRMLS_CC);
++		status = current->fops->filter(stream, current, inp, outp, NULL, flags TSRMLS_CC);
+ 		if (status == PSFS_FEED_ME) {
+ 			/* We've flushed the data far enough */
++			php_stream_filter_free_brigade(inp TSRMLS_CC);
++			php_stream_filter_free_brigade(outp TSRMLS_CC);
+ 			return SUCCESS;
+ 		}
+ 		if (status == PSFS_ERR_FATAL) {
++			php_stream_filter_free_brigade(inp TSRMLS_CC);
++			php_stream_filter_free_brigade(outp TSRMLS_CC);
+ 			return FAILURE;
+ 		}
+ 		/* Otherwise we have data available to PASS_ON
+@@ -472,11 +499,18 @@
+ 		Do something with it */
+ 
+ 	for(bucket = inp->head; bucket; bucket = bucket->next) {
++		if (bucket->buflen > SIZE_MAX - flushed_size) {
++			php_stream_filter_free_brigade(inp TSRMLS_CC);
++			php_stream_filter_free_brigade(outp TSRMLS_CC);
++			return FAILURE;
++		}
+ 		flushed_size += bucket->buflen;
+ 	}
+ 
+ 	if (flushed_size == 0) {
+ 		/* Unlikely, but possible */
++		php_stream_filter_free_brigade(inp TSRMLS_CC);
++		php_stream_filter_free_brigade(outp TSRMLS_CC);
+ 		return SUCCESS;
+ 	}
+ 
+@@ -488,9 +522,26 @@
+ 			stream->writepos -= stream->readpos;
+ 			stream->readpos = 0;
+ 		}
+-		if (flushed_size > (stream->readbuflen - stream->writepos)) {
+-			/* Grow the buffer */
+-			stream->readbuf = perealloc(stream->readbuf, stream->writepos + flushed_size + stream->chunk_size, stream->is_persistent);
++		if (stream->writepos > stream->readbuflen ||
++				flushed_size > stream->readbuflen - stream->writepos) {
++			size_t newlen;
++			unsigned char *newbuf;
++
++			if (flushed_size > SIZE_MAX - stream->writepos ||
++					stream->chunk_size > SIZE_MAX - (stream->writepos + flushed_size)) {
++				php_stream_filter_free_brigade(inp TSRMLS_CC);
++				php_stream_filter_free_brigade(outp TSRMLS_CC);
++				return FAILURE;
++			}
++			newlen = stream->writepos + flushed_size + stream->chunk_size;
++			newbuf = perealloc(stream->readbuf, newlen, stream->is_persistent);
++			if (!newbuf) {
++				php_stream_filter_free_brigade(inp TSRMLS_CC);
++				php_stream_filter_free_brigade(outp TSRMLS_CC);
++				return FAILURE;
++			}
++			stream->readbuf = newbuf;
++			stream->readbuflen = newlen;
+ 		}
+ 		while ((bucket = inp->head)) {
+ 			memcpy(stream->readbuf + stream->writepos, bucket->buf, bucket->buflen);

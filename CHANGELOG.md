@@ -4,9 +4,19 @@ This file records notable security, compatibility, build, and test changes in `p
 
 ## Unreleased
 
+### Build
+
+- Fixed Wheezy GCC signed-pointer warnings in stream buffer growth and initialized user-stream callback results across bailout paths.
+
 ### Security
 
+- Hardened malformed-input and error paths across Phar, GD, EXIF, MySQL clients, WDDX, SPL, SOAP, SQLite, PDO, OpenSSL, ZIP, and ISAPI; corrected signed length handling and callback cleanup.
+- Fixed extended-DES initialization, SysV semaphore error handling, Apache and Continuity startup failures, XML-RPC base64 allocation handling, and Caudium/thttpd SAPI thread context and worker retirement.
+- Fixed CGI path validation, FPM event and timer lifetimes, multipart part counting, stream filter and mmap bounds, IMAP header formatting, and LiteSpeed request boundaries. Hardened fragmented CLI-server parsing, callback bailout cleanup, CGI status line truncation, HTTP_PROXY lookup, and legacy SAPI edge cases.
 - Disabled PHP session upload progress and APCu RFC1867 upload progress in their callback paths. Their INI directives remain recognized for existing configurations, but setting them to `1` does not enable progress tracking. Ordinary multipart parsing and `$_FILES` uploads remain available.
+- Hardened APCu shared-memory resource handling, recursive binary dumps, reader-held cache entries, lock fallback, mmap cleanup, allocation arithmetic, and signal lifecycle. Invalid binary-load lengths and empty cache keys are rejected consistently.
+- Guarded igbinary object construction and reference cleanup, and corrected OPcache persistence of empty hash tables plus boolean results from constant jump optimization.
+- Fixed the cURL password callback result zval and made successful password callbacks return the complete copied password length.
 
 ### Documentation
 

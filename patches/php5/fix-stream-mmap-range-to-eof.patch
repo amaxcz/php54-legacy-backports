@@ -1,0 +1,51 @@
+Description: Bound stream mappings to the remaining file length
+ Clamp map ranges against the bytes remaining after the requested offset and
+ avoid creating an empty Windows file mapping.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/main/streams/plain_wrapper.c
++++ b/main/streams/plain_wrapper.c
+@@ -643,15 +643,11 @@
+ 
+ 					case PHP_STREAM_MMAP_MAP_RANGE:
+ 						do_fstat(data, 1);
+-						if (range->length == 0 && range->offset > 0 && range->offset < data->sb.st_size) {
+-							range->length = data->sb.st_size - range->offset;
+-						}
+-						if (range->length == 0 || range->length > data->sb.st_size) {
+-							range->length = data->sb.st_size;
+-						}
+-						if (range->offset >= data->sb.st_size) {
+-							range->offset = data->sb.st_size;
++						if (data->sb.st_size <= 0 || range->offset >= (size_t)data->sb.st_size) {
++							range->offset = data->sb.st_size > 0 ? (size_t)data->sb.st_size : 0;
+ 							range->length = 0;
++						} else if (range->length == 0 || range->length > (size_t)data->sb.st_size - range->offset) {
++							range->length = (size_t)data->sb.st_size - range->offset;
+ 						}
+ 						switch (range->mode) {
+ 							case PHP_STREAM_MAP_MODE_READONLY:
+@@ -738,15 +734,15 @@
+ 						}
+ 
+ 						size = GetFileSize(hfile, NULL);
+-						if (range->length == 0 && range->offset > 0 && range->offset < size) {
+-							range->length = size - range->offset;
+-						}
+-						if (range->length == 0 || range->length > size) {
+-							range->length = size;
+-						}
+ 						if (range->offset >= size) {
+ 							range->offset = size;
+ 							range->length = 0;
++							CloseHandle(data->file_mapping);
++							data->file_mapping = NULL;
++							return PHP_STREAM_OPTION_RETURN_ERR;
++						}
++						if (range->length == 0 || range->length > (size_t)size - range->offset) {
++							range->length = (size_t)size - range->offset;
+ 						}
+ 
+ 						/* figure out how big a chunk to map to be able to view the part that we need */

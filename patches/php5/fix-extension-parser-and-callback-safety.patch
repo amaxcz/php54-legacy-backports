@@ -1,0 +1,635 @@
+Description: Harden extension parsing and callback error paths
+ Validate untrusted packet and image dimensions before allocation or copying.
+ Check callback results before dereferencing them, initialize values consumed
+ on empty input, and release owned resources on failure paths. Correct the
+ MakerNote boundary check and the DB-Library conversion length handling.
+ .
+ These changes preserve existing APIs and configuration. Malformed input and
+ failed callbacks return through existing error paths instead of triggering
+ out-of-bounds access, invalid pointer use, or resource leaks.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/spl/spl_array.c
++++ b/ext/spl/spl_array.c
+@@ -1811,6 +1811,8 @@
+ 		if (!php_var_unserialize(&intern->array, &p, s + buf_len, &var_hash TSRMLS_CC)
+ 				|| (Z_TYPE_P(intern->array) != IS_ARRAY && Z_TYPE_P(intern->array) != IS_OBJECT)) {
+ 			zval_ptr_dtor(&intern->array);
++			ALLOC_INIT_ZVAL(intern->array);
++			array_init(intern->array);
+ 			goto outexcept;
+ 		}
+ 		var_push_dtor(&var_hash, &intern->array);
+--- a/ext/phar/tar.c
++++ b/ext/phar/tar.c
+@@ -347,6 +347,9 @@
+ 					spprintf(error, 4096, "phar error: tar-based phar \"%s\" has signature that is larger than 511 bytes, cannot process", fname);
+ 				}
+ bail:
++				if (last_was_longlink) {
++					pefree(entry.filename, myphar->is_persistent);
++				}
+ 				php_stream_close(fp);
+ 				phar_destroy_phar_data(myphar TSRMLS_CC);
+ 				return FAILURE;
+@@ -578,7 +581,18 @@
+ 			entry.link = estrndup(hdr->linkname, linkname_len);
+ 		}
+ 		phar_set_inode(&entry TSRMLS_CC);
+-		zend_hash_add(&myphar->manifest, entry.filename, entry.filename_len, (void*)&entry, sizeof(phar_entry_info), (void **) &newentry);
++		if (zend_hash_add(&myphar->manifest, entry.filename, entry.filename_len, (void*)&entry, sizeof(phar_entry_info), (void **) &newentry) == FAILURE) {
++			if (error) {
++				spprintf(error, 4096, "phar error: \"%s\" is a corrupted tar file (duplicate entry \"%s\")", fname, entry.filename);
++			}
++			pefree(entry.filename, entry.is_persistent);
++			if (entry.link) {
++				efree(entry.link);
++			}
++			php_stream_close(fp);
++			phar_destroy_phar_data(myphar TSRMLS_CC);
++			return FAILURE;
++		}
+ 
+ 		if (entry.is_persistent) {
+ 			++entry.manifest_pos;
+--- a/ext/gd/libgd/gd_gd2.c
++++ b/ext/gd/libgd/gd_gd2.c
+@@ -56,10 +56,11 @@
+ 	int i;
+ 	int ch;
+ 	char id[5];
+-	t_chunk_info *cidx;
++	t_chunk_info *cidx = NULL;
+ 	int sidx;
+ 	int nc;
+ 
++	*chunkIdx = NULL;
+ 	GD2_DBG(php_gd_error("Reading gd2 header info"));
+ 
+ 	for (i = 0; i < 4; i++) {
+@@ -136,22 +137,26 @@
+ 	GD2_DBG(php_gd_error("%d Chunks vertically", *ncy));
+ 
+ 	if (gd2_compressed(*fmt)) {
++		if (overflow2(*ncx, *ncy)) {
++			goto fail1;
++		}
+ 		nc = (*ncx) * (*ncy);
++		if (overflow2(sizeof(t_chunk_info), nc)) {
++			goto fail1;
++		}
+ 		GD2_DBG(php_gd_error("Reading %d chunk index entries", nc));
+ 		sidx = sizeof(t_chunk_info) * nc;
+-		if (sidx <= 0) {
++		cidx = gdCalloc(sidx, 1);
++		if (!cidx) {
+ 			goto fail1;
+ 		}
+-		cidx = gdCalloc(sidx, 1);
+ 		for (i = 0; i < nc; i++) {
+-			if (gdGetInt(&cidx[i].offset, in) != 1) {
++			if (gdGetInt(&cidx[i].offset, in) != 1 || gdGetInt(&cidx[i].size, in) != 1) {
+ 				goto fail1;
+ 			}
+-			if (gdGetInt(&cidx[i].size, in) != 1) {
+-				goto fail1;
+-			}
+ 		}
+ 		*chunkIdx = cidx;
++		cidx = NULL;
+ 	}
+ 
+ 	GD2_DBG(php_gd_error("gd2 header complete"));
+@@ -159,6 +164,9 @@
+ 	return 1;
+ 
+ fail1:
++	if (cidx) {
++		gdFree(cidx);
++	}
+ 	return 0;
+ }
+ 
+--- a/ext/sockets/sockets.c
++++ b/ext/sockets/sockets.c
+@@ -1800,6 +1800,10 @@
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "rsll", &arg1, &buf, &buf_len, &len, &flags) == FAILURE) {
+ 		return;
+ 	}
++	if (len < 0) {
++		php_error_docref(NULL TSRMLS_CC, E_WARNING, "Length cannot be negative");
++		RETURN_FALSE;
++	}
+ 
+ 	ZEND_FETCH_RESOURCE(php_sock, php_socket *, &arg1, -1, le_socket_name, le_socket);
+ 
+--- a/ext/exif/exif.c
++++ b/ext/exif/exif.c
+@@ -2833,6 +2833,9 @@
+ 
+ 	for (de=0;de<NumDirEntries;de++) {
+                 size_t offset = 2 + 12 * de;
++                if (data_len <= 0 || (size_t)data_len <= offset) {
++                        return FALSE;
++                }
+                 if (!exif_process_IFD_TAG(ImageInfo, dir_start + offset,
+                                                                   offset_base, data_len - offset, displacement, section_index, 0, maker_note->tag_table TSRMLS_CC)) {
+ 			return FALSE;
+--- a/ext/mysqli/mysqli.c
++++ b/ext/mysqli/mysqli.c
+@@ -1427,6 +1427,7 @@
+ 		return count;
+ 	}
+ 
++	retval = NULL;
+ 	ALLOC_CALLBACK_ARGS(callback_args, 1, argc);
+ 
+ 	/* set parameters: filepointer, buffer, buffer_len, errormsg */
+@@ -1445,13 +1446,16 @@
+ 						argc,
+ 						callback_args,
+ 						0,
+-						NULL TSRMLS_CC) == SUCCESS) {
+-
++						NULL TSRMLS_CC) == SUCCESS && retval) {
++
++		convert_to_long_ex(&retval);
+ 		rc = Z_LVAL_P(retval);
+ 		zval_ptr_dtor(&retval);
++		retval = NULL;
+ 
+ 		if (rc > 0) {
+-			if (rc >= 0 && rc != Z_STRLEN_P(*callback_args[1])) {
++			convert_to_string_ex(callback_args[1]);
++			if (rc != Z_STRLEN_P(*callback_args[1])) {
+ 				LOCAL_INFILE_ERROR_MSG(data->error_msg,
+ 							"Mismatch between the return value of the callback and the content "
+ 							"length of the buffer.");
+@@ -1464,9 +1468,13 @@
+ 				memcpy(buf, Z_STRVAL_P(*callback_args[1]), MIN(rc, Z_STRLEN_P(*callback_args[1])));
+ 			}
+ 		} else if (rc < 0) {
++			convert_to_string_ex(callback_args[3]);
+ 			LOCAL_INFILE_ERROR_MSG(data->error_msg, Z_STRVAL_P(*callback_args[3]));
+ 		}
+ 	} else {
++		if (retval) {
++			zval_ptr_dtor(&retval);
++		}
+ 		LOCAL_INFILE_ERROR_MSG(data->error_msg, "Can't execute load data local init callback function");
+ 		rc = -1;
+ 	}
+--- a/ext/mysqlnd/mysqlnd_wireprotocol.c
++++ b/ext/mysqlnd/mysqlnd_wireprotocol.c
+@@ -676,9 +676,17 @@
+ 	if (0xFE == packet->response_code) {
+ 		/* Authentication Switch Response */
+ 		if (packet->header.size > (size_t) (p - buf)) {
+-			packet->new_auth_protocol = mnd_pestrdup((char *)p, FALSE);
+-			packet->new_auth_protocol_len = strlen(packet->new_auth_protocol);
+-			p+= packet->new_auth_protocol_len + 1; /* +1 for the \0 */
++			zend_uchar *protocol_end;
++			size_t protocol_len = packet->header.size - (size_t) (p - buf);
++
++			protocol_end = memchr(p, '\0', protocol_len);
++			if (!protocol_end) {
++				php_error_docref(NULL TSRMLS_CC, E_WARNING, "Authentication plugin name is not terminated within the packet");
++				DBG_RETURN(FAIL);
++			}
++			packet->new_auth_protocol_len = protocol_end - p;
++			packet->new_auth_protocol = mnd_pestrndup((char *)p, packet->new_auth_protocol_len, FALSE);
++			p = protocol_end + 1;
+ 
+ 			packet->new_auth_protocol_data_len = packet->header.size - (size_t) (p - buf);
+ 			if (packet->new_auth_protocol_data_len) {
+--- a/ext/wddx/wddx.c
++++ b/ext/wddx/wddx.c
+@@ -922,7 +922,7 @@
+ 
+ 		ALLOC_ZVAL(ent.data);
+ 		INIT_PZVAL(ent.data);
+-		Z_TYPE_P(ent.data) = IS_LONG;
++		ZVAL_LONG(ent.data, 0);
+ 		wddx_stack_push((wddx_stack *)stack, &ent, sizeof(st_entry));
+ 	}
+ }
+@@ -1136,9 +1136,9 @@
+ 				if(!ent->data) {
+ 					break;
+ 				}
+-				if (!strcmp(s, "true")) {
++				if (len == sizeof("true") - 1 && !memcmp(s, "true", len)) {
+ 					Z_LVAL_P(ent->data) = 1;
+-				} else if (!strcmp(s, "false")) {
++				} else if (len == sizeof("false") - 1 && !memcmp(s, "false", len)) {
+ 					Z_LVAL_P(ent->data) = 0;
+ 				} else {
+ 					zval_ptr_dtor(&ent->data);
+--- a/ext/intl/msgformat/msgformat_helpers.cpp
++++ b/ext/intl/msgformat/msgformat_helpers.cpp
+@@ -132,7 +132,7 @@
+ 	resultStr.extract(*formatted, *formatted_len+1, *status);
+ }
+ 
+-#define cleanup_zvals() for(int j=i;j>=0;j--) { zval_ptr_dtor((*args)+i); }
++#define cleanup_zvals() do { for (int j = i; j >= 0; j--) { zval_ptr_dtor((*args) + j); } } while (0)
+ 
+ U_CFUNC void umsg_parse_helper(UMessageFormat *fmt, int *count, zval ***args, UChar *source, int source_len, UErrorCode *status)
+ {
+@@ -187,6 +187,9 @@
+ 			intl_convert_utf16_to_utf8(&stmp, &stmp_len, temp.getBuffer(), temp.length(), status);
+ 			if(U_FAILURE(*status)) {
+ 				cleanup_zvals();
++				efree(*args);
++				*args = NULL;
++				delete[] fargs;
+ 				return;
+ 			}
+ 			ZVAL_STRINGL((*args)[i], stmp, stmp_len, 0);
+@@ -196,7 +199,10 @@
+         case Formattable::kArray:
+             *status = U_ILLEGAL_ARGUMENT_ERROR;
+ 			cleanup_zvals();
+-            break;
++			efree(*args);
++			*args = NULL;
++			delete[] fargs;
++            return;
+         }
+     }
+ 	delete[] fargs;
+--- a/ext/sqlite3/sqlite3.c
++++ b/ext/sqlite3/sqlite3.c
+@@ -894,8 +894,14 @@
+  
+ 	collation->fci.fci.params = zargs;
+ 
+-	if ((ret = zend_call_function(&collation->fci.fci, &collation->fci.fcc TSRMLS_CC)) == FAILURE) {
++	if ((ret = zend_call_function(&collation->fci.fci, &collation->fci.fcc TSRMLS_CC)) == FAILURE || !retval) {
+ 		php_error_docref(NULL TSRMLS_CC, E_WARNING, "An error occurred while invoking the compare callback");
++		ret = 0;
++	} else if (Z_TYPE_P(retval) != IS_LONG) {
++		php_error_docref(NULL TSRMLS_CC, E_WARNING, "An error occurred while invoking the compare callback (invalid return type).  Collation behaviour is undefined.");
++		ret = 0;
++	} else {
++		ret = Z_LVAL_P(retval);
+ 	}
+ 
+ 	zval_ptr_dtor(zargs[0]);
+@@ -904,16 +910,9 @@
+ 	efree(zargs[1]);
+ 	efree(zargs);
+ 
+-	//retval ought to contain a ZVAL_LONG by now
+-	// (the result of a comparison, i.e. most likely -1, 0, or 1)
+-	//I suppose we could accept any scalar return type, though.
+-	if (Z_TYPE_P(retval) != IS_LONG){
+-		php_error_docref(NULL TSRMLS_CC, E_WARNING, "An error occurred while invoking the compare callback (invalid return type).  Collation behaviour is undefined.");
+-	}else{
+-		ret = Z_LVAL_P(retval);
+-	}
+-
+-	zval_ptr_dtor(&retval);
++	if (retval) {
++		zval_ptr_dtor(&retval);
++	}
+ 
+ 	return ret;
+ }
+--- a/ext/tidy/tidy.c
++++ b/ext/tidy/tidy.c
+@@ -806,7 +806,11 @@
+ 			tidyBufInit(&buf);
+ 			if (obj->ptdoc) {
+ 				tidyNodeGetText(obj->ptdoc->doc, obj->node, &buf);
+-				ZVAL_STRINGL(out, (char *) buf.bp, buf.size-1, 1);
++				if (buf.bp && buf.size > 0) {
++					ZVAL_STRINGL(out, (char *) buf.bp, buf.size - 1, 1);
++				} else {
++					ZVAL_EMPTY_STRING(out);
++				}
+ 			} else {
+ 				ZVAL_EMPTY_STRING(out);
+ 			}
+@@ -1251,8 +1255,8 @@
+ {
+ 	TIDY_FETCH_OBJECT;
+ 
+-	if (obj->ptdoc->errbuf && obj->ptdoc->errbuf->bp) {
+-		RETURN_STRINGL((char*)obj->ptdoc->errbuf->bp, obj->ptdoc->errbuf->size-1, 1);
++	if (obj->ptdoc->errbuf && obj->ptdoc->errbuf->bp && obj->ptdoc->errbuf->size > 0) {
++		RETURN_STRINGL((char*)obj->ptdoc->errbuf->bp, obj->ptdoc->errbuf->size - 1, 1);
+ 	} else {
+ 		RETURN_FALSE;
+ 	}
+--- a/ext/pdo/pdo_sql_parser.c
++++ b/ext/pdo/pdo_sql_parser.c
+@@ -594,6 +594,7 @@
+ 								/* bork */
+ 								ret = -1;
+ 								strncpy(stmt->error_code, stmt->dbh->error_code, 6);
++								zval_dtor(&tmp_param);
+ 								goto clean_up;
+ 							}
+ 							plc->freeq = 1;
+--- a/ext/ftp/php_ftp.c
++++ b/ext/ftp/php_ftp.c
+@@ -1123,7 +1123,7 @@
+ 	ftpbuf_t	*ftp;
+ 	ftptype_t	xtype;
+ 	char		*remote, *local;
+-	long		remote_len, local_len;
++	int			remote_len, local_len;
+ 	long		mode, startpos=0;
+ 	php_stream 	*instream;
+ 
+--- a/ext/openssl/openssl.c
++++ b/ext/openssl/openssl.c
+@@ -582,7 +582,7 @@
+ 	}
+ 
+ 	for (i = 0; i < X509_NAME_entry_count(name); i++) {
+-		unsigned char *to_add;
++		unsigned char *to_add = NULL;
+ 		int to_add_len = 0;
+ 
+ 
+@@ -619,6 +619,9 @@
+ 			} else {
+ 				add_assoc_stringl(subitem, sname, (char *)to_add, to_add_len, 1);
+ 			}
++		}
++		if (ASN1_STRING_type(str) != V_ASN1_UTF8STRING && to_add) {
++			OPENSSL_free(to_add);
+ 		}
+ 	}
+ 	if (key != NULL) {
+--- a/ext/zip/zip_stream.c
++++ b/ext/zip/zip_stream.c
+@@ -145,6 +145,7 @@
+ 	if (za) {
+ 		memset(ssb, 0, sizeof(php_stream_statbuf));
+ 		if (zip_stat(za, fragment, ZIP_FL_NOCASE, &sb) != 0) {
++			zip_close(za);
+ 			efree(file_basename);
+ 			return -1;
+ 		}
+--- a/sapi/isapi/php5isapi.c
++++ b/sapi/isapi/php5isapi.c
+@@ -492,12 +492,15 @@
+ 	DWORD variable_len = ISAPI_SERVER_VAR_BUF_SIZE;
+ 	DWORD scriptname_len = ISAPI_SERVER_VAR_BUF_SIZE;
+ 	DWORD pathinfo_len = 0;
++	size_t mapped_path_len;
+ 	HSE_URL_MAPEX_INFO humi;
+ 
+ 	/* Get SCRIPT_NAME, we use this to work out which bit of the URL
+ 	 * belongs in PHP's version of PATH_INFO.  SCRIPT_NAME also becomes PHP_SELF.
+ 	 */
+-	lpECB->GetServerVariable(lpECB->ConnID, "SCRIPT_NAME", static_variable_buf, &scriptname_len);
++	if (!lpECB->GetServerVariable(lpECB->ConnID, "SCRIPT_NAME", static_variable_buf, &scriptname_len) || scriptname_len == 0) {
++		scriptname_len = 0;
++	}
+ 	php_register_variable("SCRIPT_FILENAME", SG(request_info).path_translated, track_vars_array TSRMLS_CC);
+ 
+ 	/* Adjust IIS' version of PATH_INFO, set PHP_SELF,
+@@ -508,9 +511,18 @@
+ 
+ 		/* Chop off filename to get just the 'real' PATH_INFO' */
+ 		php_register_variable( "ORIG_PATH_INFO", static_variable_buf, track_vars_array TSRMLS_CC );
+-		pathinfo_len = variable_len - scriptname_len;
+-		strncpy(path_info_buf, static_variable_buf + scriptname_len - 1, sizeof(path_info_buf)-1);
+-		php_register_variable( "PATH_INFO", path_info_buf, track_vars_array TSRMLS_CC );
++		if (scriptname_len > 0 && scriptname_len <= variable_len) {
++			pathinfo_len = variable_len - scriptname_len;
++			if (pathinfo_len >= sizeof(path_info_buf)) {
++				pathinfo_len = sizeof(path_info_buf) - 1;
++			}
++			memcpy(path_info_buf, static_variable_buf + scriptname_len - 1, pathinfo_len);
++			path_info_buf[pathinfo_len] = '\0';
++			php_register_variable("PATH_INFO", path_info_buf, track_vars_array TSRMLS_CC);
++		} else {
++			pathinfo_len = 0;
++			path_info_buf[0] = '\0';
++		}
+ 		/* append query string to give url... extra byte for '?' */
+ 		if ( strlen(lpECB->lpszQueryString) + variable_len + 1 < ISAPI_SERVER_VAR_BUF_SIZE ) {
+ 			/* append query string only if it is present... */
+@@ -525,10 +537,11 @@
+ 		if ( lpECB->GetServerVariable(lpECB->ConnID, "PATH_TRANSLATED", static_variable_buf, &variable_len) && static_variable_buf[0] ) {
+ 			php_register_variable( "ORIG_PATH_TRANSLATED", static_variable_buf, track_vars_array TSRMLS_CC );
+ 		}
+-		if (lpECB->ServerSupportFunction(lpECB->ConnID, HSE_REQ_MAP_URL_TO_PATH_EX, path_info_buf, &pathinfo_len, (LPDWORD) &humi)) {
++		if (pathinfo_len && lpECB->ServerSupportFunction(lpECB->ConnID, HSE_REQ_MAP_URL_TO_PATH_EX, path_info_buf, &pathinfo_len, (LPDWORD) &humi)) {
+ 			/* Remove trailing \  */
+-			if (humi.lpszPath[variable_len-2] == '\\') {
+-				humi.lpszPath[variable_len-2] = 0;
++			mapped_path_len = strlen(humi.lpszPath);
++			if (mapped_path_len > 0 && humi.lpszPath[mapped_path_len - 1] == '\\') {
++				humi.lpszPath[mapped_path_len - 1] = 0;
+ 			}
+ 			php_register_variable("PATH_TRANSLATED", humi.lpszPath, track_vars_array TSRMLS_CC);
+ 		}
+@@ -539,8 +552,9 @@
+ 	variable_len = 2;
+ 	if (lpECB->ServerSupportFunction(lpECB->ConnID, HSE_REQ_MAP_URL_TO_PATH_EX, static_variable_buf, &variable_len, (LPDWORD) &humi)) {
+ 		/* Remove trailing \  */
+-		if (humi.lpszPath[variable_len-2] == '\\') {
+-			humi.lpszPath[variable_len-2] = 0;
++		mapped_path_len = strlen(humi.lpszPath);
++		if (mapped_path_len > 0 && humi.lpszPath[mapped_path_len - 1] == '\\') {
++			humi.lpszPath[mapped_path_len - 1] = 0;
+ 		}
+ 		php_register_variable("DOCUMENT_ROOT", humi.lpszPath, track_vars_array TSRMLS_CC);
+ 	}
+--- a/ext/gd/libgd/gd_webp.c
++++ b/ext/gd/libgd/gd_webp.c
+@@ -2,6 +2,7 @@
+ #include <math.h>
+ #include <string.h>
+ #include <stdlib.h>
++#include <limits.h>
+ #include "gd.h"
+ 
+ 
+@@ -52,9 +53,15 @@
+ 	}
+ 	im = gdImageCreateTrueColor(width, height);
+ 	if (!im) {
++		free(Y);
++		free(U);
++		free(V);
+ 		return NULL;
+ 	}
+ 	gd_YUV420toRGBA(Y, U, V, im);
++	free(Y);
++	free(U);
++	free(V);
+ 	return im;
+ }
+ 
+@@ -66,21 +73,33 @@
+ 	unsigned char   *Y = NULL;
+ 	unsigned char   *U = NULL;
+ 	unsigned char   *V = NULL;
+-	size_t size = 0, n;
++	size_t size = 0;
++	int n;
+ 	gdImagePtr im;
+ 
+-	do {
+-		n = gdGetBuf(dummy, 1024, infile);
++	while ((n = gdGetBuf(dummy, sizeof(dummy), infile)) > 0) {
++		if (size > INT_MAX - n) {
++			php_gd_error("WebP decode: input is too large");
++			return NULL;
++		}
+ 		size += n;
+-	} while (n != EOF);
++	}
++	if (n < 0 || size == 0 || !gdSeek(infile, 0)) {
++		php_gd_error("WebP decode: unable to read input data");
++		return NULL;
++	}
+ 
+ 	filedata = gdMalloc(size);
+-	if  (!filedata) {
++	if (!filedata) {
+ 		php_gd_error("WebP decode: alloc failed");
+ 		return NULL;
+ 	}
+-	gdGetBuf(filedata, size, infile);
+-	ret = WebPDecode(filedata, size, &Y, &U, &V, &width, &height);
++	if (gdGetBuf(filedata, (int) size, infile) != (int) size) {
++		gdFree(filedata);
++		php_gd_error("WebP decode: unable to read input data");
++		return NULL;
++	}
++	ret = WebPDecode(filedata, (int) size, &Y, &U, &V, &width, &height);
+ 	gdFree(filedata);
+ 	if (ret != webp_success) {
+ 		if (Y) free(Y);
+@@ -90,7 +109,16 @@
+ 		return NULL;
+ 	}
+ 	im = gdImageCreateTrueColor(width, height);
++	if (!im) {
++		free(Y);
++		free(U);
++		free(V);
++		return NULL;
++	}
+ 	gd_YUV420toRGBA(Y, U, V, im);
++	free(Y);
++	free(U);
++	free(V);
+ 	return im;
+ }
+ 
+--- a/ext/pdo_dblib/dblib_stmt.c
++++ b/ext/pdo_dblib/dblib_stmt.c
+@@ -217,7 +217,7 @@
+ 	pdo_dblib_stmt *S = (pdo_dblib_stmt*)stmt->driver_data;
+ 	pdo_dblib_db_handle *H = S->H;
+ 	
+-	int coltype;
++	int coltype, converted_len;
+ 	unsigned int tmp_len;
+ 	char *tmp_ptr = NULL;
+ 	
+@@ -253,11 +253,20 @@
+ 			break;
+ 		}
+ 		case SQLUNIQUE: {
+-			*len = 36+1;
+-			tmp_ptr = emalloc(*len + 1);
+-
+-			/* uniqueidentifier is a 16-byte binary number, convert to 32 char hex string */
+-			*len = dbconvert(NULL, SQLUNIQUE, (BYTE *)*ptr, *len, SQLCHAR, (BYTE *)tmp_ptr, *len);
++			unsigned long input_len = *len;
++			unsigned long output_len = 36 + 1;
++			tmp_ptr = emalloc(output_len + 1);
++
++			/* uniqueidentifier is a 16-byte binary number, convert to a character string */
++			converted_len = dbconvert(NULL, SQLUNIQUE, (BYTE *)*ptr, input_len, SQLCHAR, (BYTE *)tmp_ptr, output_len);
++			if (converted_len < 0) {
++				efree(tmp_ptr);
++				*ptr = NULL;
++				*len = 0;
++				*caller_frees = 0;
++				return 1;
++			}
++			*len = converted_len;
+ 			php_strtoupper(tmp_ptr, *len);
+ 			*ptr = tmp_ptr;
+ 			break;
+--- a/ext/spl/spl_directory.c
++++ b/ext/spl/spl_directory.c
+@@ -2102,7 +2102,7 @@
+ 	zend_fcall_info fci;
+ 	zend_fcall_info_cache fcic;
+ 	zval z_fname;
+-	zval * zresource_ptr = &intern->u.file.zresource, *retval;
++	zval * zresource_ptr = &intern->u.file.zresource, *retval = NULL;
+ 	int result;
+ 	int num_args = pass_num_args + (arg2 ? 2 : 1);
+ 
+@@ -2136,7 +2136,7 @@
+ 
+ 	result = zend_call_function(&fci, &fcic TSRMLS_CC);
+ 
+-	if (result == FAILURE) {
++	if (result == FAILURE || !retval) {
+ 		RETVAL_FALSE;
+ 	} else {
+ 		ZVAL_ZVAL(return_value, retval, 1, 1);
+--- a/ext/soap/soap.c
++++ b/ext/soap/soap.c
+@@ -900,8 +900,8 @@
+ PHP_METHOD(SoapFault, __toString)
+ {
+ 	zval *faultcode, *faultstring, *file, *line, *trace;
+-	char *str;
+-	int len;
++	char *str, *trace_str = "#0 {main}\n";
++	int len, trace_len = sizeof("#0 {main}\n") - 1;
+ 	zend_fcall_info fci;
+ 	zval fname;
+ 
+@@ -926,19 +926,27 @@
+ 	fci.params = NULL;
+ 	fci.no_separation = 1;
+ 
+-	zend_call_function(&fci, NULL TSRMLS_CC);
++	trace = NULL;
++	if (zend_call_function(&fci, NULL TSRMLS_CC) == SUCCESS && trace) {
++		convert_to_string(trace);
++		trace_str = Z_STRVAL_P(trace);
++		trace_len = Z_STRLEN_P(trace);
++	} else if (trace) {
++		zval_ptr_dtor(&trace);
++		trace = NULL;
++	}
+ 
+ 	convert_to_string(faultcode);
+ 	convert_to_string(faultstring);
+ 	convert_to_string(file);
+ 	convert_to_long(line);
+-	convert_to_string(trace);
+-
+-	len = spprintf(&str, 0, "SoapFault exception: [%s] %s in %s:%ld\nStack trace:\n%s",
++	len = spprintf(&str, 0, "SoapFault exception: [%s] %s in %s:%ld\nStack trace:\n%.*s",
+ 	               Z_STRVAL_P(faultcode), Z_STRVAL_P(faultstring), Z_STRVAL_P(file), Z_LVAL_P(line),
+-	               Z_STRLEN_P(trace) ? Z_STRVAL_P(trace) : "#0 {main}\n");
+-
+-	zval_ptr_dtor(&trace);
++	               trace_len, trace_str);
++
++	if (trace) {
++		zval_ptr_dtor(&trace);
++	}
+ 
+ 	RETURN_STRINGL(str, len, 0);
+ }

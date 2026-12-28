@@ -11,3 +11,4 @@
 11-fix-test-030-expect.patch
 12-fix-serialize-resize-overflow.patch
 13-harden-incomplete-class-name-handling.patch
+14-guard-object-instantiation-and-reference-cleanup.patch

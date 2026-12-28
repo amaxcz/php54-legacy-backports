@@ -1,0 +1,982 @@
+Description: Fix verified request and callback boundary defects
+ Preserve fragmented CLI-server request data, terminate truncated CGI status
+ lines, and restore state after callback bailouts. Fix confirmed cleanup and
+ bounds errors in Apache2filter, FPM, streams, TSRM, and legacy extensions.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/com_dotnet/com_saproxy.c
++++ b/ext/com_dotnet/com_saproxy.c
+@@ -56,6 +56,7 @@
+ 	LONG key;
+ 	LONG imin, imax;
+ 	LONG *indices;
++	zval *current;
+ } php_com_saproxy_iter;
+ 
+ #define SA_FETCH(zv)			(php_com_saproxy*)zend_object_store_get_object(zv TSRMLS_CC)
+@@ -473,6 +474,9 @@
+ {
+ 	php_com_saproxy_iter *I = (php_com_saproxy_iter*)iter->data;
+ 
++	if (I->current) {
++		zval_ptr_dtor(&I->current);
++	}
+ 	zval_ptr_dtor(&I->proxy_obj);
+ 
+ 	efree(I->indices);
+@@ -491,7 +495,7 @@
+ 	php_com_saproxy_iter *I = (php_com_saproxy_iter*)iter->data;
+ 	VARIANT v;
+ 	VARTYPE vt;
+-	zval *return_value, **ptr_ptr;
++	zval *return_value;
+ 	SAFEARRAY *sa;
+ 
+ 	I->indices[I->proxy->dimensions-1] = I->key;
+@@ -510,13 +514,14 @@
+ 		SafeArrayGetElement(sa, I->indices, &v.lVal);
+ 	}
+ 
++	if (I->current) {
++		zval_ptr_dtor(&I->current);
++	}
+ 	MAKE_STD_ZVAL(return_value);
+-	php_com_wrap_variant(return_value, &v, I->proxy->obj->code_page TSRMLS_CC);
++	I->current = return_value;
++	php_com_wrap_variant(I->current, &v, I->proxy->obj->code_page TSRMLS_CC);
+ 	VariantClear(&v);
+-
+-	ptr_ptr = emalloc(sizeof(*ptr_ptr));
+-	*ptr_ptr = return_value;
+-	*data = ptr_ptr;
++	*data = &I->current;
+ }
+ 
+ static int saproxy_iter_get_key(zend_object_iterator *iter, char **str_key, uint *str_key_len,
+@@ -535,6 +540,9 @@
+ {
+ 	php_com_saproxy_iter *I = (php_com_saproxy_iter*)iter->data;
+ 
++	if (I->current) {
++		zval_ptr_dtor(&I->current);
++	}
+ 	if (++I->key > I->imax) {
+ 		I->key = -1;
+ 		return FAILURE;
+
+--- a/ext/date/php_date.c
++++ b/ext/date/php_date.c
+@@ -29,6 +29,7 @@
+ #include "php_date.h"
+ #include "zend_interfaces.h"
+ #include "lib/timelib.h"
++#include <limits.h>
+ #include <time.h>
+ 
+ #ifdef PHP_WIN32
+@@ -2599,10 +2600,22 @@
+ 				switch (Z_LVAL_PP(z_timezone_type)) {
+ 					case TIMELIB_ZONETYPE_OFFSET:
+ 					case TIMELIB_ZONETYPE_ABBR: {
+-						char *tmp = emalloc(Z_STRLEN_PP(z_date) + Z_STRLEN_PP(z_timezone) + 2);
+-						int ret;
+-						snprintf(tmp, Z_STRLEN_PP(z_date) + Z_STRLEN_PP(z_timezone) + 2, "%s %s", Z_STRVAL_PP(z_date), Z_STRVAL_PP(z_timezone));
+-						ret = php_date_initialize(*dateobj, tmp, Z_STRLEN_PP(z_date) + Z_STRLEN_PP(z_timezone) + 1, NULL, NULL, 0 TSRMLS_CC);
++					size_t date_len = (size_t) Z_STRLEN_PP(z_date);
++					size_t timezone_len = (size_t) Z_STRLEN_PP(z_timezone);
++					size_t tmp_size;
++					char *tmp;
++						int ret, tmp_len;
++					if (timezone_len > (size_t) INT_MAX - 1 || date_len > (size_t) INT_MAX - timezone_len - 1) {
++						return 0;
++					}
++					tmp_size = date_len + timezone_len + 2;
++					tmp = emalloc(tmp_size);
++					tmp_len = snprintf(tmp, tmp_size, "%s %s", Z_STRVAL_PP(z_date), Z_STRVAL_PP(z_timezone));
++						if (tmp_len < 0) {
++							efree(tmp);
++							return 0;
++						}
++						ret = php_date_initialize(*dateobj, tmp, tmp_len, NULL, NULL, 0 TSRMLS_CC);
+ 						efree(tmp);
+ 						return 1 == ret;
+ 					}
+
+--- a/ext/intl/grapheme/grapheme_string.c
++++ b/ext/intl/grapheme/grapheme_string.c
+@@ -886,13 +886,14 @@
+ 		}
+ 	}
+ 
++	start = (int32_t)(pstr - str);
+ 	str_len -= (pstr - str);
+ 
+ 	/* if the string is all ASCII up to size+1 - or str_len whichever is first - then we are done.
+ 		(size + 1 because the size-th character might be the beginning of a grapheme cluster)
+ 	 */
+ 
+-	if ( -1 != grapheme_ascii_check(pstr, size + 1 < str_len ? size + 1 : str_len ) ) {
++	if ( -1 != grapheme_ascii_check(pstr, size < str_len - 1 ? size + 1 : str_len ) ) {
+         long nsize = ( size < str_len ? size : str_len );
+ 		if ( NULL != next ) {
+ 			ZVAL_LONG(next, start+nsize);
+@@ -922,8 +923,21 @@
+ 	bi = NULL;
+ 	status = U_ZERO_ERROR;
+ 	bi = grapheme_get_break_iterator(u_break_iterator_buffer, &status TSRMLS_CC );
++	if (U_FAILURE(status) || !bi) {
++		if (ustr) {
++			efree(ustr);
++		}
++		RETURN_FALSE;
++	}
+ 
+ 	ubrk_setText(bi, ustr, ustr_len, &status);
++	if (U_FAILURE(status)) {
++		if (ustr) {
++			efree(ustr);
++		}
++		ubrk_close(bi);
++		RETURN_FALSE;
++	}
+ 
+ 	/* if the caller put us in the middle of a grapheme, we can't detect it in all cases since we
+ 		can't back up. So, we will not do anything. */
+
+--- a/ext/pcntl/pcntl.c
++++ b/ext/pcntl/pcntl.c
+@@ -1253,18 +1253,38 @@
+ 	/* Allocate */
+ 
+ 	while (queue) {
+-		if (zend_hash_index_find(&PCNTL_G(php_signal_table), queue->signo, (void **) &handle)==SUCCESS) {
+-			MAKE_STD_ZVAL(retval);
+-			MAKE_STD_ZVAL(param);
+-			ZVAL_NULL(retval);
+-			ZVAL_LONG(param, queue->signo);
+-
+-			/* Call php signal handler - Note that we do not report errors, and we ignore the return value */
+-			/* FIXME: this is probably broken when multiple signals are handled in this while loop (retval) */
+-			call_user_function(EG(function_table), NULL, *handle, retval, 1, &param TSRMLS_CC);
+-			zval_ptr_dtor(&param);
+-			zval_ptr_dtor(&retval);
+-		}
++		param = NULL;
++		retval = NULL;
++		zend_try {
++			if (zend_hash_index_find(&PCNTL_G(php_signal_table), queue->signo, (void **) &handle)==SUCCESS) {
++				MAKE_STD_ZVAL(retval);
++				MAKE_STD_ZVAL(param);
++				ZVAL_NULL(retval);
++				ZVAL_LONG(param, queue->signo);
++
++				/* Call php signal handler - Note that we do not report errors, and we ignore the return value */
++				/* FIXME: this is probably broken when multiple signals are handled in this while loop (retval) */
++				call_user_function(EG(function_table), NULL, *handle, retval, 1, &param TSRMLS_CC);
++				zval_ptr_dtor(&param);
++				zval_ptr_dtor(&retval);
++			}
++		} zend_catch {
++			if (param) {
++				zval_ptr_dtor(&param);
++			}
++			if (retval) {
++				zval_ptr_dtor(&retval);
++			}
++			while (queue) {
++				next = queue->next;
++				queue->next = PCNTL_G(spares);
++				PCNTL_G(spares) = queue;
++				queue = next;
++			}
++			PCNTL_G(processing_signal_queue) = 0;
++			sigprocmask(SIG_SETMASK, &old_mask, NULL);
++			zend_bailout();
++		} zend_end_try();
+ 
+ 		next = queue->next;
+ 		queue->next = PCNTL_G(spares);
+
+--- a/ext/standard/basic_functions.c
++++ b/ext/standard/basic_functions.c
+@@ -3969,6 +3969,10 @@
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s|b", &str, &str_len, &local_only) == FAILURE) {
+ 		RETURN_FALSE;
+ 	}
++	if (!local_only && str_len == sizeof("HTTP_PROXY") - 1 &&
++		strncasecmp(str, "HTTP_PROXY", sizeof("HTTP_PROXY") - 1) == 0) {
++		RETURN_FALSE;
++	}
+ 
+ 	if (!local_only) {
+ 		/* SAPI method returns an emalloc()'d string */
+
+--- a/ext/sybase_ct/php_sybase_ct.c
++++ b/ext/sybase_ct/php_sybase_ct.c
+@@ -675,6 +675,7 @@
+ 					}
+ 				}
+ 			}
++			cs_loc_drop(SybCtG(context), tmp_locale);
+ 		}
+ 	}
+ 	
+
+--- a/main/output.c
++++ b/main/output.c
+@@ -284,7 +284,13 @@
+ 		php_output_handler_op(OG(active), &context);
+ 		if (context.out.data && context.out.used) {
+ 			zend_stack_del_top(&OG(handlers));
+-			php_output_write(context.out.data, context.out.used TSRMLS_CC);
++			zend_try {
++				php_output_write(context.out.data, context.out.used TSRMLS_CC);
++			} zend_catch {
++				zend_stack_push(&OG(handlers), &OG(active), sizeof(php_output_handler *));
++				php_output_context_dtor(&context);
++				zend_bailout();
++			} zend_end_try();
+ 			zend_stack_push(&OG(handlers), &OG(active), sizeof(php_output_handler *));
+ 		}
+ 		php_output_context_dtor(&context);
+
+--- a/main/php_variables.c
++++ b/main/php_variables.c
+@@ -391,7 +391,7 @@
+ 
+ 		if (arg == PARSE_COOKIE) {
+ 			/* Remove leading spaces from cookie names, needed for multi-cookie header where ; can be followed by a space */
+-			while (isspace(*var)) {
++			while (isspace((unsigned char)*var)) {
+ 				var++;
+ 			}
+ 			if (var == val || *var == '\0') {
+
+--- a/main/rfc1867.c
++++ b/main/rfc1867.c
+@@ -552,7 +552,7 @@
+ 
+ static char *php_ap_getword_conf(const zend_encoding *encoding, char *str TSRMLS_DC)
+ {
+-	while (*str && isspace(*str)) {
++	while (*str && isspace((unsigned char)*str)) {
+ 		++str;
+ 	}
+ 
+@@ -568,7 +568,7 @@
+ 	} else {
+ 		char *strend = str;
+ 
+-		while (*strend && !isspace(*strend)) {
++		while (*strend && !isspace((unsigned char)*strend)) {
+ 			++strend;
+ 		}
+ 		return substring_conf(str, (size_t)(strend - str), 0);
+@@ -848,7 +848,7 @@
+ 			char *pair = NULL;
+ 			int end = 0;
+ 
+-			while (isspace(*cd)) {
++			while (isspace((unsigned char)*cd)) {
+ 				++cd;
+ 			}
+ 
+@@ -856,7 +856,7 @@
+ 			{
+ 				char *key = NULL, *word = pair;
+ 
+-				while (isspace(*cd)) {
++				while (isspace((unsigned char)*cd)) {
+ 					++cd;
+ 				}
+ 
+
+--- a/main/streams/cast.c
++++ b/main/streams/cast.c
+@@ -79,7 +79,10 @@
+ {
+ 	TSRMLS_FETCH();
+ 
+-	return (PHP_FPOS_T)php_stream_seek((php_stream *)cookie, position, whence);
++	if (php_stream_seek((php_stream *)cookie, position, whence) < 0) {
++		return (PHP_FPOS_T)-1;
++	}
++	return (PHP_FPOS_T)php_stream_tell((php_stream *)cookie);
+ }
+ 
+ static int stream_cookie_closer(void *cookie)
+@@ -289,6 +292,8 @@
+ 
+ 					if (retcast == SUCCESS) {
+ 						rewind(*(FILE**)ret);
++					} else {
++						php_stream_close(newstream);
+ 					}
+ 
+ 					/* do some specialized cleanup */
+@@ -367,6 +372,7 @@
+ 		php_stream_close(stream);
+ 		if (opened_path && *opened_path) {
+ 			efree(*opened_path);
++			*opened_path = NULL;
+ 		}
+ 		return NULL;
+ 	}
+
+--- a/sapi/aolserver/aolserver.c
++++ b/sapi/aolserver/aolserver.c
+@@ -94,8 +94,12 @@
+ 	while (str_length > 0) {
+ 		n = Ns_ConnWrite(NSG(conn), (void *) str, str_length);
+ 
+-		if (n == -1)
+-			php_handle_aborted_connection();
++		if (n <= 0) {
++			if (n < 0) {
++				php_handle_aborted_connection();
++			}
++			break;
++		}
+ 
+ 		str += n;
+ 		sent += n;
+
+--- a/sapi/apache2handler/sapi_apache2.c
++++ b/sapi/apache2handler/sapi_apache2.c
+@@ -892,7 +892,10 @@
+ 			const char *handler = deferred->handler;
+ 			int status;
+ 
+-			ap_remove_output_filter(ctx->deferred_filter);
++			if (ctx->deferred_filter) {
++				ctx->deferred_filter->ctx = NULL;
++				ap_remove_output_filter(ctx->deferred_filter);
++			}
+ 			deferred->connection->keepalive = ctx->deferred_keepalive;
+ 			for (prev = deferred; prev; prev = prev->prev) {
+ 				prev->eos_sent = 0;
+@@ -911,6 +914,9 @@
+ 			} else {
+ 				ap_die(status == DECLINED ? HTTP_INTERNAL_SERVER_ERROR : status, deferred);
+ 			}
++			for (prev = deferred; prev; prev = prev->prev) {
++				prev->eos_sent = 1;
++			}
+ 			return DONE;
+ 		}
+ 		if (ctx->request_error) {
+
+--- a/sapi/apache2filter/php_apache.h
++++ b/sapi/apache2filter/php_apache.h
+@@ -44,6 +44,7 @@
+ 	struct stat finfo;
+ 	/* Buffer for request body filter */
+ 	char *post_data;
++	int post_data_cleanup_registered;
+ 	/* Whether or not we've processed PHP in the output filters yet. */
+ 	int request_processed;
+ } php_struct;
+
+--- a/sapi/apache2filter/sapi_apache2.c
++++ b/sapi/apache2filter/sapi_apache2.c
+@@ -169,9 +169,11 @@
+ 	if (n > 0) {
+ 		memcpy(buf, ctx->post_data + ctx->post_idx, n);
+ 		ctx->post_idx += n;
+-	} else {
++	} else if (to_read <= 0) {
+ 		if (ctx->post_data) free(ctx->post_data);
+ 		ctx->post_data = NULL;
++		ctx->post_len = 0;
++		ctx->post_idx = 0;
+ 	}
+ 
+ 	return n;
+@@ -392,10 +394,14 @@
+ 	if (ctx == NULL) {
+ 		ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, f->r,
+ 					 "php failed to get server context");
+-		return HTTP_INTERNAL_SERVER_ERROR;
+-	}
+-
+-	apr_pool_cleanup_register(f->r->pool, ctx, php_apache_post_data_cleanup, apr_pool_cleanup_null);
++		f->r->status = HTTP_INTERNAL_SERVER_ERROR;
++		return APR_EGENERAL;
++	}
++
++	if (!ctx->post_data_cleanup_registered) {
++		apr_pool_cleanup_register(f->r->pool, ctx, php_apache_post_data_cleanup, apr_pool_cleanup_null);
++		ctx->post_data_cleanup_registered = 1;
++	}
+ 
+ 	if ((rv = ap_get_brigade(f->next, bb, mode, block, readbytes)) != APR_SUCCESS) {
+ 		return rv;
+@@ -409,12 +415,14 @@
+ 		if (n > 0) {
+ 			char *new_post_data;
+ 			if (n > SIZE_MAX - 1 - (size_t)ctx->post_len || (size_t)ctx->post_len + n >= (size_t)INT_MAX) {
+-				return HTTP_REQUEST_ENTITY_TOO_LARGE;
++				f->r->status = HTTP_REQUEST_ENTITY_TOO_LARGE;
++				return APR_ENOSPC;
+ 			}
+ 			old_index = ctx->post_len;
+ 			new_post_data = realloc(ctx->post_data, (size_t)old_index + n + 1);
+ 			if (!new_post_data) {
+-				return HTTP_INTERNAL_SERVER_ERROR;
++				f->r->status = HTTP_INTERNAL_SERVER_ERROR;
++				return APR_ENOMEM;
+ 			}
+ 			ctx->post_data = new_post_data;
+ 			ctx->post_len = old_index + (long)n;
+@@ -431,6 +439,10 @@
+ 	char *content_length;
+ 	const char *auth;
+ 
++	ctx->post_data = NULL;
++	ctx->post_len = 0;
++	ctx->post_idx = 0;
++	ctx->post_data_cleanup_registered = 0;
+ 	PG(during_request_startup) = 0;
+ 	SG(sapi_headers).http_response_code = !f->r->status ? HTTP_OK : f->r->status;
+ 	SG(request_info).content_type = apr_table_get(f->r->headers_in, "Content-Type");
+
+--- a/sapi/cgi/cgi_main.c
++++ b/sapi/cgi/cgi_main.c
+@@ -421,7 +421,7 @@
+ 				response_status = atoi((s + 1));
+ 			}
+ 
+-			if (len >= SAPI_CGI_MAX_HEADER_LENGTH) {
++			if (len >= SAPI_CGI_MAX_HEADER_LENGTH - 1) {
+ 				len = SAPI_CGI_MAX_HEADER_LENGTH - 1;
+ 				if (len >= 2) {
+ 					buf[len - 2] = '\r';
+@@ -438,6 +438,11 @@
+ 				strncasecmp(SG(sapi_headers).http_status_line, "HTTP/", 5) == 0
+ 			) {
+ 				len = slprintf(buf, sizeof(buf), "Status:%s\r\n", s);
++				if (len >= sizeof(buf) - 1) {
++					len = sizeof(buf) - 1;
++					buf[len - 2] = '\r';
++					buf[len - 1] = '\n';
++				}
+ 				response_status = atoi((s + 1));
+ 			} else {
+ 				h = (sapi_header_struct*)zend_llist_get_first_ex(&sapi_headers->headers, &pos);
+
+--- a/sapi/caudium/caudium.c
++++ b/sapi/caudium/caudium.c
+@@ -410,9 +410,10 @@
+   push_int(count_bytes);
+   safe_apply(MY_FD_OBJ, "read_post", 1);
+   if(Pike_sp[-1].type == PIKE_T_STRING) {
+-    MEMCPY(buf, Pike_sp[-1].u.string->str,
+-           (total_read = Pike_sp[-1].u.string->len));
+-    buf[total_read] = '\0';
++    total_read = MIN(Pike_sp[-1].u.string->len, count_bytes);
++    if (total_read) {
++      MEMCPY(buf, Pike_sp[-1].u.string->str, total_read);
++    }
+   } else
+     total_read = 0;
+   pop_stack();
+
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -171,6 +171,11 @@
+ 	char *current_header_name;
+ 	size_t current_header_name_len;
+ 	unsigned int current_header_name_allocated:1;
++	char *current_header_value;
++	size_t current_header_value_len;
++	unsigned int header_value_started:1;
++	char *current_path;
++	size_t current_path_len;
+ 	size_t post_read_offset;
+ 	php_cli_server_request request;
+ 	unsigned int content_sender_initialized:1;
+@@ -1514,16 +1519,23 @@
+ static int php_cli_server_client_read_request_on_path(php_http_parser *parser, const char *at, size_t length)
+ {
+ 	php_cli_server_client *client = parser->data;
+-	{
+-		char *vpath;
+-		size_t vpath_len = 0;
+-		if (client->request.vpath) {
+-			pefree(client->request.vpath, 1);
+-		}
+-		normalize_vpath(&vpath, &vpath_len, at, length, 1);
+-		client->request.vpath = vpath;
+-		client->request.vpath_len = vpath_len;
+-	}
++	char *tmp;
++
++	if (client->current_path_len == SIZE_MAX || length > SIZE_MAX - client->current_path_len - 1) {
++		return 1;
++	}
++	tmp = client->current_path
++		? perealloc(client->current_path, client->current_path_len + length + 1, 1)
++		: pemalloc(client->current_path_len + length + 1, 1);
++	if (!tmp) {
++		return 1;
++	}
++	if (length) {
++		memcpy(tmp + client->current_path_len, at, length);
++	}
++	client->current_path_len += length;
++	tmp[client->current_path_len] = '\0';
++	client->current_path = tmp;
+ 	return 0;
+ }
+ 
+@@ -1581,48 +1593,117 @@
+ 	return 0;
+ }
+ 
+-static int php_cli_server_client_read_request_on_header_field(php_http_parser *parser, const char *at, size_t length)
+-{
+-	php_cli_server_client *client = parser->data;
++static int php_cli_server_client_header_append(char **buffer, size_t *buffer_len,
++		const char *at, size_t length)
++{
++	char *tmp;
++
++	if (*buffer_len == SIZE_MAX || length > SIZE_MAX - *buffer_len - 1) {
++		return FAILURE;
++	}
++	tmp = *buffer ? perealloc(*buffer, *buffer_len + length + 1, 1)
++		: pemalloc(*buffer_len + length + 1, 1);
++	if (!tmp) {
++		return FAILURE;
++	}
++	if (length) {
++		memcpy(tmp + *buffer_len, at, length);
++	}
++	*buffer_len += length;
++	tmp[*buffer_len] = '\0';
++	*buffer = tmp;
++	return SUCCESS;
++}
++
++static void php_cli_server_client_header_reset(php_cli_server_client *client)
++{
+ 	if (client->current_header_name_allocated && client->current_header_name) {
+ 		pefree(client->current_header_name, 1);
+-		client->current_header_name = NULL;
+-		client->current_header_name_allocated = 0;
+-	}
+-	client->current_header_name = (char *)at;
+-	client->current_header_name_len = length;
+-	return 0;
+-}
+-
+-static int php_cli_server_client_read_request_on_header_value(php_http_parser *parser, const char *at, size_t length)
+-{
+-	php_cli_server_client *client = parser->data;
++	}
++	if (client->current_header_value) {
++		pefree(client->current_header_value, 1);
++	}
++	client->current_header_name = NULL;
++	client->current_header_name_len = 0;
++	client->current_header_name_allocated = 0;
++	client->current_header_value = NULL;
++	client->current_header_value_len = 0;
++	client->header_value_started = 0;
++}
++
++static int php_cli_server_client_header_commit(php_cli_server_client *client)
++{
+ 	char *header_name;
+ 	char *value;
++	int result;
+ 
+ 	if (!client->current_header_name) {
++		return SUCCESS;
++	}
++	if (!client->current_header_value) {
++		client->current_header_value = pemalloc(1, 1);
++		if (!client->current_header_value) {
++			return FAILURE;
++		}
++		client->current_header_value[0] = '\0';
++	}
++	header_name = zend_str_tolower_dup(client->current_header_name, client->current_header_name_len);
++	value = client->current_header_value;
++	result = zend_hash_add(&client->request.headers, header_name,
++			client->current_header_name_len + 1, &value, sizeof(char *), NULL);
++	efree(header_name);
++	if (result == FAILURE) {
++		pefree(client->current_header_value, 1);
++	}
++	client->current_header_value = NULL;
++	client->current_header_value_len = 0;
++	php_cli_server_client_header_reset(client);
++	return SUCCESS;
++}
++
++static int php_cli_server_client_read_request_on_header_field(php_http_parser *parser, const char *at, size_t length)
++{
++	php_cli_server_client *client = parser->data;
++
++	if (client->header_value_started && php_cli_server_client_header_commit(client) == FAILURE) {
+ 		return 1;
+ 	}
+-	value = pestrndup(at, length, 1);
+-	if (!value) {
++	if (php_cli_server_client_header_append(&client->current_header_name,
++			&client->current_header_name_len, at, length) == FAILURE) {
+ 		return 1;
+ 	}
+-	header_name = zend_str_tolower_dup(client->current_header_name, client->current_header_name_len);
+-	if (zend_hash_add(&client->request.headers, header_name, client->current_header_name_len + 1, &value, sizeof(char *), NULL) == FAILURE) {
+-		pefree(value, 1);
+-	}
+-	efree(header_name);
++	client->current_header_name_allocated = 1;
+ 	return 0;
+ }
+ 
++static int php_cli_server_client_read_request_on_header_value(php_http_parser *parser, const char *at, size_t length)
++{
++	php_cli_server_client *client = parser->data;
++
++	if (!client->current_header_name ||
++			php_cli_server_client_header_append(&client->current_header_value,
++				&client->current_header_value_len, at, length) == FAILURE) {
++		return 1;
++	}
++	client->header_value_started = 1;
++	return 0;
++}
++
+ static int php_cli_server_client_read_request_on_headers_complete(php_http_parser *parser)
+ {
+ 	php_cli_server_client *client = parser->data;
+-	if (client->current_header_name_allocated) {
+-		pefree(client->current_header_name, 1);
+-		client->current_header_name_allocated = 0;
+-	}
+-	client->current_header_name = NULL;
++	if (client->current_path) {
++		normalize_vpath(&client->request.vpath, &client->request.vpath_len,
++				client->current_path, client->current_path_len, 1);
++		pefree(client->current_path, 1);
++		client->current_path = NULL;
++		client->current_path_len = 0;
++	} else if (!client->request.vpath) {
++		normalize_vpath(&client->request.vpath, &client->request.vpath_len, "/", 1, 1);
++	}
++	if (php_cli_server_client_header_commit(client) == FAILURE) {
++		return 1;
++	}
+ 	return 0;
+ }
+ 
+@@ -1710,16 +1791,6 @@
+ 			*errstr = estrdup("Malformed HTTP request");
+ 		}
+ 		return -1;
+-	}
+-	if (client->current_header_name) {
+-		char *header_name = safe_pemalloc(client->current_header_name_len, 1, 1, 1);
+-		if (!header_name) {
+-			return -1;
+-		}
+-		memmove(header_name, client->current_header_name, client->current_header_name_len);
+-		header_name[client->current_header_name_len] = '\0';
+-		client->current_header_name = header_name;
+-		client->current_header_name_allocated = 1;
+ 	}
+ 	return client->request_read ? 1: 0;
+ }
+@@ -1802,6 +1873,11 @@
+ 	client->current_header_name = NULL;
+ 	client->current_header_name_len = 0;
+ 	client->current_header_name_allocated = 0;
++	client->current_header_value = NULL;
++	client->current_header_value_len = 0;
++	client->header_value_started = 0;
++	client->current_path = NULL;
++	client->current_path_len = 0;
+ 	client->post_read_offset = 0;
+ 	if (FAILURE == php_cli_server_request_ctor(&client->request)) {
+ 		return FAILURE;
+@@ -1813,11 +1889,11 @@
+ 
+ static void php_cli_server_client_dtor(php_cli_server_client *client) /* {{{ */
+ {
+-	if (client->current_header_name_allocated) {
+-		pefree(client->current_header_name, 1);
+-		client->current_header_name_allocated = 0;
+-	}
+-	client->current_header_name = NULL;
++	php_cli_server_client_header_reset(client);
++	if (client->current_path) {
++		pefree(client->current_path, 1);
++		client->current_path = NULL;
++	}
+ 	php_cli_server_request_dtor(&client->request);
+ 	if (client->file_fd >= 0) {
+ 		close(client->file_fd);
+
+--- a/sapi/fpm/fpm/fpm_events.c
++++ b/sapi/fpm/fpm/fpm_events.c
+@@ -382,7 +382,7 @@
+ 	}
+ 
+ 	while (1) {
+-		struct fpm_event_queue_s *q, *q2;
++		struct fpm_event_queue_s *q;
+ 		struct timeval ms;
+ 		struct timeval tmp;
+ 		struct timeval now;
+@@ -443,28 +443,29 @@
+ 						if (fpm_globals.parent_pid != getpid()) {
+ 							return;
+ 						}
++						q = fpm_event_queue_timer;
++						continue;
+ 					} else { /* delete the event before its callback can re-add it */
+ 						struct fpm_event_s *ev = q->ev;
+-						q2 = q;
+ 						if (q->prev) {
+ 							q->prev->next = q->next;
+ 						}
+-					if (q->next) {
++						if (q->next) {
+ 							q->next->prev = q->prev;
+ 						}
+-					if (q == fpm_event_queue_timer) {
++						if (q == fpm_event_queue_timer) {
+ 							fpm_event_queue_timer = q->next;
+ 							if (fpm_event_queue_timer) {
+ 								fpm_event_queue_timer->prev = NULL;
+ 							}
+ 						}
+-						q = q->next;
+-						free(q2);
++						free(q);
+ 						fpm_event_fire(ev);
+ 						/* sanity check */
+ 						if (fpm_globals.parent_pid != getpid()) {
+ 							return;
+ 						}
++						q = fpm_event_queue_timer;
+ 						continue;
+ 					}
+ 				}
+
+--- a/sapi/fpm/fpm/fpm_main.c
++++ b/sapi/fpm/fpm/fpm_main.c
+@@ -414,7 +414,7 @@
+ 				response_status = atoi((s + 1));
+ 			}
+ 
+-			if (len >= SAPI_CGI_MAX_HEADER_LENGTH) {
++			if (len >= SAPI_CGI_MAX_HEADER_LENGTH - 1) {
+ 				len = SAPI_CGI_MAX_HEADER_LENGTH - 1;
+ 				if (len >= 2) {
+ 					buf[len - 2] = '\r';
+@@ -727,7 +727,7 @@
+ 
+ 	/* Check whether cache entry has expired and rescan if it is */
+ 	if (request_time > entry->expires) {
+-		char * real_path;
++		char * real_path = NULL;
+ 		int real_path_len;
+ 		char *s1, *s2;
+ 		int s_len;
+@@ -775,6 +775,9 @@
+ 			php_parse_user_ini_file(path, PG(user_ini_filename), entry->user_config TSRMLS_CC);
+ 		}
+ 
++		if (real_path) {
++			free(real_path);
++		}
+ 		entry->expires = request_time + PG(user_ini_cache_ttl);
+ 	}
+ 
+
+--- a/sapi/fpm/fpm/fpm_trace.c
++++ b/sapi/fpm/fpm/fpm_trace.c
+@@ -18,8 +18,14 @@
+ 		return -1;
+ 	}
+ 
+-	i = l % SIZEOF_LONG;
+-	l -= i;
++	if (!l) {
++		if (sz > 0) {
++			*buf = '\0';
++		}
++		return 0;
++	}
++	i = (int)((uintptr_t)l % SIZEOF_LONG);
++	l = (long)((uintptr_t)l - (uintptr_t)i);
+ 	for (addr = l; ; addr += SIZEOF_LONG) {
+ 		if (0 > fpm_trace_get_long(addr, &l)) {
+ 			return -1;
+
+--- a/sapi/fpm/fpm/fpm_trace_mach.c
++++ b/sapi/fpm/fpm/fpm_trace_mach.c
+@@ -40,6 +40,7 @@
+ 		zlog(ZLOG_ERROR, "failed to read vm page: mach_vm_read(): %s (%d)", mach_error_string(kr), kr);
+ 		return -1;
+ 	}
++	target_page_base = page;
+ 	return 0;
+ }
+ /* }}} */
+@@ -85,7 +86,10 @@
+ 	size_t offset = ((uintptr_t) (addr) % fpm_pagesize);
+ 	vm_offset_t base = (uintptr_t) (addr) - offset;
+ 
+-	if (base != target_page_base) {
++	if (offset > fpm_pagesize - sizeof(long)) {
++		return -1;
++	}
++	if (!local_page || base != target_page_base) {
+ 		fpm_mach_vm_deallocate();
+ 		if (0 > fpm_mach_vm_read_page(base)) {
+ 			return -1;
+
+--- a/sapi/milter/php_milter.c
++++ b/sapi/milter/php_milter.c
+@@ -272,6 +272,9 @@
+ 	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+ 		return Z_LVAL(retval);
+ 	}
++	if (status == SUCCESS) {
++		zval_dtor(&retval);
++	}
+ 	
+ 	return SMFIS_CONTINUE;
+ }
+@@ -398,6 +401,9 @@
+ 	
+ 	if (status == SUCCESS && Z_TYPE(retval) == IS_LONG) {
+ 		return Z_LVAL(retval);
++	}
++	if (status == SUCCESS) {
++		zval_dtor(&retval);
+ 	}
+ 	
+ 	return SMFIS_CONTINUE;
+@@ -610,7 +616,7 @@
+ 	/* valid only in the init callback */
+ 	if (MG(state) != MLFI_INIT) {
+ 		php_error(E_WARNING, NOT_INIT, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(1 TSRMLS_CC, "l", &flags) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "l", &flags) == SUCCESS) {
+ 		flags = flags & (SMFIF_ADDHDRS|SMFIF_CHGHDRS|SMFIF_CHGBODY|SMFIF_ADDRCPT|SMFIF_DELRCPT);
+ 		smfilter.xxfi_flags = flags;
+ 	}	
+@@ -626,7 +632,7 @@
+ 	/* valid only in the init callback */
+ 	if (MG(state) != MLFI_INIT) {
+ 		php_error(E_WARNING, NOT_INIT, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(1 TSRMLS_CC, "l", &timeout) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "l", &timeout) == SUCCESS) {
+ 		smfi_settimeout(timeout);
+ 	}	
+ }
+@@ -642,7 +648,7 @@
+ 	/* valid in any callback */
+ 	if (MG(state) == MLFI_NONE) {
+ 		php_error(E_WARNING, IS_NONE, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(1 TSRMLS_CC, "s", &symname, &len) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &symname, &len) == SUCCESS) {
+ 		if ((ret = smfi_getsymval(MG(ctx), symname)) != NULL) {
+ 			RETURN_STRING(ret, 1);
+ 		}
+@@ -663,7 +669,7 @@
+ 	/* valid in any callback */
+ 	if (MG(state) == MLFI_NONE) {
+ 		php_error(E_WARNING, IS_NONE, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(3 TSRMLS_CC, "sss", &rcode, &len, &xcode, &len, &message, &len) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "sss", &rcode, &len, &xcode, &len, &message, &len) == SUCCESS) {
+ 		if (smfi_setreply(MG(ctx), rcode, xcode, message) == MI_SUCCESS) {
+ 			RETURN_TRUE;
+ 		}
+@@ -683,7 +689,7 @@
+ 	/* valid only in milter_eom */
+ 	if (MG(state) != MLFI_EOM) {
+ 		php_error(E_WARNING, NOT_EOM, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(2 TSRMLS_CC, "ss", &f, &len, &v, &len) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "ss", &f, &len, &v, &len) == SUCCESS) {
+ 		if (smfi_addheader(MG(ctx), f, v) == MI_SUCCESS) {
+ 			RETURN_TRUE;
+ 		}
+@@ -704,7 +710,7 @@
+ 	/* valid only in milter_eom */
+ 	if (MG(state) != MLFI_EOM) {
+ 		php_error(E_WARNING, NOT_EOM, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(3 TSRMLS_CC, "sls", &f, &len, &idx, &v, &len) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "sls", &f, &len, &idx, &v, &len) == SUCCESS) {
+ 		if (smfi_chgheader(MG(ctx), f, idx, v) == MI_SUCCESS) {
+ 			RETURN_TRUE;
+ 		}
+@@ -724,7 +730,7 @@
+ 	/* valid only in milter_eom */
+ 	if (MG(state) != MLFI_EOM) {
+ 		php_error(E_WARNING, NOT_EOM, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(1 TSRMLS_CC, "s", &rcpt, &len) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &rcpt, &len) == SUCCESS) {
+ 		if (smfi_addrcpt(MG(ctx), rcpt) == MI_SUCCESS) {
+ 			RETURN_TRUE;
+ 		}
+@@ -744,7 +750,7 @@
+ 	/* valid only in milter_eom */
+ 	if (MG(state) != MLFI_EOM) {
+ 		php_error(E_WARNING, NOT_EOM, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(1 TSRMLS_CC, "s", &rcpt, &len) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &rcpt, &len) == SUCCESS) {
+ 		if (smfi_delrcpt(MG(ctx), rcpt) == MI_SUCCESS) {
+ 			RETURN_TRUE;
+ 		}
+@@ -765,7 +771,7 @@
+ 	/* valid only in milter_eom */
+ 	if (MG(state) != MLFI_EOM) {
+ 		php_error(E_WARNING, NOT_EOM, get_active_function_name(TSRMLS_C));
+-	} else if (zend_parse_parameters(1 TSRMLS_CC, "s", &body, &len) == SUCCESS) {
++	} else if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s", &body, &len) == SUCCESS) {
+ 		if (smfi_replacebody(MG(ctx), (u_char*)body, len) == MI_SUCCESS) {
+ 			RETURN_TRUE;
+ 		}
+
+--- a/sapi/roxen/roxen.c
++++ b/sapi/roxen/roxen.c
+@@ -404,9 +404,10 @@
+   push_int(count_bytes);
+   safe_apply(MY_FD_OBJ, "read_post", 1);
+   if(Pike_sp[-1].type == PIKE_T_STRING) {
+-    MEMCPY(buf, Pike_sp[-1].u.string->str,
+-           (total_read = Pike_sp[-1].u.string->len));
+-    buf[total_read] = '\0';
++    total_read = MIN(Pike_sp[-1].u.string->len, count_bytes);
++    if (total_read) {
++      MEMCPY(buf, Pike_sp[-1].u.string->str, total_read);
++    }
+   } else
+     total_read = 0;
+   pop_stack();
+
+--- a/TSRM/TSRM.c
++++ b/TSRM/TSRM.c
+@@ -278,8 +278,10 @@
+ 	(*thread_resources_ptr)->thread_id = thread_id;
+ 	(*thread_resources_ptr)->next = NULL;
+ 
+-	/* Set thread local storage to this new thread resources structure */
+-	tsrm_tls_set(*thread_resources_ptr);
++	/* Only update this thread's TLS when allocating its own resources. */
++	if (thread_id == tsrm_thread_id()) {
++		tsrm_tls_set(*thread_resources_ptr);
++	}
+ 
+ 	if (tsrm_new_thread_begin_handler) {
+ 		tsrm_new_thread_begin_handler(thread_id, &((*thread_resources_ptr)->storage));
+

@@ -1,0 +1,90 @@
+Description: Bound LiteSpeed process-title writes to the argv storage
+ Track the contiguous argv byte range and terminate the displayed script path
+ within that range so request processing cannot overwrite the process environment.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/sapi/litespeed/lsapi_main.c
++++ b/sapi/litespeed/lsapi_main.c
+@@ -75,6 +75,7 @@
+ static int  source_highlight = 0;
+ static int  ignore_php_ini   = 0;
+ static char * argv0 = NULL;
++static size_t argv0_avail = 0;
+ static int  engine = 1;
+ #ifdef ZTS
+ zend_compiler_globals    *compiler_globals;
+@@ -549,21 +550,30 @@
+ static int lsapi_execute_script( zend_file_handle * file_handle TSRMLS_DC)
+ {
+     char *p;
+-    int len;
++    size_t len, copy_len;
+     file_handle->type = ZEND_HANDLE_FILENAME;
+     file_handle->handle.fd = 0;
+     file_handle->filename = SG(request_info).path_translated;
+     file_handle->free_filename = 0;
+     file_handle->opened_path = NULL;
+ 
+-    p = argv0;
+-    *p++ = ':';
+-    len = strlen( SG(request_info).path_translated );
+-    if ( len > 45 )
+-        len = len - 45;
+-    else
+-        len = 0;
+-    memccpy( p, SG(request_info).path_translated + len, 0, 46 );
++    if (argv0 && argv0_avail > 1 && SG(request_info).path_translated) {
++        len = strlen(SG(request_info).path_translated);
++        copy_len = argv0_avail - 2;
++        if (copy_len > 45) {
++            copy_len = 45;
++        }
++        if (len > copy_len) {
++            len -= copy_len;
++        } else {
++            len = 0;
++            copy_len = MIN(copy_len, strlen(SG(request_info).path_translated));
++        }
++        p = argv0;
++        *p++ = ':';
++        memcpy(p, SG(request_info).path_translated + len, copy_len);
++        p[copy_len] = '\0';
++    }
+ 
+     php_execute_script(file_handle TSRMLS_CC);
+     return 0;
+@@ -588,7 +598,9 @@
+     }
+     zend_try {
+         php_request_shutdown(NULL);
+-        memset( argv0, 0, 46 );
++        if (argv0 && argv0_avail > 0) {
++            memset(argv0, 0, MIN(argv0_avail, (size_t)47));
++        }
+     } zend_end_try();
+     return 0;
+ }
+@@ -953,8 +965,13 @@
+ void setArgv0( int argc, char * argv[] )
+ {
+     char * p;
++    char * end;
+     int i;
+     argv0 = argv[0] + strlen( argv[0] );
++    end = argv0 + 1;
++    for (i = 1; i < argc && argv[i] == end; ++i) {
++        end = argv[i] + strlen(argv[i]) + 1;
++    }
+     p = argv0;
+     while(( p > argv[0] )&&( p[-1] != '/'))
+         --p;
+@@ -964,6 +981,7 @@
+         memset( argv[0] + ( argv0 - p ), 0, p - argv[0] );
+         argv0 = argv[0] + (argv0 - p);
+     }
++    argv0_avail = end > argv0 ? (size_t)(end - argv0) : 0;
+     for( i = 1; i < argc; ++i )
+     {
+         memset( argv[i], 0, strlen( argv[i] ) );

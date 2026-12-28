@@ -1,0 +1,22 @@
+Description: Avoid reading the FPM path after freeing it
+ Duplicate the suffix of a $prefix path before releasing the original value,
+ and preserve the original allocation if the duplicate cannot be created.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/sapi/fpm/fpm/fpm_conf.c
++++ b/sapi/fpm/fpm/fpm_conf.c
+@@ -706,8 +706,11 @@
+ 			}
+ 
+ 			if (strlen(*path) > strlen("$prefix")) {
++				tmp = strdup((*path) + strlen("$prefix"));
++				if (!tmp) {
++					return -1;
++				}
+ 				free(*path);
+-				tmp = strdup((*path) + strlen("$prefix"));
+ 				*path = tmp;
+ 			} else {
+ 				free(*path);

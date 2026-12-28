@@ -21,3 +21,4 @@
 21-audit-20261227b-fixes.patch
 22-static-analysis-fixes.patch
 23-handle-shm-read-lock-failure.patch
+24-fix-shared-empty-hash-and-boolean-result.patch
