@@ -9,7 +9,7 @@ Last-Update: 2026-12-28
 
 --- a/ext/pdo_sqlite/tests/bug81740.phpt
 +++ b/ext/pdo_sqlite/tests/bug81740.phpt
-@@ -3,5 +3,6 @@
+@@ -3,6 +3,7 @@
  --SKIPIF--
  <?php
  if (!extension_loaded('pdo_sqlite')) print 'skip not loaded';
