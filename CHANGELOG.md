@@ -22,6 +22,7 @@ This file records notable security, compatibility, build, and test changes in `p
 - Reject overflowing decimal repetition counts in `pack()` and `unpack()` before they reach int-sized sizing and indexing logic.
 - Serialized ZTS access to legacy host resolver results before copying them into PHP-managed values.
 - Stopped PDO grouped fetch processing when a `PDO::FETCH_FUNC` callback throws without producing a result, preserving the pending exception instead of passing a NULL zval to array insertion.
+- Bounds-checked every read, count, and cross-reference in the SOAP disk WSDL cache parser; malformed entries are discarded and the WSDL is loaded from its source.
 
 ### Documentation
 

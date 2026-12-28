@@ -1,0 +1,988 @@
+Description: Bounds-check serialized SOAP WSDL disk-cache parsing
+ The disk-cache deserializer previously trusted lengths, collection counts,
+ and cross-reference indexes from a cache file while advancing a raw pointer.
+ A malformed cache could cause out-of-bounds reads, oversized allocations,
+ invalid array access, or excessive recursion.
+ .
+ Read cache data through a bounded cursor, reject invalid lengths, counts,
+ indexes, and model depth, and discard a cache entry when parsing fails.
+ Keep partially initialized structures safe to destroy. The serialized cache
+ format is unchanged. Add a PHPT that verifies a truncated string length is
+ rejected and the WSDL is loaded again from its source.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/soap/php_sdl.c
++++ b/ext/soap/php_sdl.c
+@@ -29,6 +29,7 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <fcntl.h>
++#include <errno.h>
+ #ifndef ZEND_WIN32
+ # include <unistd.h>
+ #endif
+@@ -1186,12 +1187,45 @@
+ 
+ #define WSDL_CACHE_VERSION 0x0e
+ 
+-#define WSDL_CACHE_GET(ret,type,buf)   memcpy(&ret,*buf,sizeof(type)); *buf += sizeof(type);
+-#define WSDL_CACHE_GET_INT(ret,buf)    ret = (int)(((unsigned int)(unsigned char)(*buf)[0])|((unsigned int)(unsigned char)(*buf)[1]<<8)|((unsigned int)(unsigned char)(*buf)[2]<<16)|((unsigned int)(unsigned char)(*buf)[3]<<24)); *buf += 4;
+-#define WSDL_CACHE_GET_1(ret,type,buf) ret = (type)(**buf); (*buf)++;
+-#define WSDL_CACHE_GET_N(ret,n,buf)    memcpy(ret,*buf,n); *buf += n;
+-#define WSDL_CACHE_SKIP(n,buf)         *buf += n;
++typedef struct _sdl_cache_reader {
++	char *pos;
++	char *end;
++	zend_bool failed;
++} sdl_cache_reader;
+ 
++/* A cache file is untrusted input. Keep recursive content models bounded. */
++#define WSDL_CACHE_MAX_MODEL_DEPTH 128
++
++/* Cache bytes are untrusted; every read stays inside this request-local buffer. */
++static zend_bool sdl_cache_read(sdl_cache_reader *reader, void *target, size_t length)
++{
++	if (reader->failed || reader->pos > reader->end || length > (size_t)(reader->end - reader->pos)) {
++		reader->failed = 1;
++		reader->pos = reader->end;
++		return 0;
++	}
++	if (target && length) {
++		memcpy(target, reader->pos, length);
++	}
++	reader->pos += length;
++	return 1;
++}
++
++static zend_bool sdl_cache_count_valid(sdl_cache_reader *reader, int count, size_t minimum_record_size)
++{
++	if (reader->failed || minimum_record_size == 0 || count < 0 || (size_t)count > (size_t)(reader->end - reader->pos) / minimum_record_size) {
++		reader->failed = 1;
++		return 0;
++	}
++	return 1;
++}
++
++#define WSDL_CACHE_GET(ret,type,buf) do { memset(&(ret), 0, sizeof(type)); sdl_cache_read(buf, &(ret), sizeof(type)); } while (0)
++#define WSDL_CACHE_GET_INT(ret,buf) do { unsigned char _b[4]; unsigned int _v; memset(&(ret), 0, sizeof(ret)); if (sdl_cache_read(buf, _b, sizeof(_b))) { _v = (unsigned int)_b[0] | ((unsigned int)_b[1] << 8) | ((unsigned int)_b[2] << 16) | ((unsigned int)_b[3] << 24); (ret) = _v <= INT_MAX ? (int)_v : -1 - (int)(UINT_MAX - _v); } } while (0)
++#define WSDL_CACHE_GET_1(ret,type,buf) do { unsigned char _v = 0; sdl_cache_read(buf, &_v, sizeof(_v)); (ret) = (type)_v; } while (0)
++#define WSDL_CACHE_GET_N(ret,n,buf) sdl_cache_read(buf, ret, (n) < 0 ? 0 : (size_t)(n))
++#define WSDL_CACHE_SKIP(n,buf) sdl_cache_read(buf, NULL, (n) < 0 ? 0 : (size_t)(n))
++
+ #define WSDL_CACHE_PUT_INT(val,buf)    smart_str_appendc(buf,val & 0xff); \
+                                        smart_str_appendc(buf,(val >> 8) & 0xff); \
+                                        smart_str_appendc(buf,(val >> 16) & 0xff); \
+@@ -1199,36 +1233,46 @@
+ #define WSDL_CACHE_PUT_1(val,buf)      smart_str_appendc(buf,val);
+ #define WSDL_CACHE_PUT_N(val,n,buf)    smart_str_appendl(buf,(char*)val,n);
+ 
+-static char* sdl_deserialize_string(char **in)
++static char* sdl_deserialize_string(sdl_cache_reader *in)
+ {
+ 	char *s;
+ 	int len;
+ 
+ 	WSDL_CACHE_GET_INT(len, in);
++	if (in->failed) {
++		return NULL;
++	}
+ 	if (len == 0x7fffffff) {
+ 		return NULL;
+-	} else {
+-		s = emalloc(len+1);
+-		WSDL_CACHE_GET_N(s, len, in);
+-		s[len] = '\0';
+-		return s;
+ 	}
++	if (len < 0 || (size_t)len > (size_t)(in->end - in->pos)) {
++		in->failed = 1;
++		return NULL;
++	}
++	s = emalloc((size_t)len + 1);
++	WSDL_CACHE_GET_N(s, len, in);
++	s[len] = '\0';
++	return s;
+ }
+ 
+-static void sdl_deserialize_key(HashTable* ht, void* data, char **in)
++static void sdl_deserialize_key(HashTable* ht, void* data, sdl_cache_reader *in)
+ {
+ 	int len;
+ 
+ 	WSDL_CACHE_GET_INT(len, in);
++	if (in->failed || len < 0 || (size_t)len > (size_t)(in->end - in->pos)) {
++		in->failed = 1;
++		return;
++	}
+ 	if (len == 0) {
+ 		zend_hash_next_index_insert(ht, &data, sizeof(void*), NULL);
+ 	} else {
+-		zend_hash_add(ht, *in, len, &data, sizeof(void*), NULL);
++		zend_hash_add(ht, in->pos, len, &data, sizeof(void*), NULL);
+ 		WSDL_CACHE_SKIP(len, in);
+ 	}
+ }
+ 
+-static void sdl_deserialize_attribute(sdlAttributePtr attr, encodePtr *encoders, char **in)
++static void sdl_deserialize_attribute(sdlAttributePtr attr, encodePtr *encoders, size_t encoder_count, sdl_cache_reader *in)
+ {
+ 	int i;
+ 
+@@ -1239,14 +1283,24 @@
+ 	attr->fixed = sdl_deserialize_string(in);
+ 	WSDL_CACHE_GET_1(attr->form, sdlForm, in);
+ 	WSDL_CACHE_GET_1(attr->use, sdlUse, in);
+-	WSDL_CACHE_GET_INT(i, in);
+-	attr->encode = encoders[i];
++	if (attr->form > XSD_FORM_UNQUALIFIED || attr->use > XSD_USE_REQUIRED) {
++		in->failed = 1;
++	}
+ 	WSDL_CACHE_GET_INT(i, in);
++	if (i < 0 || (size_t)i >= encoder_count) {
++		in->failed = 1;
++		attr->encode = NULL;
++	} else {
++		attr->encode = encoders[i];
++	}
++	WSDL_CACHE_GET_INT(i, in);
++	if (!sdl_cache_count_valid(in, i, 12)) { i = 0; }
+ 	if (i > 0) {
+ 		attr->extraAttributes = emalloc(sizeof(HashTable));
+ 		zend_hash_init(attr->extraAttributes, i, NULL, delete_extra_attribute, 0);
+-		while (i > 0) {
++		while (i > 0 && !in->failed) {
+ 			sdlExtraAttributePtr x = emalloc(sizeof(sdlExtraAttribute));
++			memset(x, 0, sizeof(sdlExtraAttribute));
+ 			sdl_deserialize_key(attr->extraAttributes, x, in);
+ 			x->ns = sdl_deserialize_string(in);
+ 			x->val = sdl_deserialize_string(in);
+@@ -1255,55 +1309,91 @@
+ 	}
+ }
+ 
+-static sdlRestrictionIntPtr sdl_deserialize_resriction_int(char **in)
++static sdlRestrictionIntPtr sdl_deserialize_resriction_int(sdl_cache_reader *in)
+ {
+-	if (**in == 1) {
+-		sdlRestrictionIntPtr x = emalloc(sizeof(sdlRestrictionInt));
+-		WSDL_CACHE_SKIP(1, in);
++	{
++		unsigned char present;
++		WSDL_CACHE_GET_1(present, unsigned char, in);
++		if (in->failed) return NULL;
++		if (present > 1) {
++			in->failed = 1;
++			return NULL;
++		}
++		if (present == 1) {
++			sdlRestrictionIntPtr x = emalloc(sizeof(sdlRestrictionInt));
++		memset(x, 0, sizeof(sdlRestrictionInt));
+ 		WSDL_CACHE_GET_INT(x->value, in);
+ 		WSDL_CACHE_GET_1(x->fixed, char, in);
+ 		return x;
+-	} else {
+-		WSDL_CACHE_SKIP(1, in);
+-		return NULL;
++		} else {
++			return NULL;
++		}
+ 	}
+ }
+ 
+-static sdlRestrictionCharPtr sdl_deserialize_resriction_char(char **in)
++static sdlRestrictionCharPtr sdl_deserialize_resriction_char(sdl_cache_reader *in)
+ {
+-	if (**in == 1) {
+-		sdlRestrictionCharPtr x = emalloc(sizeof(sdlRestrictionChar));
+-		WSDL_CACHE_SKIP(1, in);
++	{
++		unsigned char present;
++		WSDL_CACHE_GET_1(present, unsigned char, in);
++		if (in->failed) return NULL;
++		if (present > 1) {
++			in->failed = 1;
++			return NULL;
++		}
++		if (present == 1) {
++			sdlRestrictionCharPtr x = emalloc(sizeof(sdlRestrictionChar));
++		memset(x, 0, sizeof(sdlRestrictionChar));
+ 		x->value = sdl_deserialize_string(in);
+ 		WSDL_CACHE_GET_1(x->fixed, char, in);
+ 		return x;
+-	} else {
+-		WSDL_CACHE_SKIP(1, in);
+-		return NULL;
++		} else {
++			return NULL;
++		}
+ 	}
+ }
+ 
+-static sdlContentModelPtr sdl_deserialize_model(sdlTypePtr *types, sdlTypePtr *elements, char **in)
++static sdlContentModelPtr sdl_deserialize_model(sdlTypePtr *types, size_t type_count, sdlTypePtr *elements, size_t element_count, sdl_cache_reader *in, unsigned int depth)
+ {
+ 	int i;
+-	sdlContentModelPtr model = emalloc(sizeof(sdlContentModel));
++	sdlContentModelPtr model;
++
++	if (depth >= WSDL_CACHE_MAX_MODEL_DEPTH) {
++		in->failed = 1;
++		return NULL;
++	}
++	model = emalloc(sizeof(sdlContentModel));
++	memset(model, 0, sizeof(sdlContentModel));
+ 
+ 	WSDL_CACHE_GET_1(model->kind, sdlContentKind, in);
+ 	WSDL_CACHE_GET_INT(model->min_occurs, in);
+ 	WSDL_CACHE_GET_INT(model->max_occurs, in);
++	if (model->min_occurs < 0 || model->max_occurs < -1) {
++		in->failed = 1;
++	}
+ 	switch (model->kind) {
+ 		case XSD_CONTENT_ELEMENT:
+ 			WSDL_CACHE_GET_INT(i, in);
+-			model->u.element = elements[i];
++			if (i < 0 || (size_t)i >= element_count) {
++				in->failed = 1;
++				model->u.element = NULL;
++			} else {
++				model->u.element = elements[i];
++			}
+ 			break;
+ 		case XSD_CONTENT_SEQUENCE:
+ 		case XSD_CONTENT_ALL:
+ 		case XSD_CONTENT_CHOICE:
+ 			WSDL_CACHE_GET_INT(i, in);
++	if (!sdl_cache_count_valid(in, i, 9)) { i = 0; }
+ 			model->u.content = emalloc(sizeof(HashTable));
+ 			zend_hash_init(model->u.content, i, NULL, delete_model, 0);
+-			while (i > 0) {
+-				sdlContentModelPtr x = sdl_deserialize_model(types, elements, in);
++			while (i > 0 && !in->failed) {
++				sdlContentModelPtr x = sdl_deserialize_model(types, type_count, elements, element_count, in, depth + 1);
++				if (x == NULL) {
++					in->failed = 1;
++					break;
++				}
+ 				zend_hash_next_index_insert(model->u.content,&x,sizeof(sdlContentModelPtr),NULL);
+ 				i--;
+ 			}
+@@ -1313,20 +1403,32 @@
+ 			break;
+ 		case XSD_CONTENT_GROUP:
+ 			WSDL_CACHE_GET_INT(i, in);
+-			model->u.group = types[i];
++			if (i < 0 || (size_t)i >= type_count) {
++				in->failed = 1;
++				model->u.group = NULL;
++			} else {
++				model->u.group = types[i];
++			}
+ 			break;
++		case XSD_CONTENT_ANY:
++			break;
+ 		default:
++			in->failed = 1;
+ 			break;
+ 	}
+ 	return model;
+ }
+ 
+-static void sdl_deserialize_type(sdlTypePtr type, sdlTypePtr *types, encodePtr *encoders, char **in)
++static void sdl_deserialize_type(sdlTypePtr type, sdlTypePtr *types, size_t type_count, encodePtr *encoders, size_t encoder_count, sdl_cache_reader *in)
+ {
+ 	int i;
++	size_t elements_count = 1;
+ 	sdlTypePtr *elements = NULL;
+ 
+ 	WSDL_CACHE_GET_1(type->kind, sdlTypeKind, in);
++	if (type->kind > XSD_TYPEKIND_EXTENSION) {
++		in->failed = 1;
++	}
+ 	type->name = sdl_deserialize_string(in);
+ 	type->namens = sdl_deserialize_string(in);
+ 	type->def = sdl_deserialize_string(in);
+@@ -1334,14 +1436,25 @@
+ 	type->ref = sdl_deserialize_string(in);
+ 	WSDL_CACHE_GET_1(type->nillable, char, in);
+ 	WSDL_CACHE_GET_1(type->form, sdlForm, in);
++	if (type->form > XSD_FORM_UNQUALIFIED) {
++		in->failed = 1;
++	}
+ 
+ 	WSDL_CACHE_GET_INT(i, in);
+-	type->encode = encoders[i];
++	if (i < 0 || (size_t)i >= encoder_count) {
++		in->failed = 1;
++		type->encode = NULL;
++	} else {
++		type->encode = encoders[i];
++	}
+ 
+-	if (**in == 1) {
+-		WSDL_CACHE_SKIP(1, in);
++	{
++		unsigned char present;
++		WSDL_CACHE_GET_1(present, unsigned char, in);
++		if (present > 1) in->failed = 1;
++		if (present == 1 && !in->failed) {
+ 		type->restrictions = emalloc(sizeof(sdlRestrictions));
+-		/*memset(type->restrictions, 0, sizeof(sdlRestrictions));*/
++		memset(type->restrictions, 0, sizeof(sdlRestrictions));
+ 		type->restrictions->minExclusive = sdl_deserialize_resriction_int(in);
+ 		type->restrictions->minInclusive = sdl_deserialize_resriction_int(in);
+ 		type->restrictions->maxExclusive = sdl_deserialize_resriction_int(in);
+@@ -1354,10 +1467,11 @@
+ 		type->restrictions->whiteSpace = sdl_deserialize_resriction_char(in);
+ 		type->restrictions->pattern = sdl_deserialize_resriction_char(in);
+ 		WSDL_CACHE_GET_INT(i, in);
++		if (!sdl_cache_count_valid(in, i, 5)) { i = 0; }
+ 		if (i > 0) {
+ 			type->restrictions->enumeration = emalloc(sizeof(HashTable));
+ 			zend_hash_init(type->restrictions->enumeration, i, NULL, delete_restriction_var_char, 0);
+-			while (i > 0) {
++			while (i > 0 && !in->failed) {
+ 				sdlRestrictionCharPtr x = sdl_deserialize_resriction_char(in);
+ 				sdl_deserialize_key(type->restrictions->enumeration, x, in);
+ 				--i;
+@@ -1365,51 +1479,57 @@
+ 		} else {
+ 			type->restrictions->enumeration = NULL;
+ 		}
+-	} else {
+-		WSDL_CACHE_SKIP(1, in);
++		} else if (in->failed) {
++			return;
++		}
+ 	}
+ 
+ 	WSDL_CACHE_GET_INT(i, in);
++	if (!sdl_cache_count_valid(in, i, 41)) { i = 0; }
+ 	if (i > 0) {
+-		elements = safe_emalloc((i+1), sizeof(sdlTypePtr), 0);
++		elements_count = (size_t)i + 1;
++		elements = safe_emalloc(elements_count, sizeof(sdlTypePtr), 0);
+ 		elements[0] = NULL;
+ 		type->elements = emalloc(sizeof(HashTable));
+ 		zend_hash_init(type->elements, i, NULL, delete_type, 0);
+-		while (i > 0) {
++		while (i > 0 && !in->failed) {
+ 			sdlTypePtr t = emalloc(sizeof(sdlType));
+ 			memset(t, 0, sizeof(sdlType));
+ 			sdl_deserialize_key(type->elements, t, in);
+-			sdl_deserialize_type(t, types, encoders, in);
++			sdl_deserialize_type(t, types, type_count, encoders, encoder_count, in);
+ 			elements[i] = t;
+ 			--i;
+ 		}
+ 	}
+ 
+ 	WSDL_CACHE_GET_INT(i, in);
++	if (!sdl_cache_count_valid(in, i, 34)) { i = 0; }
+ 	if (i > 0) {
+ 		type->attributes = emalloc(sizeof(HashTable));
+ 		zend_hash_init(type->attributes, i, NULL, delete_attribute, 0);
+-		while (i > 0) {
++		while (i > 0 && !in->failed) {
+ 			sdlAttributePtr attr = emalloc(sizeof(sdlAttribute));
+ 			memset(attr, 0, sizeof(sdlAttribute));
+ 			sdl_deserialize_key(type->attributes, attr, in);
+-			sdl_deserialize_attribute(attr, encoders, in);
++			sdl_deserialize_attribute(attr, encoders, encoder_count, in);
+ 			--i;
+ 		}
+ 	}
+ 
+-	if (**in != 0) {
+-		WSDL_CACHE_SKIP(1, in);
+-		type->model = sdl_deserialize_model(types, elements, in);
+-	} else {
+-		WSDL_CACHE_SKIP(1, in);
++	{
++		unsigned char has_model;
++		WSDL_CACHE_GET_1(has_model, unsigned char, in);
++		if (has_model > 1) in->failed = 1;
++		if (has_model == 1 && !in->failed) {
++			type->model = sdl_deserialize_model(types, type_count, elements, elements_count, in, 0);
++		}
+ 	}
+ 	if (elements != NULL) {
+ 		efree(elements);
+ 	}
+ }
+ 
+-static void sdl_deserialize_encoder(encodePtr enc, sdlTypePtr *types, char **in)
++static void sdl_deserialize_encoder(encodePtr enc, sdlTypePtr *types, size_t type_count, sdl_cache_reader *in)
+ {
+ 	int i;
+ 
+@@ -1417,13 +1537,21 @@
+ 	enc->details.type_str = sdl_deserialize_string(in);
+ 	enc->details.ns = sdl_deserialize_string(in);
+ 	WSDL_CACHE_GET_INT(i, in);
+-	enc->details.sdl_type = types[i];
++	if (i < 0 || (size_t)i >= type_count) {
++		in->failed = 1;
++		enc->details.sdl_type = NULL;
++	} else {
++		enc->details.sdl_type = types[i];
++	}
+ 	enc->to_xml = sdl_guess_convert_xml;
+ 	enc->to_zval = sdl_guess_convert_zval;
+ 
++	if (in->failed || enc->details.ns == NULL || enc->details.type_str == NULL) {
++		return;
++	}
+ 	if (enc->details.sdl_type == NULL) {
+-		int ns_len = strlen(enc->details.ns);
+-		int type_len = strlen(enc->details.type_str);
++		size_t ns_len = strlen(enc->details.ns);
++		size_t type_len = strlen(enc->details.type_str);
+ 
+ 		if (((ns_len == sizeof(SOAP_1_1_ENC_NAMESPACE)-1 &&
+ 		      memcmp(enc->details.ns, SOAP_1_1_ENC_NAMESPACE, sizeof(SOAP_1_1_ENC_NAMESPACE)-1) == 0) ||
+@@ -1435,7 +1563,11 @@
+ 			encodePtr real_enc;
+ 
+ 			enc_ns_len = sizeof(XSD_NAMESPACE)-1;
+-			enc_len = enc_ns_len + type_len + 1;
++			if (type_len >= (size_t)(INT_MAX - enc_ns_len)) {
++				in->failed = 1;
++				return;
++			}
++			enc_len = enc_ns_len + (int)type_len + 1;
+ 			enc_nscat = emalloc(enc_len + 1);
+ 			memcpy(enc_nscat, XSD_NAMESPACE, sizeof(XSD_NAMESPACE)-1);
+ 			enc_nscat[enc_ns_len] = ':';
+@@ -1452,58 +1584,68 @@
+ 	}	
+ }
+ 
+-static void sdl_deserialize_soap_body(sdlSoapBindingFunctionBodyPtr body, encodePtr *encoders, sdlTypePtr *types, char **in)
++static void sdl_deserialize_soap_body(sdlSoapBindingFunctionBodyPtr body, encodePtr *encoders, size_t encoder_count, sdlTypePtr *types, size_t type_count, sdl_cache_reader *in)
+ {
+ 	int i, j, n;
+ 
+ 	WSDL_CACHE_GET_1(body->use, sdlEncodingUse, in);
++	if (body->use != SOAP_ENCODED && body->use != SOAP_LITERAL) {
++		in->failed = 1;
++	}
+ 	if (body->use == SOAP_ENCODED) {
+ 		WSDL_CACHE_GET_1(body->encodingStyle, sdlRpcEncodingStyle, in);
++		if (body->encodingStyle > SOAP_ENCODING_1_2) in->failed = 1;
+ 	} else {
+ 		body->encodingStyle = SOAP_ENCODING_DEFAULT;
+ 	}
+ 	body->ns = sdl_deserialize_string(in);
+ 	WSDL_CACHE_GET_INT(i, in);
++	if (!sdl_cache_count_valid(in, i, 25)) { i = 0; }
+ 	if (i > 0) {
+ 		body->headers = emalloc(sizeof(HashTable));
+ 		zend_hash_init(body->headers, i, NULL, delete_header, 0);
+-		while (i > 0) {
++		while (i > 0 && !in->failed) {
+ 			sdlSoapBindingFunctionHeaderPtr tmp = emalloc(sizeof(sdlSoapBindingFunctionHeader));
+ 			memset(tmp, 0, sizeof(sdlSoapBindingFunctionHeader));
+ 			sdl_deserialize_key(body->headers, tmp, in);
+ 			WSDL_CACHE_GET_1(tmp->use, sdlEncodingUse, in);
++			if (tmp->use != SOAP_ENCODED && tmp->use != SOAP_LITERAL) in->failed = 1;
+ 			if (tmp->use == SOAP_ENCODED) {
+ 				WSDL_CACHE_GET_1(tmp->encodingStyle, sdlRpcEncodingStyle, in);
++				if (tmp->encodingStyle > SOAP_ENCODING_1_2) in->failed = 1;
+ 			} else {
+ 				tmp->encodingStyle = SOAP_ENCODING_DEFAULT;
+ 			}
+ 			tmp->name = sdl_deserialize_string(in);
+ 			tmp->ns = sdl_deserialize_string(in);
+ 			WSDL_CACHE_GET_INT(n, in);
+-			tmp->encode = encoders[n];
++				if (n < 0 || (size_t)n >= encoder_count) { in->failed = 1; tmp->encode = NULL; } else { tmp->encode = encoders[n]; }
+ 			WSDL_CACHE_GET_INT(n, in);
+-			tmp->element = types[n];
++			if (n < 0 || (size_t)n >= type_count) { in->failed = 1; tmp->element = NULL; } else { tmp->element = types[n]; }
+ 			--i;
+ 			WSDL_CACHE_GET_INT(j, in);
++	if (!sdl_cache_count_valid(in, j, 21)) { j = 0; }
+ 			if (j > 0) {
+ 				tmp->headerfaults = emalloc(sizeof(HashTable));
+ 				zend_hash_init(tmp->headerfaults, i, NULL, delete_header, 0);
+-				while (j > 0) {
++				while (j > 0 && !in->failed) {
+ 					sdlSoapBindingFunctionHeaderPtr tmp2 = emalloc(sizeof(sdlSoapBindingFunctionHeader));
+ 					memset(tmp2, 0, sizeof(sdlSoapBindingFunctionHeader));
+ 					sdl_deserialize_key(tmp->headerfaults, tmp2, in);
+ 					WSDL_CACHE_GET_1(tmp2->use, sdlEncodingUse, in);
++					if (tmp2->use != SOAP_ENCODED && tmp2->use != SOAP_LITERAL) in->failed = 1;
+ 					if (tmp2->use == SOAP_ENCODED) {
+ 						WSDL_CACHE_GET_1(tmp2->encodingStyle, sdlRpcEncodingStyle, in);
++						if (tmp2->encodingStyle > SOAP_ENCODING_1_2) in->failed = 1;
+ 					} else {
+ 						tmp2->encodingStyle = SOAP_ENCODING_DEFAULT;
+ 					}
+ 					tmp2->name = sdl_deserialize_string(in);
+ 					tmp2->ns = sdl_deserialize_string(in);
+ 					WSDL_CACHE_GET_INT(n, in);
+-					tmp2->encode = encoders[n];
++					if (n < 0 || (size_t)n >= encoder_count) { in->failed = 1; tmp2->encode = NULL; } else { tmp2->encode = encoders[n]; }
+ 					WSDL_CACHE_GET_INT(n, in);
+-					tmp2->element = types[n];
++					if (n < 0 || (size_t)n >= type_count) { in->failed = 1; tmp2->element = NULL; } else { tmp2->element = types[n]; }
+ 					--j;
+ 				}
+ 			}
+@@ -1511,24 +1653,26 @@
+ 	}
+ }
+ 
+-static HashTable* sdl_deserialize_parameters(encodePtr *encoders, sdlTypePtr *types, char **in)
++static HashTable* sdl_deserialize_parameters(encodePtr *encoders, size_t encoder_count, sdlTypePtr *types, size_t type_count, sdl_cache_reader *in)
+ {
+ 	int i, n;
+ 	HashTable *ht;
+ 
+ 	WSDL_CACHE_GET_INT(i, in);
++	if (!sdl_cache_count_valid(in, i, 20)) { i = 0; }
+ 	if (i == 0) {return NULL;}
+ 	ht = emalloc(sizeof(HashTable));
+ 	zend_hash_init(ht, i, NULL, delete_parameter, 0);
+-	while (i > 0) {
++	while (i > 0 && !in->failed) {
+ 		sdlParamPtr param = emalloc(sizeof(sdlParam));
++		memset(param, 0, sizeof(sdlParam));
+ 		sdl_deserialize_key(ht, param, in);
+ 		param->paramName = sdl_deserialize_string(in);
+ 		WSDL_CACHE_GET_INT(param->order, in);
+ 		WSDL_CACHE_GET_INT(n, in);
+-		param->encode = encoders[n];
++		if (n < 0 || (size_t)n >= encoder_count) { in->failed = 1; param->encode = NULL; } else { param->encode = encoders[n]; }
+ 		WSDL_CACHE_GET_INT(n, in);
+-		param->element = types[n];
++		if (n < 0 || (size_t)n >= type_count) { in->failed = 1; param->element = NULL; } else { param->element = types[n]; }
+ 		--i;
+ 	}
+ 	return ht;
+@@ -1540,14 +1684,18 @@
+ 	time_t old_t;
+ 	int  i, num_groups, num_types, num_elements, num_encoders, num_bindings, num_func;
+ 	sdlFunctionPtr *functions = NULL;
+-	sdlBindingPtr *bindings;
+-	sdlTypePtr *types;
+-	encodePtr *encoders;
++	sdlBindingPtr *bindings = NULL;
++	sdlTypePtr *types = NULL;
++	encodePtr *encoders = NULL;
+ 	encodePtr enc;
+ 
+ 	int f;
++	int bytes_read = 0;
++	int read_count;
+ 	struct stat st;
+ 	char *in, *buf;
++	sdl_cache_reader reader;
++	size_t type_count, encoder_count;
+ 
+ #ifdef O_NOFOLLOW
+ 	f = open(fn, O_RDONLY|O_BINARY|O_NOFOLLOW);
+@@ -1570,15 +1718,22 @@
+ 	}
+ #endif
+ 	/* The parser reads the fixed header and timestamp before it can validate the URI. */
+-	if (st.st_size < (off_t)(6 + sizeof(time_t) + 4)) {
++	if (st.st_size < (off_t)(6 + sizeof(time_t) + 4) || st.st_size > INT_MAX) {
+ 		close(f);
+ 		return NULL;
+ 	}
+-	buf = in = emalloc(st.st_size);
+-	if (read(f, in, st.st_size) != st.st_size) {
+-		close(f);
+-		efree(in);
+-		return NULL;
++	buf = in = emalloc((size_t)st.st_size);
++	while (bytes_read < (int)st.st_size) {
++		read_count = read(f, in + bytes_read, (size_t)((int)st.st_size - bytes_read));
++		if (read_count < 0 && errno == EINTR) {
++			continue;
++		}
++		if (read_count <= 0) {
++			close(f);
++			efree(in);
++			return NULL;
++		}
++		bytes_read += read_count;
+ 	}
+ 	close(f);
+ 
+@@ -1588,8 +1743,11 @@
+ 		return NULL;
+ 	}
+ 	in += 6;
++	reader.pos = in;
++	reader.end = buf + st.st_size;
++	reader.failed = 0;
+ 
+-	WSDL_CACHE_GET(old_t, time_t, &in);
++	WSDL_CACHE_GET(old_t, time_t, &reader);
+ 	if (old_t < t) {
+ 		unlink(fn);
+ 		efree(buf);
+@@ -1597,26 +1755,40 @@
+ 	}
+ 	*cached = old_t;
+ 
+-	WSDL_CACHE_GET_INT(i, &in);
+-	if (i == 0 && strncmp(in, uri, i) != 0) {
++	WSDL_CACHE_GET_INT(i, &reader);
++	if (reader.failed || i < 0 || (size_t)i > (size_t)(reader.end - reader.pos) || (size_t)i != strlen(uri) || (i > 0 && memcmp(reader.pos, uri, (size_t)i) != 0)) {
+ 		unlink(fn);
+ 		efree(buf);
+ 		return NULL;
+ 	}
+-	WSDL_CACHE_SKIP(i, &in);
++	WSDL_CACHE_SKIP(i, &reader);
+ 
+ 	sdl = emalloc(sizeof(*sdl));
+ 	memset(sdl, 0, sizeof(*sdl));
++	zend_hash_init(&sdl->functions, 0, NULL, delete_function, 0);
+ 
+-	sdl->source = sdl_deserialize_string(&in);
+-	sdl->target_ns = sdl_deserialize_string(&in);
++	sdl->source = sdl_deserialize_string(&reader);
++	sdl->target_ns = sdl_deserialize_string(&reader);
+ 
+-	WSDL_CACHE_GET_INT(num_groups, &in);
+-	WSDL_CACHE_GET_INT(num_types, &in);
+-	WSDL_CACHE_GET_INT(num_elements, &in);
+-	WSDL_CACHE_GET_INT(num_encoders, &in);
++	WSDL_CACHE_GET_INT(num_groups, &reader);
++	if (!sdl_cache_count_valid(&reader, num_groups, 41)) {
++		unlink(fn); delete_sdl_impl(sdl); efree(buf); return NULL;
++	}
++	WSDL_CACHE_GET_INT(num_types, &reader);
++	if (!sdl_cache_count_valid(&reader, num_types, 41)) {
++		unlink(fn); delete_sdl_impl(sdl); efree(buf); return NULL;
++	}
++	WSDL_CACHE_GET_INT(num_elements, &reader);
++	if (!sdl_cache_count_valid(&reader, num_elements, 41)) {
++		unlink(fn); delete_sdl_impl(sdl); efree(buf); return NULL;
++	}
++	WSDL_CACHE_GET_INT(num_encoders, &reader);
++	if (!sdl_cache_count_valid(&reader, num_encoders, 20) || num_groups > INT_MAX - 1 - num_types || num_groups + num_types > INT_MAX - 1 - num_elements) {
++		unlink(fn); delete_sdl_impl(sdl); efree(buf); return NULL;
++	}
+ 
+-	i = num_groups+num_types+num_elements;
++	i = num_groups + num_types + num_elements;
++	type_count = (size_t)i + 1;
+ 	types = safe_emalloc((i+1), sizeof(sdlTypePtr), 0);
+ 	types[0] = NULL;
+ 	while (i > 0) {
+@@ -1625,12 +1797,17 @@
+ 		i--;
+ 	}
+ 
+-	i = num_encoders;
++	encoder_count = (size_t)num_encoders;
+ 	enc = defaultEncoding;
+ 	while (enc->details.type != END_KNOWN_TYPES) {
+-		i++; enc++;
++		encoder_count++;
++		enc++;
+ 	}
+-	encoders = safe_emalloc((i+1), sizeof(encodePtr), 0);
++	encoder_count++;
++	if (encoder_count > (size_t)-1 / sizeof(encodePtr)) {
++		unlink(fn); delete_sdl_impl(sdl); efree(buf); return NULL;
++	}
++	encoders = safe_emalloc(encoder_count, sizeof(encodePtr), 0);
+ 	i = num_encoders;
+ 	encoders[0] = NULL;
+ 	while (i > 0) {
+@@ -1648,9 +1825,9 @@
+ 	if (num_groups > 0) {
+ 		sdl->groups = emalloc(sizeof(HashTable));
+ 		zend_hash_init(sdl->groups, num_groups, NULL, delete_type, 0);
+-		while (i < num_groups+1) {
+-			sdl_deserialize_key(sdl->groups, types[i], &in);
+-			sdl_deserialize_type(types[i], types, encoders, &in);
++		while (i < num_groups+1 && !reader.failed) {
++			sdl_deserialize_key(sdl->groups, types[i], &reader);
++			sdl_deserialize_type(types[i], types, type_count, encoders, encoder_count, &reader);
+ 			i++;
+ 		}
+ 	}
+@@ -1658,9 +1835,9 @@
+ 	if (num_types > 0) {
+ 		sdl->types = emalloc(sizeof(HashTable));
+ 		zend_hash_init(sdl->types, num_types, NULL, delete_type, 0);
+-		while (i < num_groups+num_types+1) {
+-			sdl_deserialize_key(sdl->types, types[i], &in);
+-			sdl_deserialize_type(types[i], types, encoders, &in);
++		while (i < num_groups+num_types+1 && !reader.failed) {
++			sdl_deserialize_key(sdl->types, types[i], &reader);
++			sdl_deserialize_type(types[i], types, type_count, encoders, encoder_count, &reader);
+ 			i++;
+ 		}
+ 	}
+@@ -1668,9 +1845,9 @@
+ 	if (num_elements > 0) {
+ 		sdl->elements = emalloc(sizeof(HashTable));
+ 		zend_hash_init(sdl->elements, num_elements, NULL, delete_type, 0);
+-		while (i < num_groups+num_types+num_elements+1) {
+-			sdl_deserialize_key(sdl->elements, types[i], &in);
+-			sdl_deserialize_type(types[i], types, encoders, &in);
++		while (i < num_groups+num_types+num_elements+1 && !reader.failed) {
++			sdl_deserialize_key(sdl->elements, types[i], &reader);
++			sdl_deserialize_type(types[i], types, type_count, encoders, encoder_count, &reader);
+ 			i++;
+ 		}
+ 	}
+@@ -1679,98 +1856,133 @@
+ 	if (num_encoders > 0) {
+ 		sdl->encoders = emalloc(sizeof(HashTable));
+ 		zend_hash_init(sdl->encoders, num_encoders, NULL, delete_encoder, 0);
+-		while (i < num_encoders+1) {
+-			sdl_deserialize_key(sdl->encoders, encoders[i], &in);
+-			sdl_deserialize_encoder(encoders[i], types, &in);
++		while (i < num_encoders+1 && !reader.failed) {
++			sdl_deserialize_key(sdl->encoders, encoders[i], &reader);
++			sdl_deserialize_encoder(encoders[i], types, type_count, &reader);
+ 			i++;
+ 		}
+ 	}
+ 
+ 	/* deserialize bindings */
+-	WSDL_CACHE_GET_INT(num_bindings, &in);
++	WSDL_CACHE_GET_INT(num_bindings, &reader);
++	if (!sdl_cache_count_valid(&reader, num_bindings, 14)) {
++		reader.failed = 1;
++		num_bindings = 0;
++	}
+ 	bindings = safe_emalloc(num_bindings, sizeof(sdlBindingPtr), 0);
+ 	if (num_bindings > 0) {
+ 		sdl->bindings = emalloc(sizeof(HashTable));
+ 		zend_hash_init(sdl->bindings, num_bindings, NULL, delete_binding, 0);
+-		for (i = 0; i < num_bindings; i++) {
++		for (i = 0; i < num_bindings && !reader.failed; i++) {
+ 			sdlBindingPtr binding = emalloc(sizeof(sdlBinding));
+ 			memset(binding, 0, sizeof(sdlBinding));
+-			sdl_deserialize_key(sdl->bindings, binding, &in);
+-			binding->name = sdl_deserialize_string(&in);
+-			binding->location = sdl_deserialize_string(&in);
+-			WSDL_CACHE_GET_1(binding->bindingType,sdlBindingType,&in);
+-			if (binding->bindingType == BINDING_SOAP && *in != 0) {
+-			  sdlSoapBindingPtr soap_binding = binding->bindingAttributes = emalloc(sizeof(sdlSoapBinding));
+-				WSDL_CACHE_GET_1(soap_binding->style,sdlEncodingStyle,&in);
+-				WSDL_CACHE_GET_1(soap_binding->transport,sdlTransport,&in);
++			sdl_deserialize_key(sdl->bindings, binding, &reader);
++			binding->name = sdl_deserialize_string(&reader);
++			binding->location = sdl_deserialize_string(&reader);
++			WSDL_CACHE_GET_1(binding->bindingType,sdlBindingType,&reader);
++			if (binding->bindingType != BINDING_SOAP && binding->bindingType != BINDING_HTTP) reader.failed = 1;
++			{
++				unsigned char has_binding;
++				WSDL_CACHE_GET_1(has_binding, unsigned char, &reader);
++			if (has_binding > 1) reader.failed = 1;
++			if (binding->bindingType == BINDING_SOAP && has_binding != 0 && !reader.failed) {
++			  sdlSoapBindingPtr soap_binding = binding->bindingAttributes = emalloc(sizeof(sdlSoapBinding));
++				WSDL_CACHE_GET_1(soap_binding->style,sdlEncodingStyle,&reader);
++				WSDL_CACHE_GET_1(soap_binding->transport,sdlTransport,&reader);
++				if ((soap_binding->style != SOAP_RPC && soap_binding->style != SOAP_DOCUMENT) || soap_binding->transport != SOAP_TRANSPORT_HTTP) reader.failed = 1;
+ 			} else {
+-				WSDL_CACHE_SKIP(1,&in);
++				binding->bindingAttributes = NULL;
+ 			}
++			}
+ 			bindings[i] = binding;
+ 		}
+ 	}
+ 
+ 	/* deserialize functions */
+-	WSDL_CACHE_GET_INT(num_func, &in);
+-	zend_hash_init(&sdl->functions, num_func, NULL, delete_function, 0);
++	WSDL_CACHE_GET_INT(num_func, &reader);
++	if (!sdl_cache_count_valid(&reader, num_func, 33)) {
++		reader.failed = 1;
++		num_func = 0;
++	}
+ 	if (num_func > 0) {
+ 		functions = safe_emalloc(num_func, sizeof(sdlFunctionPtr), 0);
+-		for (i = 0; i < num_func; i++) {
++		for (i = 0; i < num_func && !reader.failed; i++) {
+ 			int binding_num, num_faults;
+ 			sdlFunctionPtr func = emalloc(sizeof(sdlFunction));
+-			sdl_deserialize_key(&sdl->functions, func, &in);
+-			func->functionName = sdl_deserialize_string(&in);
+-			func->requestName = sdl_deserialize_string(&in);
+-			func->responseName = sdl_deserialize_string(&in);
++			memset(func, 0, sizeof(sdlFunction));
++			sdl_deserialize_key(&sdl->functions, func, &reader);
++			func->functionName = sdl_deserialize_string(&reader);
++			func->requestName = sdl_deserialize_string(&reader);
++			func->responseName = sdl_deserialize_string(&reader);
+ 
+-			WSDL_CACHE_GET_INT(binding_num, &in);
++			WSDL_CACHE_GET_INT(binding_num, &reader);
++			if (binding_num < 0 || binding_num > num_bindings) {
++				reader.failed = 1;
++				binding_num = 0;
++			}
+ 			if (binding_num == 0) {
+ 				func->binding = NULL;
+ 			} else {
+ 				func->binding = bindings[binding_num-1];
+ 			}
+-			if (func->binding && func->binding->bindingType == BINDING_SOAP && *in != 0) {
++			{
++				unsigned char has_binding;
++				WSDL_CACHE_GET_1(has_binding, unsigned char, &reader);
++				if (has_binding > 1) reader.failed = 1;
++			if (func->binding && func->binding->bindingType == BINDING_SOAP && has_binding != 0 && !reader.failed) {
+ 				sdlSoapBindingFunctionPtr binding = func->bindingAttributes = emalloc(sizeof(sdlSoapBindingFunction));
+ 				memset(binding, 0, sizeof(sdlSoapBindingFunction));
+-				WSDL_CACHE_GET_1(binding->style,sdlEncodingStyle,&in);
+-				binding->soapAction = sdl_deserialize_string(&in);
+-				sdl_deserialize_soap_body(&binding->input, encoders, types, &in);
+-				sdl_deserialize_soap_body(&binding->output, encoders, types, &in);
++				WSDL_CACHE_GET_1(binding->style,sdlEncodingStyle,&reader);
++				if (binding->style != SOAP_RPC && binding->style != SOAP_DOCUMENT) reader.failed = 1;
++				binding->soapAction = sdl_deserialize_string(&reader);
++				sdl_deserialize_soap_body(&binding->input, encoders, encoder_count, types, type_count, &reader);
++				sdl_deserialize_soap_body(&binding->output, encoders, encoder_count, types, type_count, &reader);
+ 			} else {
+-				WSDL_CACHE_SKIP(1, &in);
+ 				func->bindingAttributes = NULL;
+ 			}
++			}
+ 
+-			func->requestParameters = sdl_deserialize_parameters(encoders, types, &in);
+-			func->responseParameters = sdl_deserialize_parameters(encoders, types, &in);
++			func->requestParameters = sdl_deserialize_parameters(encoders, encoder_count, types, type_count, &reader);
++			func->responseParameters = sdl_deserialize_parameters(encoders, encoder_count, types, type_count, &reader);
+ 
+-			WSDL_CACHE_GET_INT(num_faults, &in);
++			WSDL_CACHE_GET_INT(num_faults, &reader);
++			if (!sdl_cache_count_valid(&reader, num_faults, 13)) {
++				reader.failed = 1;
++				num_faults = 0;
++			}
+ 			if (num_faults > 0) {
+ 			  int j;
+ 
+ 				func->faults = emalloc(sizeof(HashTable));
+ 				zend_hash_init(func->faults, num_faults, NULL, delete_fault, 0);
+ 
+-				for (j = 0; j < num_faults; j++) {
++				for (j = 0; j < num_faults && !reader.failed; j++) {
+ 					sdlFaultPtr fault = emalloc(sizeof(sdlFault));
++					memset(fault, 0, sizeof(sdlFault));
+ 
+-					sdl_deserialize_key(func->faults, fault, &in);
+-					fault->name =sdl_deserialize_string(&in);
+-					fault->details =sdl_deserialize_parameters(encoders, types, &in);
+-					if (*in != 0) {
++					sdl_deserialize_key(func->faults, fault, &reader);
++					fault->name =sdl_deserialize_string(&reader);
++					fault->details =sdl_deserialize_parameters(encoders, encoder_count, types, type_count, &reader);
++					{
++					unsigned char has_binding;
++					WSDL_CACHE_GET_1(has_binding, unsigned char, &reader);
++					if (has_binding > 1) reader.failed = 1;
++					if (has_binding != 0 && !reader.failed) {
+ 						sdlSoapBindingFunctionFaultPtr binding = fault->bindingAttributes = emalloc(sizeof(sdlSoapBindingFunctionFault));
+ 						memset(binding, 0, sizeof(sdlSoapBindingFunctionFault));
+-						WSDL_CACHE_GET_1(binding->use,sdlEncodingUse,&in);
++								WSDL_CACHE_GET_1(binding->use,sdlEncodingUse,&reader);
++						if (binding->use != SOAP_ENCODED && binding->use != SOAP_LITERAL) reader.failed = 1;
+ 						if (binding->use == SOAP_ENCODED) {
+-							WSDL_CACHE_GET_1(binding->encodingStyle, sdlRpcEncodingStyle, &in);
++							WSDL_CACHE_GET_1(binding->encodingStyle, sdlRpcEncodingStyle, &reader);
++							if (binding->encodingStyle > SOAP_ENCODING_1_2) reader.failed = 1;
+ 						} else {
+ 							binding->encodingStyle = SOAP_ENCODING_DEFAULT;
+ 						}
+-						binding->ns = sdl_deserialize_string(&in);
++						binding->ns = sdl_deserialize_string(&reader);
+ 					} else {
+-						WSDL_CACHE_SKIP(1, &in);
+ 						fault->bindingAttributes = NULL;
+ 					}
++					}
+ 				}
+ 			} else {
+ 				func->faults = NULL;
+@@ -1780,19 +1992,38 @@
+ 	}
+ 
+ 	/* deserialize requests */
+-	WSDL_CACHE_GET_INT(i, &in);
++	WSDL_CACHE_GET_INT(i, &reader);
++	if (!sdl_cache_count_valid(&reader, i, 8)) {
++		reader.failed = 1;
++		i = 0;
++	}
+ 	if (i > 0) {
+ 		sdl->requests = emalloc(sizeof(HashTable));
+ 		zend_hash_init(sdl->requests, i, NULL, NULL, 0);
+-		while (i > 0) {
++		while (i > 0 && !reader.failed) {
+ 			int function_num;
+ 
+-			WSDL_CACHE_GET_INT(function_num, &in);
+-			sdl_deserialize_key(sdl->requests, functions[function_num-1], &in);
++			WSDL_CACHE_GET_INT(function_num, &reader);
++			if (function_num < 1 || function_num > num_func) {
++				reader.failed = 1;
++				function_num = 0;
++				break;
++			}
++			sdl_deserialize_key(sdl->requests, functions[function_num-1], &reader);
+ 			i--;
+ 		}
+ 	}
+ 
++	if (reader.failed || reader.pos != reader.end) {
++		unlink(fn);
++		delete_sdl_impl(sdl);
++		if (functions) efree(functions);
++		if (bindings) efree(bindings);
++		if (encoders) efree(encoders);
++		if (types) efree(types);
++		efree(buf);
++		return NULL;
++	}
+ 	if (functions) {
+ 		efree(functions);
+ 	}
+--- /dev/null
++++ b/ext/soap/tests/wsdl_cache_truncated_string_length.phpt
+@@ -0,0 +1,28 @@
++--TEST--
++SOAP rejects a truncated string length in the disk WSDL cache
++--SKIPIF--
++<?php
++if (!extension_loaded('soap')) die('skip SOAP extension not available');
++if (!function_exists('file_put_contents')) die('skip file_put_contents not available');
++?>
++--FILE--
++<?php
++$cache_dir = sys_get_temp_dir() . '/php-soap-cache-' . uniqid();
++if (!mkdir($cache_dir, 0700)) die("skip cannot create cache directory\n");
++ini_set('soap.wsdl_cache_dir', $cache_dir);
++ini_set('soap.wsdl_cache_enabled', '1');
++$wsdl = 'file://' . realpath(dirname(__FILE__) . '/test.wsdl');
++$cache = $cache_dir . '/wsdl-' . get_current_user() . '-' . md5($wsdl);
++$client = new SoapClient($wsdl, array('cache_wsdl' => WSDL_CACHE_DISK));
++if (!is_file($cache)) die("cache was not created\n");
++$data = file_get_contents($cache);
++$uri_end = 6 + PHP_INT_SIZE + 4 + strlen($wsdl);
++/* Keep the cache prefix and URI, then truncate the first serialized string length. */
++file_put_contents($cache, substr($data, 0, $uri_end) . "\x01\x02\x03");
++$client = new SoapClient($wsdl, array('cache_wsdl' => WSDL_CACHE_DISK));
++var_dump($client instanceof SoapClient);
++@unlink($cache);
++@rmdir($cache_dir);
++?>
++--EXPECT--
++bool(true)

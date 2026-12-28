@@ -254,3 +254,4 @@ fix-fpm-trace-uintptr-header.patch
 255-reject-overflowing-format-counts.patch
 256-protect-zts-hostent-results.patch
 257-stop-pdo-fetch-after-throwing-callback.patch
+258-bounds-check-soap-wsdl-cache.patch
