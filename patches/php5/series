@@ -250,3 +250,4 @@ fix-fpm-trace-uintptr-header.patch
 251-rollback-sysvsem-initialization-errors.patch
 252-serialize-zts-putenv-environment-lifetime.patch
 253-guard-phar-fallback-signature-callback-result.patch
+254-bound-unserialize-object-length-parser.patch

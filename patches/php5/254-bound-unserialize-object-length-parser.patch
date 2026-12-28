@@ -1,0 +1,307 @@
+Description: Bound integer parsing in unserialize object headers
+ The Serializable object parser reads its payload length from the serialized
+ input. Keep that scan within the supplied input limit and reject truncated
+ headers before advancing the cursor or subtracting it from the input end.
+ This also keeps malformed object lengths from relying on a trailing NUL
+ beyond the caller-provided buffer.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-28
+
+--- a/ext/standard/var_unserializer.re
++++ b/ext/standard/var_unserializer.re
+@@ -290,21 +290,24 @@
+ 
+ 
+ 
+-static inline long parse_iv2(const unsigned char *p, const unsigned char **q)
++static inline long parse_iv2(const unsigned char *p, const unsigned char *max, const unsigned char **q)
+ {
+ 	char cursor;
+ 	long result = 0;
+ 	int neg = 0;
+ 
+-	switch (*p) {
+-		case '-':
+-			neg++;
+-			/* fall-through */
+-		case '+':
+-			p++;
++	/* The input slice may not have a NUL byte after max. */
++	if (p < max) {
++		switch (*p) {
++			case '-':
++				neg++;
++				/* fall-through */
++			case '+':
++				p++;
++		}
+ 	}
+ 
+-	while (1) {
++	while (p < max) {
+ 		cursor = (char)*p;
+ 		if (cursor >= '0' && cursor <= '9') {
+ 			result = result * 10 + (size_t)(cursor - (unsigned char)'0');
+@@ -318,9 +321,9 @@
+ 	return result;
+ }
+ 
+-static inline long parse_iv(const unsigned char *p)
++static inline long parse_iv(const unsigned char *p, const unsigned char *max)
+ {
+-	return parse_iv2(p, NULL);
++	return parse_iv2(p, max, NULL);
+ }
+ 
+ /* no need to check for length - re2c already did */
+@@ -422,11 +425,22 @@
+ static inline int object_custom(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ {
+ 	long datalen;
++	const unsigned char *length_end;
+ 
+-	datalen = parse_iv2((*p) + 2, p);
++	/* Keep both the length scan and the following two-byte delimiter in range. */
++	if (max - *p < 2) {
++		zend_error(E_WARNING, "Bad unserialize data");
++		return 0;
++	}
+ 
+-	(*p) += 2;
++	datalen = parse_iv2((*p) + 2, max, &length_end);
++	if (max - length_end < 2) {
++		zend_error(E_WARNING, "Bad unserialize data");
++		return 0;
++	}
+ 
++	*p = length_end + 2;
++
+ 	if (datalen < 0 || (max - (*p)) <= datalen) {
+ 		zend_error(E_WARNING, "Insufficient data for unserializing - %ld required, %ld present", datalen, (long)(max - (*p)));
+ 		return 0;
+@@ -447,15 +461,21 @@
+ static inline long object_common1(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ {
+ 	long elements;
++	const unsigned char *length_end;
+ 
+-	if( *p >= max - 2) {
++	/* The body starts after a two-byte delimiter following the element count. */
++	if (max - *p < 2) {
+ 		zend_error(E_WARNING, "Bad unserialize data");
+ 		return -1;
+ 	}
+ 
+-	elements = parse_iv2((*p) + 2, p);
++	elements = parse_iv2((*p) + 2, max, &length_end);
++	if (max - length_end < 2) {
++		zend_error(E_WARNING, "Bad unserialize data");
++		return -1;
++	}
+ 
+-	(*p) += 2;
++	*p = length_end + 2;
+ 
+ 	/* The internal class check here is a BC fix only, userspace classes implementing the
+ 	Serializable interface have eventually an inconsistent behavior at this place when
+@@ -562,7 +582,7 @@
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
+ 
+-	id = parse_iv(start + 2) - 1;
++	id = parse_iv(start + 2, max) - 1;
+ 	if (id == -1 || var_access(var_hash, id, &rval_ref) != SUCCESS) {
+ 		return 0;
+ 	}
+@@ -583,7 +603,7 @@
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
+ 
+-	id = parse_iv(start + 2) - 1;
++	id = parse_iv(start + 2, max) - 1;
+ 	if (id == -1 || var_access(var_hash, id, &rval_ref) != SUCCESS) {
+ 		return 0;
+ 	}
+@@ -610,7 +630,7 @@
+ "b:" [01] ";"	{
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+-	ZVAL_BOOL(*rval, parse_iv(start + 2));
++	ZVAL_BOOL(*rval, parse_iv(start + 2, max));
+ 	return 1;
+ }
+ 
+@@ -637,7 +657,7 @@
+ #endif
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+-	ZVAL_LONG(*rval, parse_iv(start + 2));
++	ZVAL_LONG(*rval, parse_iv(start + 2, max));
+ 	return 1;
+ }
+ 
+@@ -724,7 +744,7 @@
+ }
+ 
+ "a:" uiv ":" "{" {
+-	long elements = parse_iv(start + 2);
++	long elements = parse_iv(start + 2, max);
+ 	/* use iv() not uiv() in order to check data range */
+ 	*p = YYCURSOR;
+     if (!var_hash) return 0;
+--- a/ext/standard/var_unserializer.c
++++ b/ext/standard/var_unserializer.c
+@@ -295,21 +295,24 @@
+ 
+ 
+ 
+-static inline long parse_iv2(const unsigned char *p, const unsigned char **q)
++static inline long parse_iv2(const unsigned char *p, const unsigned char *max, const unsigned char **q)
+ {
+ 	char cursor;
+ 	long result = 0;
+ 	int neg = 0;
+ 
+-	switch (*p) {
+-		case '-':
+-			neg++;
+-			/* fall-through */
+-		case '+':
+-			p++;
++	/* The input slice may not have a NUL byte after max. */
++	if (p < max) {
++		switch (*p) {
++			case '-':
++				neg++;
++				/* fall-through */
++			case '+':
++				p++;
++		}
+ 	}
+ 
+-	while (1) {
++	while (p < max) {
+ 		cursor = (char)*p;
+ 		if (cursor >= '0' && cursor <= '9') {
+ 			result = result * 10 + (size_t)(cursor - (unsigned char)'0');
+@@ -323,9 +326,9 @@
+ 	return result;
+ }
+ 
+-static inline long parse_iv(const unsigned char *p)
++static inline long parse_iv(const unsigned char *p, const unsigned char *max)
+ {
+-	return parse_iv2(p, NULL);
++	return parse_iv2(p, max, NULL);
+ }
+ 
+ /* no need to check for length - re2c already did */
+@@ -427,19 +430,21 @@
+ static inline int object_custom(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ {
+ 	long datalen;
++	const unsigned char *length_end;
+ 
+-	if ((max - (*p)) < 3) {
++	/* Keep both the length scan and the following two-byte delimiter in range. */
++	if (max - *p < 2) {
+ 		zend_error(E_WARNING, "Insufficient data for unserializing");
+ 		return 0;
+ 	}
+ 
+-	datalen = parse_iv2((*p) + 2, p);
++	datalen = parse_iv2((*p) + 2, max, &length_end);
+ 
+-	if ((max - (*p)) < 2) {
++	if (max - length_end < 2) {
+ 		zend_error(E_WARNING, "Insufficient data for unserializing");
+ 		return 0;
+ 	}
+-	(*p) += 2;
++	*p = length_end + 2;
+ 
+ 	if (datalen < 0 || (max - (*p)) <= datalen) {
+ 		zend_error(E_WARNING, "Insufficient data for unserializing - %ld required, %ld present", datalen, (long)(max - (*p)));
+@@ -461,15 +466,21 @@
+ static inline long object_common1(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ {
+ 	long elements;
++	const unsigned char *length_end;
+ 
+-	if( *p >= max - 2) {
++	/* The body starts after a two-byte delimiter following the element count. */
++	if (max - *p < 2) {
+ 		zend_error(E_WARNING, "Bad unserialize data");
+ 		return -1;
+ 	}
+ 
+-	elements = parse_iv2((*p) + 2, p);
++	elements = parse_iv2((*p) + 2, max, &length_end);
++	if (max - length_end < 2) {
++		zend_error(E_WARNING, "Bad unserialize data");
++		return -1;
++	}
+ 
+-	(*p) += 2;
++	*p = length_end + 2;
+ 
+ 	/* The internal class check here is a BC fix only, userspace classes implementing the
+ 	Serializable interface have eventually an inconsistent behavior at this place when
+@@ -1017,7 +1028,7 @@
+ 	++YYCURSOR;
+ #line 708 "ext/standard/var_unserializer.re"
+ 	{
+-	long elements = parse_iv(start + 2);
++	long elements = parse_iv(start + 2, max);
+ 	/* use iv() not uiv() in order to check data range */
+ 	*p = YYCURSOR;
+     if (!var_hash) return 0;
+@@ -1543,7 +1554,7 @@
+ #endif
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+-	ZVAL_LONG(*rval, parse_iv(start + 2));
++	ZVAL_LONG(*rval, parse_iv(start + 2, max));
+ 	return 1;
+ }
+ #line 1515 "<stdout>"
+@@ -1566,7 +1577,7 @@
+ 	{
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+-	ZVAL_BOOL(*rval, parse_iv(start + 2));
++	ZVAL_BOOL(*rval, parse_iv(start + 2, max));
+ 	return 1;
+ }
+ #line 1538 "<stdout>"
+@@ -1639,7 +1650,7 @@
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
+ 
+-	id = parse_iv(start + 2) - 1;
++	id = parse_iv(start + 2, max) - 1;
+ 	if (id == -1 || var_access(var_hash, id, &rval_ref) != SUCCESS) {
+ 		return 0;
+ 	}
+@@ -1715,7 +1726,7 @@
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
+ 
+-	id = parse_iv(start + 2) - 1;
++	id = parse_iv(start + 2, max) - 1;
+ 	if (id == -1 || var_access(var_hash, id, &rval_ref) != SUCCESS) {
+ 		return 0;
+ 	}
+--- a/ext/standard/tests/serialize/unserialize_truncated_custom_length.phpt
++++ b/ext/standard/tests/serialize/unserialize_truncated_custom_length.phpt
+@@ -0,0 +1,9 @@
++--TEST--
++unserialize rejects a truncated Serializable payload length safely
++--FILE--
++<?php
++var_dump(unserialize('C:1:"X":0'));
++?>
++--EXPECTF--
++Warning: Bad unserialize data in %s on line %d
++bool(false)

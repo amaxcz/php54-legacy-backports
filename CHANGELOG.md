@@ -18,6 +18,7 @@ This file records notable security, compatibility, build, and test changes in `p
 - Guarded igbinary object construction and reference cleanup, and corrected OPcache persistence of empty hash tables plus boolean results from constant jump optimization.
 - Fixed the cURL password callback result zval and made successful password callbacks return the complete copied password length.
 - Guarded Phar's no-linked-OpenSSL signature callback against a missing result after exceptions and stopped reading the boolean result after freeing its zval.
+- Bounded serialized object-length parsing and reject truncated headers before pointer advancement.
 
 ### Documentation
 
