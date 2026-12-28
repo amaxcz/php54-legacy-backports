@@ -463,7 +463,7 @@ diff --git a/apc_sma.c b/apc_sma.c
          sma->expunge(*(sma->data), (n+fragment) TSRMLS_CC);
          nuked = 1;
          goto restart;
-@@ -649,12 +657,32 @@
+@@ -649,12 +657,33 @@
  
  PHP_APCU_API zend_bool apc_sma_api_get_avail_size(apc_sma_t* sma, size_t size) {
  	uint i;
@@ -483,6 +483,7 @@ diff --git a/apc_sma.c b/apc_sma.c
 +
 +    for (i = 0; i < sma->num; i++) {
 +        sma_header_t* header = SMA_HDR(sma, i);
++        void *shmaddr = header;
 +        block_t* prev;
 +        zend_bool found = 0;
 +        RLOCK(&header->sma_lock);
