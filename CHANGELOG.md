@@ -4,6 +4,8 @@ This file records notable security, compatibility, build, and test changes in `p
 
 ## Unreleased
 
+## 2026-12-29
+
 ### Build
 
 - Fixed Wheezy GCC signed-pointer warnings in stream buffer growth and initialized user-stream callback results across bailout paths.
@@ -23,6 +25,7 @@ This file records notable security, compatibility, build, and test changes in `p
 - Serialized ZTS access to legacy host resolver results before copying them into PHP-managed values.
 - Stopped PDO grouped fetch processing when a `PDO::FETCH_FUNC` callback throws without producing a result, preserving the pending exception instead of passing a NULL zval to array insertion.
 - Bounds-checked every read, count, and cross-reference in the SOAP disk WSDL cache parser; malformed entries are discarded and the WSDL is loaded from its source.
+- Prevented signed overflow in `zend_strtod()` when parsing overlong decimal exponents; Clang UBSan exposed the overflow in the existing Phar PHPT suite.
 
 ### Documentation
 
