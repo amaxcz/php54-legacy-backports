@@ -113,6 +113,32 @@ if command -v python3 >/dev/null 2>&1 && [ -f "$REPO_DIR/tests/phpt-baseline.txt
   python3 "$REPO_DIR/scripts/check_phpt_baseline.py" "$PHPT_LOG" "$REPO_DIR/tests/phpt-baseline.txt"
 fi
 
+echo "==> Running the targeted IMAP encoded-word regression PHPT"
+IMAP_SO="$SRC_DIR/apache2-build/modules/imap.so"
+IMAP_PHPT_LOG="$DIST_DIR/phpt-imap-regression-results.txt"
+if [ ! -f "$IMAP_SO" ]; then
+  echo "ERROR: expected IMAP module at $IMAP_SO" >&2
+  exit 1
+fi
+(
+  cd "$SRC_DIR"
+  TEST_PHP_EXECUTABLE="$SRC_DIR/cli-build/sapi/cli/php" \
+  TEST_PHP_ARGS="-n -d extension_dir=$SRC_DIR/apache2-build/modules -d extension=imap.so" \
+  NO_INTERACTION=1 \
+  REPORT_EXIT_STATUS=0 \
+  SKIP_ONLINE_TESTS=1 \
+  PHP_INI_SCAN_DIR="" \
+  "$SRC_DIR/cli-build/sapi/cli/php" -n \
+    -d extension_dir="$SRC_DIR/apache2-build/modules" \
+    -d extension=imap.so \
+    run-tests.php -q --show-diff \
+    ext/imap/tests/imap_mime_header_decode_trailing_encoded_word.phpt
+) 2>&1 | tee "$IMAP_PHPT_LOG"
+if ! grep -Fq 'PASS imap_mime_header_decode does not read beyond a final encoded word' "$IMAP_PHPT_LOG"; then
+  echo "ERROR: targeted IMAP regression PHPT did not pass" >&2
+  exit 1
+fi
+
 echo "==> Running packaged Apache mod_php smoke test (with OPcache installed)"
 if [ -x "$REPO_DIR/scripts/test_apache_mod_php.sh" ]; then
   "$REPO_DIR/scripts/test_apache_mod_php.sh" "$DIST_DIR"

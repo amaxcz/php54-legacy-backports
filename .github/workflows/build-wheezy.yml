@@ -123,4 +123,5 @@ jobs:
             dist/*.changes
             dist/SHA256SUMS
             dist/phpt-results.txt
+            dist/phpt-imap-regression-results.txt
           if-no-files-found: warn
