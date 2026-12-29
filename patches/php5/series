@@ -284,3 +284,4 @@ fix-fpm-trace-uintptr-header.patch
 285-skip-atime-restore-for-streams.patch
 286-track-fileinfo-stat-validity-for-atime.patch
 287-use-unmatched-pid-in-posix-kill-test.patch
+288-guard-null-statement-error-copy.patch

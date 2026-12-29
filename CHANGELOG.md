@@ -4,6 +4,10 @@ This file records notable security, compatibility, build, and test changes in `p
 
 ## Unreleased
 
+### Security
+
+- Guarded mysqlnd prepared-result cleanup from dereferencing an absent statement while recording a row-read error during result draining.
+
 ### Build and tests
 
 - Made the `posix_kill()` parameter test independent of whether process group 999 exists on the CI host.

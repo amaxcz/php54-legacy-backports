@@ -1,0 +1,28 @@
+Description: Keep prepared-result error cleanup safe without a statement
+ An unbuffered prepared result can be drained by mysqlnd_res::skip_result()
+ after its statement fetch callback has been installed. That cleanup callback
+ is intentionally invoked with a NULL parameter so it discards rows without
+ materializing them. If reading a row fails with a server error packet, the
+ callback must still record the connection error, but there is no statement
+ object whose error_info may be updated. Use the live result connection for
+ the connection error and update statement-local error state only when the
+ callback was entered for an actual statement fetch.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+---
+--- a/ext/mysqlnd/mysqlnd_ps.c
++++ b/ext/mysqlnd/mysqlnd_ps.c
+@@ -891,7 +891,10 @@ mysqlnd_stmt_fetch_row_unbuffered(MYSQLND_RES *result, void *param, unsigned int
+ 	} else if (ret == FAIL) {
+ 		if (row_packet->error_info.error_no) {
+-			COPY_CLIENT_ERROR(*stmt->conn->error_info, row_packet->error_info);
+-			COPY_CLIENT_ERROR(*stmt->error_info, row_packet->error_info);
++			/* skip_result() calls this callback without a statement to drain rows. */
++			COPY_CLIENT_ERROR(*result->conn->error_info, row_packet->error_info);
++			if (stmt) {
++				COPY_CLIENT_ERROR(*stmt->error_info, row_packet->error_info);
++			}
+ 		}
+ 		CONN_SET_STATE(result->conn, CONN_READY);
+ 		result->unbuf->eof_reached = TRUE; /* so next time we won't get an error */
