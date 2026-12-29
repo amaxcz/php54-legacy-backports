@@ -4,6 +4,10 @@ This file records notable security, compatibility, build, and test changes in `p
 
 ## Unreleased
 
+### Build and tests
+
+- Made the `posix_kill()` parameter test independent of whether process group 999 exists on the CI host.
+
 ## 2026-12-29
 
 ### Build
