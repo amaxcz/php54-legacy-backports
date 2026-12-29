@@ -282,3 +282,4 @@ fix-fpm-trace-uintptr-header.patch
 283-guard-empty-http-query-prefix-copy.patch
 284-skip-empty-fileinfo-qsort.patch
 285-skip-atime-restore-for-streams.patch
+286-track-fileinfo-stat-validity-for-atime.patch

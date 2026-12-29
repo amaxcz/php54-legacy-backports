@@ -1,0 +1,86 @@
+Description: Use fileinfo stat data only after a successful stat
+ file_or_stream() can reach its cleanup path when file_reset() fails, and
+ file_fsmagic() can return without filling the stat structure after a failed
+ stat or on the MAGIC_APPLE path. Guard mode checks and timestamp restoration
+ with an explicit validity flag so neither path reads uninitialized fields.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/fileinfo/libmagic/file.h
++++ b/ext/fileinfo/libmagic/file.h
+@@ -415,7 +415,7 @@
+ protected void file_ms_free(struct magic_set *);
+ protected int file_buffer(struct magic_set *, php_stream *, const char *, const void *,
+     size_t);
+-protected int file_fsmagic(struct magic_set *, const char *, struct stat *, php_stream *);
++protected int file_fsmagic(struct magic_set *, const char *, struct stat *, php_stream *, int *);
+ protected int file_pipe2file(struct magic_set *, int, const void *, size_t);
+ protected int file_replace(struct magic_set *, const char *, const char *);
+ protected int file_printf(struct magic_set *, const char *, ...);
+--- a/ext/fileinfo/libmagic/fsmagic.c
++++ b/ext/fileinfo/libmagic/fsmagic.c
+@@ -90,12 +90,14 @@
+ }
+ 
+ protected int
+-file_fsmagic(struct magic_set *ms, const char *fn, struct stat *sb, php_stream *stream)
++file_fsmagic(struct magic_set *ms, const char *fn, struct stat *sb, php_stream *stream, int *stat_valid)
+ {
+ 	int ret, did = 0;
+ 	int mime = ms->flags & MAGIC_MIME;
+ 	TSRMLS_FETCH();
+ 
++	/* The caller may use sb only after this function fills it. */
++	*stat_valid = 0;
+ 	if (ms->flags & MAGIC_APPLE)
+ 		return 0;
+ 
+@@ -125,6 +127,7 @@
+ 		}
+ 	}
+ 
++	*stat_valid = 1;
+ 	ret = 1;
+ 	if (!mime) {
+ #ifdef S_ISUID
+--- a/ext/fileinfo/libmagic/magic.c
++++ b/ext/fileinfo/libmagic/magic.c
+@@ -354,6 +354,7 @@
+ 	struct stat	sb;
+ 	ssize_t nbytes = 0;	/* number of bytes read from a datafile */
+ 	int no_in_stream = 0;
++	int stat_valid = 0;
+ 	TSRMLS_FETCH();
+ 
+ 	if (!inname && !stream) {
+@@ -370,7 +371,7 @@
+ 	if (file_reset(ms) == -1)
+ 		goto done;
+ 
+-	switch (file_fsmagic(ms, inname, &sb, stream)) {
++	switch (file_fsmagic(ms, inname, &sb, stream, &stat_valid)) {
+ 	case -1:		/* error */
+ 		goto done;
+ 	case 0:			/* nothing found */
+@@ -392,7 +393,7 @@
+ 	}
+ 
+ 	if (!stream) {
+-		if (unreadable_info(ms, sb.st_mode, inname) == -1)
++		if (unreadable_info(ms, stat_valid ? sb.st_mode : 0, inname) == -1)
+ 			goto done;
+ 		rv = 0;
+ 		goto done;
+@@ -421,7 +422,10 @@
+ 		php_stream_close(stream);
+ 	}
+ 
+-	close_and_restore(ms, inname, 0, &sb);
++	/* file_reset() and failed stat paths leave sb undefined. */
++	if (stat_valid) {
++		close_and_restore(ms, inname, 0, &sb);
++	}
+ 	return rv == 0 ? file_getbuffer(ms) : NULL;
+ }
+ 

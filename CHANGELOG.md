@@ -29,6 +29,7 @@ This file records notable security, compatibility, build, and test changes in `p
 - Rejected SOAP HTTP responses whose first header line is empty before the client searches the missing header buffer for cookies.
 - Avoided null zero-length prefix copies in nested `http_build_query()` calls and skipped `qsort()` when fileinfo entry arrays are empty or singular.
 - Skipped file timestamp restoration for fileinfo streams that have no pathname.
+- Avoided reading fileinfo stat fields when its stat operation did not populate them.
 
 ### Documentation
 
