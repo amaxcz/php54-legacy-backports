@@ -6,11 +6,12 @@ Description: Reject truncated gzip responses before skipping their header
 
  Reject a short body before constructing the inflate argument and release the
  HTTP buffers on this error path, matching the existing decompression failure
- cleanup. The same SOAP transport path requires an HTTP integration regression
- test; that test remains pending.
+ cleanup. Add an HTTP integration regression test with a nine-byte gzip
+ response so the short-header guard is exercised through the SOAP client
+ transport.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-29
 
 --- a/ext/soap/php_http.c
 +++ b/ext/soap/php_http.c
@@ -32,3 +33,47 @@ Last-Update: 2026-12-28
  			ZVAL_STRING(&func, "gzinflate", 0);
  			params[0] = &param;
  			ZVAL_STRINGL(params[0], http_body+10, http_body_size-10, 0);
+
+--- a/ext/soap/tests/soap_client_short_gzip_response.phpt
++++ b/ext/soap/tests/soap_client_short_gzip_response.phpt
+@@ -0,0 +1,40 @@
++--TEST--
++SOAP client rejects a gzip response shorter than its header
++--SKIPIF--
++<?php
++if (!extension_loaded('soap')) die('skip SOAP extension not available');
++if (!extension_loaded('zlib')) die('skip zlib extension not available');
++require_once dirname(__FILE__) . '/../../standard/tests/http/server-8.0.inc';
++http_server_skipif();
++?>
++--FILE--
++<?php
++require_once dirname(__FILE__) . '/../../standard/tests/http/server-8.0.inc';
++
++function short_gzip_response($server) {
++    $response = "HTTP/1.1 200 OK\r\n" .
++        "Content-Type: text/xml; charset=utf-8\r\n" .
++        "Content-Encoding: gzip\r\n" .
++        "Content-Length: 9\r\n" .
++        "Connection: close\r\n\r\n" .
++        "123456789";
++    return array('data://text/plain,' . rawurlencode($response));
++}
++
++$server = http_server('short_gzip_response');
++try {
++    $client = new SoapClient(NULL, array(
++        'location' => $server['uri'],
++        'uri' => 'urn:php54-test',
++        'compression' => SOAP_COMPRESSION_ACCEPT | SOAP_COMPRESSION_GZIP,
++        'exceptions' => true,
++    ));
++    $client->__soapCall('probe', array());
++    echo "unexpected success\n";
++} catch (SoapFault $e) {
++    echo $e->faultstring, "\n";
++}
++http_server_kill($server['pid']);
++?>
++--EXPECT--
++Can't uncompress compressed response
