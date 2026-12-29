@@ -1,0 +1,19 @@
+Description: Remove the obsolete IMAP header subject pointer
+ The bounded IMAP subject formatting path now writes into a local subject
+ buffer and appends it to the message header with strlcat(). The old pointer
+ used by the previous formatting path is no longer referenced; remove its
+ declaration so Wheezy's compiler does not report it as unused.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/imap/php_imap.c
++++ b/ext/imap/php_imap.c
+@@ -1646,7 +1646,6 @@
+ {
+ 	zval *streamind;
+ 	pils *imap_le_struct;
+ 	unsigned long i;
+-	char *t;
+ 	unsigned int msgno;
+ 	char tmp[MAILTMPLEN];
