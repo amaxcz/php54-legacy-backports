@@ -4,25 +4,19 @@ This file records notable security, compatibility, build, and test changes in `p
 
 ## Unreleased
 
+## 2026-12-29
+
+### Build and tests
+
+- Fixed Wheezy GCC signed-pointer warnings in stream buffer growth and initialized user-stream callback results across bailout paths.
+- Made the `posix_kill()` parameter test independent of whether process group 999 exists on the CI host.
+- Added fileinfo regression coverage for loading an empty magic directory.
+
 ### Security
 
 - Reject IV-requiring ciphers in PHP 5.4 `openssl_seal()`, which has no way to return the IV required by OpenSSL; added regression coverage for rejection and no-IV cipher round trips.
 - Guarded mysqlnd prepared-result cleanup from dereferencing an absent statement while recording a row-read error during result draining.
 - Made `zend_llist_remove_tail()` return no value after freeing the list node, eliminating its dangling result pointer.
-
-### Build and tests
-
-- Made the `posix_kill()` parameter test independent of whether process group 999 exists on the CI host.
-- Added fileinfo regression coverage for loading an empty magic directory.
-
-## 2026-12-29
-
-### Build
-
-- Fixed Wheezy GCC signed-pointer warnings in stream buffer growth and initialized user-stream callback results across bailout paths.
-
-### Security
-
 - Hardened malformed-input and error paths across Phar, GD, EXIF, MySQL clients, WDDX, SPL, SOAP, SQLite, PDO, OpenSSL, ZIP, and ISAPI; corrected signed length handling and callback cleanup.
 - Fixed extended-DES initialization, SysV semaphore error handling, Apache and Continuity startup failures, XML-RPC base64 allocation handling, and Caudium/thttpd SAPI thread context and worker retirement.
 - Fixed CGI path validation, FPM event and timer lifetimes, multipart part counting, stream filter and mmap bounds, IMAP header formatting, and LiteSpeed request boundaries. Hardened fragmented CLI-server parsing, callback bailout cleanup, CGI status line truncation, HTTP_PROXY lookup, and legacy SAPI edge cases.
