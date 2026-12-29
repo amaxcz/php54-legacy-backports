@@ -3,11 +3,32 @@ Description: Skip qsort() when a magic-entry array is empty or singular
  mentry[j] NULL. Do not pass either pointer to qsort() with a zero element
  count; skip sorting until there are at least two entries. This avoids the
  nonnull-argument undefined behavior while preserving the ordered result for
- empty and single-entry arrays.
+ empty and single-entry arrays. The regression PHPT supplies an empty directory
+ as the magic database and checks that finfo_open() completes successfully.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+--- /dev/null
++++ b/ext/fileinfo/tests/empty_magic_directory.phpt
+@@ -0,0 +1,17 @@
++--TEST--
++fileinfo can open an empty magic directory
++--FILE--
++<?php
++$dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'php-empty-magic-' . uniqid();
++if (!mkdir($dir, 0700)) {
++    die("failed to create test directory\n");
++}
++$finfo = @finfo_open(FILEINFO_NONE, $dir);
++var_dump(is_resource($finfo));
++if (is_resource($finfo)) {
++    finfo_close($finfo);
++}
++rmdir($dir);
++?>
++--EXPECT--
++bool(true)
 --- a/ext/fileinfo/libmagic/apprentice.c
 +++ b/ext/fileinfo/libmagic/apprentice.c
 @@ -1202,7 +1202,10 @@

@@ -11,6 +11,7 @@ This file records notable security, compatibility, build, and test changes in `p
 ### Build and tests
 
 - Made the `posix_kill()` parameter test independent of whether process group 999 exists on the CI host.
+- Added fileinfo regression coverage for loading an empty magic directory.
 
 ## 2026-12-29
 
