@@ -1,0 +1,38 @@
+Description: Skip qsort() when a magic-entry array is empty or singular
+ An empty magic directory leaves filearr NULL, and an empty magic set may leave
+ mentry[j] NULL. Do not pass either pointer to qsort() with a zero element
+ count; skip sorting until there are at least two entries. This avoids the
+ nonnull-argument undefined behavior while preserving the ordered result for
+ empty and single-entry arrays.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/fileinfo/libmagic/apprentice.c
++++ b/ext/fileinfo/libmagic/apprentice.c
+@@ -1202,7 +1202,10 @@
+ 			filearr[files++] = estrndup(mfn, (mflen > sizeof(mfn) - 1)? sizeof(mfn) - 1: mflen);
+ 		}
+ 		php_stream_closedir(dir);
+-		qsort(filearr, files, sizeof(*filearr), cmpstrp);
++		/* An empty directory leaves filearr NULL; qsort needs a valid base. */
++		if (files > 1) {
++			qsort(filearr, files, sizeof(*filearr), cmpstrp);
++		}
+ 		for (i = 0; i < files; i++) {
+ 			load_1(ms, action, filearr[i], &errs, mentry,
+ 			    mentrycount);
+@@ -1223,8 +1226,11 @@
+ 			}
+ 			i = set_text_binary(ms, mentry[j], mentrycount[j], i);
+ 		}
+-		qsort(mentry[j], mentrycount[j], sizeof(*mentry[j]),
+-		    apprentice_sort);
++		/* No array is allocated for an empty magic set. */
++		if (mentrycount[j] > 1) {
++			qsort(mentry[j], mentrycount[j], sizeof(*mentry[j]),
++			    apprentice_sort);
++		}
+ 
+ 		/*
+ 		 * Make sure that any level 0 "default" line is last

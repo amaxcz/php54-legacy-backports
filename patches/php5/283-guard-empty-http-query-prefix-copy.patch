@@ -1,0 +1,37 @@
+Description: Avoid passing a NULL prefix to memcpy() for nested numeric keys
+ Recursive calls to php_url_encode_hash_ex() pass num_prefix == NULL and
+ num_prefix_len == 0. When a nested array has an integer key, skip the prefix
+ copy unless its length is nonzero; the previous unconditional memcpy() passed
+ a NULL pointer to a nonnull API even for a zero-byte copy. The PHPT exercises
+ nested numeric keys and checks the existing query-string result.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/standard/http.c
++++ b/ext/standard/http.c
+@@ -121,8 +121,11 @@
+ 					p += key_prefix_len;
+ 				}
+ 
+-				memcpy(p, num_prefix, num_prefix_len);
+-				p += num_prefix_len;
++				/* Recursive numeric keys may have no prefix buffer. */
++				if (num_prefix_len) {
++					memcpy(p, num_prefix, num_prefix_len);
++					p += num_prefix_len;
++				}
+ 
+ 				memcpy(p, ekey, ekey_len);
+ 				p += ekey_len;
+--- /dev/null
++++ b/ext/standard/tests/http/http_build_query_nested_integer_keys.phpt
+@@ -0,0 +1,8 @@
++--TEST--
++http_build_query handles nested numeric keys without a numeric prefix
++--FILE--
++<?php
++echo http_build_query(array(array('nested'))), "\n";
++?>
++--EXPECT--
++0%5B0%5D=nested

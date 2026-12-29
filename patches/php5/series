@@ -278,3 +278,6 @@ fix-fpm-trace-uintptr-header.patch
 279-guard-null-soap-response-parameter.patch
 280-guard-mysqli-poll-null-input-array.patch
 281-bound-zend-strtod-exponent-accumulation.patch
+282-reject-empty-soap-http-header-block.patch
+283-guard-empty-http-query-prefix-copy.patch
+284-skip-empty-fileinfo-qsort.patch

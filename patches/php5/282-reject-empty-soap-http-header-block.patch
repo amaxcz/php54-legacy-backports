@@ -1,0 +1,81 @@
+Description: Reject SOAP responses with an empty HTTP header block
+ A blank first line makes get_http_headers() return success while leaving its
+ response pointer NULL. Check the pointer at the call site before the client
+ searches the response for cookies; this keeps malformed peer responses on the
+ existing SOAP error path instead of passing NULL to strstr(). The PHPT uses an
+ ephemeral loopback socket and does not create files.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/soap/php_http.c
++++ b/ext/soap/php_http.c
+@@ -831,7 +831,8 @@
+ 	}
+ 
+ 	do {
+-		if (!get_http_headers(stream, &http_headers, &http_header_size TSRMLS_CC)) {
++		if (!get_http_headers(stream, &http_headers,
++		        &http_header_size TSRMLS_CC) || http_headers == NULL) {
+ 			if (http_headers) {efree(http_headers);}
+ 			if (request != buf) {efree(request);}
+ 			php_stream_close(stream);
+--- /dev/null
++++ b/ext/soap/tests/soap_empty_http_header_block.phpt
+@@ -0,0 +1,56 @@
++--TEST--
++SOAP client handles an empty HTTP header block
++--SKIPIF--
++<?php
++if (!extension_loaded('soap') || !function_exists('pcntl_fork') || !function_exists('stream_socket_server')) {
++    die('skip SOAP, pcntl, and stream sockets are required');
++}
++?>
++--FILE--
++<?php
++$errno = 0;
++$errstr = '';
++$server = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
++if (!$server) {
++    echo "server-failed\n";
++    exit;
++}
++$address = stream_socket_get_name($server, FALSE);
++$port = substr(strrchr($address, ':'), 1);
++$pid = pcntl_fork();
++if ($pid == -1) {
++    fclose($server);
++    echo "fork-failed\n";
++    exit;
++}
++if ($pid == 0) {
++    $client = @stream_socket_accept($server, 5);
++    if (!$client) {
++        fclose($server);
++        exit(1);
++    }
++    while (($line = fgets($client)) !== FALSE && $line !== "\r\n") {
++    }
++    $written = fwrite($client, "\r\n");
++    fflush($client);
++    fclose($client);
++    fclose($server);
++    exit($written === 2 ? 0 : 1);
++}
++fclose($server);
++$soap = new SoapClient(NULL, array(
++    'location' => 'http://127.0.0.1:' . $port . '/',
++    'uri' => 'urn:empty-header-test',
++    'connection_timeout' => 5
++));
++try {
++    @$soap->__soapCall('ping', array());
++} catch (Exception $e) {
++}
++pcntl_waitpid($pid, $status);
++var_dump(pcntl_wifexited($status) && pcntl_wexitstatus($status) === 0);
++echo "completed\n";
++?>
++--EXPECT--
++bool(true)
++completed

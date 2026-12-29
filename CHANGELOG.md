@@ -26,6 +26,8 @@ This file records notable security, compatibility, build, and test changes in `p
 - Stopped PDO grouped fetch processing when a `PDO::FETCH_FUNC` callback throws without producing a result, preserving the pending exception instead of passing a NULL zval to array insertion.
 - Bounds-checked every read, count, and cross-reference in the SOAP disk WSDL cache parser; malformed entries are discarded and the WSDL is loaded from its source.
 - Prevented signed overflow in `zend_strtod()` when parsing overlong decimal exponents; Clang UBSan exposed the overflow in the existing Phar PHPT suite.
+- Rejected SOAP HTTP responses whose first header line is empty before the client searches the missing header buffer for cookies.
+- Avoided null zero-length prefix copies in nested `http_build_query()` calls and skipped `qsort()` when fileinfo entry arrays are empty or singular.
 
 ### Documentation
 
