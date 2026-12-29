@@ -9,7 +9,7 @@ Description: Reject str_pad results that exceed the string length limit
  verifies the guard without attempting a large allocation.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-29
 
 --- a/ext/standard/string.c
 +++ b/ext/standard/string.c
@@ -25,14 +25,15 @@ Last-Update: 2026-12-28
  	}
 --- a/ext/standard/tests/strings/str_pad_length_overflow.phpt
 +++ b/ext/standard/tests/strings/str_pad_length_overflow.phpt
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,11 @@
 +--TEST--
 +str_pad rejects a total result length above INT_MAX
 +--INI--
 +memory_limit=1M
 +--FILE--
 +<?php
-+var_dump(@str_pad("x", 2147483648));
++/* Two input bytes keep the old num_pad_chars < INT_MAX check from firing. */
++var_dump(@str_pad("xx", 2147483648));
 +?>
 +--EXPECT--
 +NULL

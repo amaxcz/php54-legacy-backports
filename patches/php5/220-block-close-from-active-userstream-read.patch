@@ -1,21 +1,50 @@
-Description: Prevent user stream read callbacks from closing the active stream
- php_userstreamop_read() continues to use the stream and its userstream state
- after invoking the userland stream_read() callback, and calls stream_eof()
- before returning. If either callback calls fclose() for the stream being read,
- the stream, its read buffer, and php_userstream_data_t are freed while the
- caller is still using them. This can produce invalid accesses and a crash.
-
- Set PHP_STREAM_FLAG_NO_FCLOSE for the duration of both callbacks, restoring the
- previous state immediately afterward. A close attempted by the callback is
- refused, leaving normal caller-controlled close behavior available after the
- read operation. Add a regression test that attempts fclose() from both methods.
+Description: Prevent user stream callbacks from closing their active stream
+ User stream callbacks can reenter fclose() while the caller still uses the
+ php_stream and its userstream state. Keep the stream alive through read,
+ write, flush, seek/tell, cast, and option callbacks, result conversion, and result
+ cleanup. Add regression tests for direct close attempts, callback reentry,
+ replacement stream corruption and callback redirection, and allocator-groomed
+ object state corruption.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-29
 
 --- a/main/streams/userspace.c
 +++ b/main/streams/userspace.c
-@@ -684,6 +684,7 @@
+@@ -623,6 +623,7 @@
+ 	zval func_name;
+ 	zval *retval = NULL;
+ 	int call_result;
++	int close_was_disabled;
+ 	php_userstream_data_t *us = (php_userstream_data_t *)stream->abstract;
+ 	zval **args[1];
+ 	zval *zbufptr;
+@@ -636,6 +637,9 @@
+ 	ZVAL_STRINGL(zbufptr, (char*)buf, count, 1);;
+ 	args[0] = &zbufptr;
+ 
++	/* Keep this stream alive until the write result has been processed. */
++	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+ 	call_result = call_user_function_ex(NULL,
+ 			&us->object,
+ 			&func_name,
+@@ -661,8 +665,13 @@
+ 		didwrite = count;
+ 	}
+ 
+-	if (retval)
++	if (retval) {
+ 		zval_ptr_dtor(&retval);
++	}
++
++	if (!close_was_disabled) {
++		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
++	}
+ 
+ 	return didwrite;
+ }
+@@ -673,6 +682,7 @@
  	zval *retval = NULL;
  	zval **args[1];
  	int call_result;
@@ -23,7 +52,7 @@ Last-Update: 2026-12-28
  	size_t didread = 0;
  	php_userstream_data_t *us = (php_userstream_data_t *)stream->abstract;
  	zval *zcount;
-@@ -696,12 +697,18 @@
+@@ -685,13 +695,15 @@
  	ZVAL_LONG(zcount, count);
  	args[0] = &zcount;
  
@@ -36,30 +65,352 @@ Last-Update: 2026-12-28
  			&retval,
  			1, args,
  			0, NULL TSRMLS_CC);
-+	if (!close_was_disabled) {
-+		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
-+	}
- 
+-
  	if (call_result == SUCCESS && retval != NULL) {
  		convert_to_string(retval);
-@@ -728,11 +735,17 @@
+ 		didread = Z_STRLEN_P(retval);
+@@ -717,12 +729,12 @@
  
  	ZVAL_STRINGL(&func_name, USERSTREAM_EOF, sizeof(USERSTREAM_EOF)-1, 0);
  
-+	/* stream_eof() can also reenter fclose() while the caller still owns stream. */
-+	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
-+	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
++	/* Keep the original close guard through stream_eof() and retval cleanup. */
  	call_result = call_user_function_ex(NULL,
  			&us->object,
  			&func_name,
  			&retval,
  			0, NULL, 0, NULL TSRMLS_CC);
+-
+ 	if (call_result == SUCCESS && retval != NULL && zval_is_true(retval)) {
+ 		stream->eof = 1;
+ 	} else if (call_result == FAILURE) {
+@@ -738,6 +750,10 @@
+ 		retval = NULL;
+ 	}
+ 
++	if (!close_was_disabled) {
++		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
++	}
++
+ 	return didread;
+ }
+ 
+@@ -772,12 +788,16 @@
+ 	zval func_name;
+ 	zval *retval = NULL;
+ 	int call_result;
++	int close_was_disabled;
+ 	php_userstream_data_t *us = (php_userstream_data_t *)stream->abstract;
+ 
+ 	assert(us != NULL);
+ 
+ 	ZVAL_STRINGL(&func_name, USERSTREAM_FLUSH, sizeof(USERSTREAM_FLUSH)-1, 0);
+ 
++	/* Keep this stream alive until the flush result has been destroyed. */
++	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+ 	call_result = call_user_function_ex(NULL,
+ 			&us->object,
+ 			&func_name,
+@@ -789,8 +809,13 @@
+ 	else
+ 		call_result = -1;
+ 
+-	if (retval)
++	if (retval) {
+ 		zval_ptr_dtor(&retval);
++	}
++
 +	if (!close_was_disabled) {
 +		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
 +	}
  
- 	if (call_result == SUCCESS && retval != NULL && zval_is_true(retval)) {
- 		stream->eof = 1;
+ 	return call_result;
+ }
+@@ -800,6 +825,7 @@
+ 	zval func_name;
+ 	zval *retval = NULL;
+ 	int call_result, ret;
++	int close_was_disabled;
+ 	php_userstream_data_t *us = (php_userstream_data_t *)stream->abstract;
+ 	zval **args[2];
+ 	zval *zoffs, *zwhence;
+@@ -816,6 +842,9 @@
+ 	ZVAL_LONG(zwhence, whence);
+ 	args[1] = &zwhence;
+ 
++	/* stream_seek() may close this stream; keep it alive through stream_tell(). */
++	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+ 	call_result = call_user_function_ex(NULL,
+ 			&us->object,
+ 			&func_name,
+@@ -831,10 +860,13 @@
+ 		stream->flags |= PHP_STREAM_FLAG_NO_SEEK;
+ 		/* there should be no retval to clean up */
+ 
+-		if (retval)
++		if (retval) {
+ 			zval_ptr_dtor(&retval);
+-
+-		return -1;
++			retval = NULL;
++		}
++
++		ret = -1;
++		goto out;
+ 	} else if (call_result == SUCCESS && retval != NULL && zval_is_true(retval)) {
+ 		ret = 0;
+ 	} else {
+@@ -847,7 +879,7 @@
+ 	}
+ 
+ 	if (ret) {
+-		return ret;
++		goto out;
+ 	}
+ 
+ 	/* now determine where we are */
+@@ -871,6 +903,12 @@
+ 
+ 	if (retval) {
+ 		zval_ptr_dtor(&retval);
++		retval = NULL;
++	}
++
++out:
++	if (!close_was_disabled) {
++		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
+ 	}
+ 	return ret;
+ }
+@@ -963,6 +1001,11 @@
+ 	int ret = PHP_STREAM_OPTION_RETURN_NOTIMPL;
+ 	zval *zvalue = NULL;
+ 	zval **args[3];
++	int close_was_disabled;
++
++	/* User option callbacks may close the stream while this function still uses it. */
++	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+ 
+ 	switch (option) {
+ 	case PHP_STREAM_OPTION_CHECK_LIVENESS:
+@@ -1147,6 +1190,10 @@
+ 		zval_ptr_dtor(&zvalue);
+ 	}
+ 
++	if (!close_was_disabled) {
++		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
++	}
++
+ 	return ret;
+ }
+ 
+@@ -1597,6 +1644,7 @@
+ 	php_stream * intstream = NULL;
+ 	int call_result;
+ 	int ret = FAILURE;
++	int close_was_disabled;
+ 
+ 	ZVAL_STRINGL(&func_name, USERSTREAM_CAST, sizeof(USERSTREAM_CAST)-1, 0);
+ 
+@@ -1611,6 +1659,9 @@
+ 	}
+ 	args[0] = &zcastas;
+ 
++	/* The cast callback may close this stream while its caller still uses it. */
++	close_was_disabled = (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++	stream->flags |= PHP_STREAM_FLAG_NO_FCLOSE;
+ 	call_result = call_user_function_ex(NULL,
+ 			&us->object,
+ 			&func_name,
+@@ -1647,6 +1698,9 @@
+ 	if (zcastas) {
+ 		zval_ptr_dtor(&zcastas);
+ 	}
++	if (!close_was_disabled) {
++		stream->flags &= ~PHP_STREAM_FLAG_NO_FCLOSE;
++	}
+ 
+ 	return ret;
+ }
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_flush_callback_cannot_close_active_stream.phpt
+@@ -0,0 +1,24 @@
++--TEST--
++User stream flush callback cannot close the active stream
++--FILE--
++<?php
++class ActiveCallbackCloseWrapper {
++	public $context;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_write($data) { return strlen($data); }
++	function stream_flush() {
++		$GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++		return true;
++	}
++}
++stream_wrapper_register('activecallbackclose', 'ActiveCallbackCloseWrapper');
++$GLOBALS['active_stream'] = fopen('activecallbackclose://active', 'w+');
++var_dump(@fflush($GLOBALS['active_stream']));
++var_dump($GLOBALS['close_result']);
++var_dump(is_resource($GLOBALS['active_stream']));
++if (is_resource($GLOBALS['active_stream'])) fclose($GLOBALS['active_stream']);
++?>
++--EXPECT--
++bool(true)
++bool(false)
++bool(true)
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_liveness_cannot_close_active_stream.phpt
+@@ -0,0 +1,24 @@
++--TEST--
++User stream liveness callback cannot close the active stream
++--FILE--
++<?php
++class LivenessCloseWrapper {
++    public $context;
++    function stream_open($path, $mode, $options, &$opened_path) { return true; }
++    function stream_read($count) { return 'x'; }
++    function stream_eof() {
++        $GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++        return array('invalid boolean result');
++    }
++}
++stream_wrapper_register('livenessclose', 'LivenessCloseWrapper');
++$active_stream = fopen('livenessclose://test', 'r');
++var_dump(feof($active_stream));
++var_dump($GLOBALS['close_result']);
++var_dump(is_resource($active_stream));
++fclose($active_stream);
++?>
++--EXPECT--
++bool(true)
++bool(false)
++bool(true)
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_liveness_close_cannot_corrupt_object_10.phpt
+@@ -0,0 +1,35 @@
++--TEST--
++User stream EOF callback cannot corrupt a reused 10-property object
++--FILE--
++<?php
++class LivenessGroomMarker {
++	public $p0 = 0x41414141;
++	public $p1 = 0x41414141;
++	public $p2 = 0x41414141;
++	public $p3 = 0x41414141;
++	public $p4 = 0x41414141;
++	public $p5 = 0x41414141;
++	public $p6 = 0x41414141;
++	public $p7 = 0x41414141;
++	public $p8 = 0x41414141;
++	public $p9 = 0x41414141;
++}
++class LivenessObjectGroomWrapper {
++	public $context;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_read($count) { return 'R'; }
++	function stream_eof() {
++		$GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++		$GLOBALS['marker'] = new LivenessGroomMarker();
++		return true;
++	}
++}
++stream_wrapper_register('livenessobject', 'LivenessObjectGroomWrapper');
++$GLOBALS['active_stream'] = fopen('livenessobject://active', 'r');
++@feof($GLOBALS['active_stream']);
++var_dump($GLOBALS['close_result']);
++var_dump(gettype($GLOBALS['marker']->p3));
++?>
++--EXPECT--
++bool(false)
++string(7) "integer"
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_liveness_close_cannot_corrupt_object_12.phpt
+@@ -0,0 +1,37 @@
++--TEST--
++User stream EOF callback cannot corrupt a reused 12-property object
++--FILE--
++<?php
++class LivenessGroomMarker {
++	public $p0 = 0x41414141;
++	public $p1 = 0x41414141;
++	public $p2 = 0x41414141;
++	public $p3 = 0x41414141;
++	public $p4 = 0x41414141;
++	public $p5 = 0x41414141;
++	public $p6 = 0x41414141;
++	public $p7 = 0x41414141;
++	public $p8 = 0x41414141;
++	public $p9 = 0x41414141;
++	public $p10 = 0x41414141;
++	public $p11 = 0x41414141;
++}
++class LivenessObjectGroomWrapper {
++	public $context;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_read($count) { return 'R'; }
++	function stream_eof() {
++		$GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++		$GLOBALS['marker'] = new LivenessGroomMarker();
++		return true;
++	}
++}
++stream_wrapper_register('livenessobject', 'LivenessObjectGroomWrapper');
++$GLOBALS['active_stream'] = fopen('livenessobject://active', 'r');
++@feof($GLOBALS['active_stream']);
++var_dump($GLOBALS['close_result']);
++var_dump(gettype($GLOBALS['marker']->p4));
++?>
++--EXPECT--
++bool(false)
++string(7) "integer"
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_liveness_close_does_not_corrupt_reused_stream.phpt
+@@ -0,0 +1,42 @@
++--TEST--
++User stream liveness callback cannot corrupt a replacement stream
++--FILE--
++<?php
++class ReplacementStreamWrapper {
++    public $context;
++    public static $eof_calls = 0;
++    function stream_open($path, $mode, $options, &$opened_path) { return true; }
++    function stream_read($count) { return 'r'; }
++    function stream_eof() {
++        self::$eof_calls++;
++        return false;
++    }
++}
++class TriggerStreamWrapper {
++    public $context;
++    function stream_open($path, $mode, $options, &$opened_path) { return true; }
++    function stream_read($count) { return 't'; }
++    function stream_eof() {
++        $GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++        $GLOBALS['replacement_stream'] = fopen('replacement://target', 'r');
++        return true;
++    }
++}
++stream_wrapper_register('replacement', 'ReplacementStreamWrapper');
++stream_wrapper_register('trigger', 'TriggerStreamWrapper');
++$active_stream = fopen('trigger://active', 'r');
++$GLOBALS['active_stream'] = $active_stream;
++var_dump(@feof($active_stream));
++var_dump($GLOBALS['close_result']);
++var_dump(is_resource($GLOBALS['replacement_stream']));
++var_dump(@feof($GLOBALS['replacement_stream']));
++var_dump(ReplacementStreamWrapper::$eof_calls);
++if (is_resource($active_stream)) fclose($active_stream);
++if (is_resource($GLOBALS['replacement_stream'])) fclose($GLOBALS['replacement_stream']);
++?>
++--EXPECT--
++bool(true)
++bool(false)
++bool(true)
++bool(false)
++int(1)
 --- /dev/null
 +++ b/ext/standard/tests/streams/userstream_read_cannot_close_active_stream.phpt
 @@ -0,0 +1,33 @@
@@ -94,5 +445,181 @@ Last-Update: 2026-12-28
 +--EXPECT--
 +string(1) "x"
 +bool(false)
++bool(false)
++bool(true)
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_read_close_cannot_redirect_eof_callback.phpt
+@@ -0,0 +1,42 @@
++--TEST--
++User stream read callback cannot redirect the following EOF callback to a replacement stream
++--FILE--
++<?php
++class ReplacementReadCallbackWrapper {
++	public $context;
++	public static $eof_calls = 0;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_read($count) { return 'R'; }
++	function stream_eof() { self::$eof_calls++; return false; }
++}
++class TriggerReadCallbackWrapper {
++	public $context;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_read($count) {
++		$GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++		$GLOBALS['replacement_stream'] = @fopen('readcbreplacement://target', 'r');
++		stream_set_chunk_size($GLOBALS['replacement_stream'], 1);
++		$GLOBALS['primed'] = @fread($GLOBALS['replacement_stream'], 1);
++		return 'T';
++	}
++	function stream_eof() { return false; }
++}
++stream_wrapper_register('readcbreplacement', 'ReplacementReadCallbackWrapper');
++stream_wrapper_register('readcbtrigger', 'TriggerReadCallbackWrapper');
++$GLOBALS['active_stream'] = fopen('readcbtrigger://active', 'r');
++stream_set_chunk_size($GLOBALS['active_stream'], 1);
++var_dump(@fread($GLOBALS['active_stream'], 1));
++var_dump($GLOBALS['close_result']);
++var_dump($GLOBALS['primed']);
++var_dump(ReplacementReadCallbackWrapper::$eof_calls);
++var_dump(@fread($GLOBALS['replacement_stream'], 1));
++var_dump(ReplacementReadCallbackWrapper::$eof_calls);
++if (is_resource($GLOBALS['replacement_stream'])) fclose($GLOBALS['replacement_stream']);
++?>
++--EXPECT--
++string(1) "T"
++bool(false)
++string(1) "R"
++int(1)
++string(1) "R"
++int(2)
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_read_return_tostring_cannot_close_active_stream.phpt
+@@ -0,0 +1,27 @@
++--TEST--
++User stream read return conversion cannot close the active stream
++--FILE--
++<?php
++class CloseOnString {
++    function __toString() {
++        $GLOBALS['stringify_close_result'] = @fclose($GLOBALS['active_stream']);
++        return 'x';
++    }
++}
++class StringifyCloseWrapper {
++    public $context;
++    function stream_open($path, $mode, $options, &$opened_path) { return true; }
++    function stream_read($count) { return new CloseOnString(); }
++    function stream_eof() { return false; }
++}
++stream_wrapper_register('stringifyclose', 'StringifyCloseWrapper');
++$active_stream = fopen('stringifyclose://test', 'r');
++var_dump(fread($active_stream, 1));
++var_dump($GLOBALS['stringify_close_result']);
++var_dump(is_resource($active_stream));
++fclose($active_stream);
++?>
++--EXPECT--
++string(1) "x"
++bool(false)
++bool(true)
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_seek_close_cannot_redirect_tell_callback.phpt
+@@ -0,0 +1,38 @@
++--TEST--
++User stream seek callback cannot redirect stream_tell to a replacement stream
++--FILE--
++<?php
++class ReplacementSeekWrapper {
++	public $context;
++	public static $tell_calls = 0;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_seek($offset, $whence) { return true; }
++	function stream_tell() { self::$tell_calls++; return 0; }
++	function stream_read($count) { return 'R'; }
++	function stream_eof() { return false; }
++}
++class TriggerSeekWrapper {
++	public $context;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_seek($offset, $whence) {
++		$GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++		$GLOBALS['replacement_stream'] = @fopen('seekreplacement://target', 'r');
++		return true;
++	}
++	function stream_tell() { return 0; }
++	function stream_read($count) { return 'T'; }
++	function stream_eof() { return false; }
++}
++stream_wrapper_register('seekreplacement', 'ReplacementSeekWrapper');
++stream_wrapper_register('seektrigger', 'TriggerSeekWrapper');
++$GLOBALS['active_stream'] = fopen('seektrigger://active', 'r');
++var_dump(@fseek($GLOBALS['active_stream'], 0));
++var_dump($GLOBALS['close_result']);
++var_dump(ReplacementSeekWrapper::$tell_calls);
++if (is_resource($GLOBALS['active_stream'])) fclose($GLOBALS['active_stream']);
++if (is_resource($GLOBALS['replacement_stream'])) fclose($GLOBALS['replacement_stream']);
++?>
++--EXPECT--
++int(0)
++bool(false)
++int(0)
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_write_callback_cannot_close_active_stream.phpt
+@@ -0,0 +1,23 @@
++--TEST--
++User stream write callback cannot close the active stream
++--FILE--
++<?php
++class ActiveCallbackCloseWrapper {
++	public $context;
++	function stream_open($path, $mode, $options, &$opened_path) { return true; }
++	function stream_write($data) {
++		$GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++		return strlen($data);
++	}
++}
++stream_wrapper_register('activecallbackclose', 'ActiveCallbackCloseWrapper');
++$GLOBALS['active_stream'] = fopen('activecallbackclose://active', 'w+');
++var_dump(@fwrite($GLOBALS['active_stream'], 'x'));
++var_dump($GLOBALS['close_result']);
++var_dump(is_resource($GLOBALS['active_stream']));
++if (is_resource($GLOBALS['active_stream'])) fclose($GLOBALS['active_stream']);
++?>
++--EXPECT--
++int(1)
++bool(false)
++bool(true)
+--- /dev/null
++++ b/ext/standard/tests/streams/userstream_cast_callback_cannot_close_active_stream.phpt
+@@ -0,0 +1,31 @@
++--TEST--
++User stream cast callback cannot close the active stream
++--FILE--
++<?php
++class CastCloseWrapper {
++    public $context;
++    function stream_open($path, $mode, $options, &$opened_path) { return true; }
++    function stream_cast($castas) {
++        $GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
++        return $GLOBALS['socket_pair'][0];
++    }
++    function stream_read($count) { return 'R'; }
++    function stream_eof() { return false; }
++}
++stream_wrapper_register('castclose', 'CastCloseWrapper');
++$GLOBALS['socket_pair'] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
++$GLOBALS['active_stream'] = fopen('castclose://active', 'r');
++$read = array($GLOBALS['active_stream']);
++$write = NULL;
++$except = NULL;
++var_dump(@stream_select($read, $write, $except, 0));
++var_dump($GLOBALS['close_result']);
++var_dump(is_resource($GLOBALS['active_stream']));
++if (is_resource($GLOBALS['active_stream'])) fclose($GLOBALS['active_stream']);
++fclose($GLOBALS['socket_pair'][0]);
++fclose($GLOBALS['socket_pair'][1]);
++?>
++--EXPECT--
++int(0)
 +bool(false)
 +bool(true)
