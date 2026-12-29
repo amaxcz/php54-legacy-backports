@@ -1,0 +1,95 @@
+Description: Handle Oniguruma parser node allocation failures safely
+ The regular expression parser builds list and alternation nodes with malloc.
+ When allocation fails, node_new_list() and node_new_alt() return NULL. The
+ parser previously dereferenced those results immediately, causing a crash
+ instead of returning ONIGERR_MEMORY. Some parser error paths also retained
+ partially built trees or unattached nodes. Check each allocation before using
+ it and free the separately owned partial nodes on failure. This keeps the
+ existing parser error contract and does not change successful parsing.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/mbstring/oniguruma/regparse.c
++++ b/ext/mbstring/oniguruma/regparse.c
+@@ -5204,10 +5204,19 @@
+   }
+   else {
+     *top  = node_new_list(node, NULL);
++    if (IS_NULL(*top)) {
++      /* node_new_list() does not take ownership when allocation fails. */
++      onig_node_free(node);
++      return ONIGERR_MEMORY;
++    }
+     headp = &(NCONS(*top).right);
+     while (r != TK_EOT && r != term && r != TK_ALT) {
+       r = parse_exp(&node, tok, term, src, end, env);
+-      if (r < 0) return r;
++      if (r < 0) {
++        onig_node_free(*top);
++        *top = NULL;
++        return r;
++      }
+ 
+       if (NTYPE(node) == N_LIST) {
+ 	*headp = node;
+@@ -5216,6 +5225,13 @@
+       }
+       else {
+ 	*headp = node_new_list(node, NULL);
++	if (IS_NULL(*headp)) {
++	  /* Keep the parser's partial tree and the unattached node separate. */
++	  onig_node_free(node);
++	  onig_node_free(*top);
++	  *top = NULL;
++	  return ONIGERR_MEMORY;
++	}
+ 	headp = &(NCONS(*headp).right);
+       }
+     }
+@@ -5244,17 +5260,35 @@
+   }
+   else if (r == TK_ALT) {
+     *top  = node_new_alt(node, NULL);
++    if (IS_NULL(*top)) {
++      /* node_new_alt() leaves node owned by the caller on failure. */
++      onig_node_free(node);
++      return ONIGERR_MEMORY;
++    }
+     headp = &(NCONS(*top).right);
+     while (r == TK_ALT) {
+       r = fetch_token(tok, src, end, env);
+-      if (r < 0) return r;
++      if (r < 0) {
++        onig_node_free(*top);
++        *top = NULL;
++        return r;
++      }
+       r = parse_branch(&node, tok, term, src, end, env);
+       if (r < 0) {
+         onig_node_free(node);
++        onig_node_free(*top);
++        *top = NULL;
+         return r;
+       }
+ 
+       *headp = node_new_alt(node, NULL);
++	if (IS_NULL(*headp)) {
++	  /* The branch node is not linked into the tree when allocation fails. */
++	  onig_node_free(node);
++	  onig_node_free(*top);
++	  *top = NULL;
++	  return ONIGERR_MEMORY;
++	}
+       headp = &(NCONS(*headp).right);
+     }
+ 
+@@ -5263,6 +5297,8 @@
+   }
+   else {
+   err:
++    onig_node_free(*top);
++    *top = NULL;
+     if (term == TK_SUBEXP_CLOSE)
+       return ONIGERR_END_PATTERN_WITH_UNMATCHED_PARENTHESIS;
+     else

@@ -1,0 +1,61 @@
+Description: Handle omitted nullable arrays in mysqli_poll conversion
+ mysqli_poll() accepts NULL for its read and write arrays. A NULL read array
+ reaches both mysqlnd_stream_array_check_for_readiness(), which dereferenced
+ the NULL native array, and the dont-poll conversion helper, which dereferenced
+ the NULL input zval. Treat the absent array as empty at both boundaries.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/mysqli/mysqli_nonapi.c
++++ b/ext/mysqli/mysqli_nonapi.c
+@@ -737,8 +737,10 @@
+ 	int ret = 0;
+ 
+ 	ALLOC_HASHTABLE(new_hash);
+-	zend_hash_init(new_hash, zend_hash_num_elements(Z_ARRVAL_P(in_zval_array)), NULL, ZVAL_PTR_DTOR, 0);
+-	if (in_array) {
++	zend_hash_init(new_hash,
++			in_zval_array ? zend_hash_num_elements(Z_ARRVAL_P(in_zval_array)) : 0,
++			NULL, ZVAL_PTR_DTOR, 0);
++	if (in_array && in_zval_array) {
+ 		for (zend_hash_internal_pointer_reset(Z_ARRVAL_P(in_zval_array));
+ 			 zend_hash_get_current_data(Z_ARRVAL_P(in_zval_array), (void **) &elem) == SUCCESS;
+ 			 zend_hash_move_forward(Z_ARRVAL_P(in_zval_array)))
+--- a/ext/mysqlnd/mysqlnd.c
++++ b/ext/mysqlnd/mysqlnd.c
+@@ -1127,8 +1127,13 @@
+ MYSQLND ** mysqlnd_stream_array_check_for_readiness(MYSQLND ** conn_array TSRMLS_DC)
+ {
+ 	int cnt = 0;
+ 	MYSQLND **p = conn_array, **p_p;
+ 	MYSQLND **ret = NULL;
+ 
++	/* mysqli_poll() permits an omitted read array. */
++	if (!conn_array) {
++		return NULL;
++	}
++
+ 	while (*p) {
+ 		if (CONN_GET_STATE((*p)->data) <= CONN_READY || CONN_GET_STATE((*p)->data) == CONN_QUIT_SENT) {
+--- /dev/null
++++ b/ext/mysqli/tests/mysqli_poll_null_read_array.phpt
+@@ -0,0 +1,18 @@
++--TEST--
++mysqli_poll handles a NULL read array when the error array is present
++--SKIPIF--
++<?php
++if (!extension_loaded('mysqli') || !function_exists('mysqli_poll')) die('skip mysqli extension not available');
++?>
++--FILE--
++<?php
++$read = NULL;
++$error = array();
++$dontPoll = array();
++if (@mysqli_poll($read, $error, $dontPoll, 0) !== false) {
++    echo "unexpected result\n";
++}
++echo "completed\n";
++?>
++--EXPECT--
++completed

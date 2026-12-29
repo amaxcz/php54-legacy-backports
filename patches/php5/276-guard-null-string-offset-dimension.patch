@@ -1,0 +1,27 @@
+Description: Return safely when a string dimension has no offset zval
+ The string-dimension read path checks for a NULL offset before making an
+ error-handler-safe copy, but later unconditionally reads the offset type.
+ Return the shared uninitialized zval when no offset operand exists so an
+ absent VM operand cannot be dereferenced. Normal compiled reads always carry
+ an offset and retain their existing behavior.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/Zend/zend_execute.c
++++ b/Zend/zend_execute.c
+@@ -1272,7 +1272,13 @@
+ 				zval container_copy, dim_copy;
+ 				zend_bool container_copied = 0, dim_copied = 0;
+ 
+-				if (dim && Z_TYPE_P(dim) != IS_LONG) {
++				if (dim == NULL) {
++					AI_SET_PTR(result, &EG(uninitialized_zval));
++					PZVAL_LOCK(&EG(uninitialized_zval));
++					return;
++				}
++
++				if (Z_TYPE_P(dim) != IS_LONG) {
+ 					/* Error handlers may release or replace these variables. */
+ 					ZVAL_STRINGL(&container_copy, Z_STRVAL_P(container), Z_STRLEN_P(container), 1);
+ 					INIT_PZVAL(&container_copy);

@@ -1,0 +1,97 @@
+Description: Return a regex memory error when character-set allocation fails
+ allocset() assigned realloc() results directly to the live pointers, then
+ continued with pointer arithmetic and character-set initialization even when
+ either allocation failed. This could dereference NULL and crash PHP while
+ compiling an ereg pattern. Preserve old pointers until realloc succeeds,
+ report REG_ESPACE, return no set, and stop p_bracket() before any set access.
+ Increment the set count only after successful initialization.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/ereg/regex/regcomp.c
++++ b/ext/ereg/regex/regcomp.c
+@@ -578,6 +578,8 @@
+ {
+ 	register cset *cs = allocset(p);
+ 	register int invert = 0;
++	if (cs == NULL)
++		return;
+ 
+ 	/* Dept of Truly Sickening Special-Case Kludges */
+ 	if (p->next + 5 < p->end && strncmp((const char *)p->next, "[:<:]]", 6) == 0) {
+@@ -972,10 +974,12 @@
+ static cset *
+ allocset(register struct parse *p)
+ {
+-	register int no = p->g->ncsets++;
++	register int no = p->g->ncsets;
+ 	register size_t nc;
+ 	register size_t nbytes;
+ 	register cset *cs;
++	register cset *sets;
++	register uch *setbits;
+ 	register size_t css = (size_t)p->g->csetsize;
+ 	register int i;
+ 
+@@ -985,36 +989,42 @@
+ 		assert(nc % CHAR_BIT == 0);
+ 		nbytes = nc / CHAR_BIT * css;
+ 		if (p->g->sets == NULL)
+-			p->g->sets = (cset *)malloc(nc * sizeof(cset));
++			sets = (cset *)malloc(nc * sizeof(cset));
+ 		else
+-			p->g->sets = (cset *)realloc((unsigned char *)p->g->sets,
+-							nc * sizeof(cset));
++			sets = (cset *)realloc((unsigned char *)p->g->sets,
++								nc * sizeof(cset));
++		if (sets == NULL) {
++			SETERROR(REG_ESPACE);
++			return NULL;
++		}
++		p->g->sets = sets;
+ 		if (p->g->setbits == NULL)
+-			p->g->setbits = (uch *)malloc(nbytes);
++			setbits = (uch *)malloc(nbytes);
+ 		else {
+-			p->g->setbits = (uch *)realloc((unsigned char *)p->g->setbits,
+-								nbytes);
+-			/* xxx this isn't right if setbits is now NULL */
+-			for (i = 0; i < no; i++)
+-				p->g->sets[i].ptr = p->g->setbits + css*(i/CHAR_BIT);
++			setbits = (uch *)realloc((unsigned char *)p->g->setbits,
++									nbytes);
+ 		}
+-		if (p->g->sets != NULL && p->g->setbits != NULL)
+-			(void) memset((unsigned char *)p->g->setbits + (nbytes - css),
+-								0, css);
+-		else {
+-			no = 0;
++		if (setbits == NULL) {
+ 			SETERROR(REG_ESPACE);
+-			/* caller's responsibility not to do set ops */
++			return NULL;
+ 		}
+-	}
+-
+-	assert(p->g->sets != NULL);	/* xxx */
++		p->g->setbits = setbits;
++		for (i = 0; i < no; i++)
++			p->g->sets[i].ptr = p->g->setbits + css*(i/CHAR_BIT);
++		(void) memset((unsigned char *)p->g->setbits + (nbytes - css), 0, css);
++	}
++
++	if (p->g->sets == NULL || p->g->setbits == NULL) {
++		SETERROR(REG_ESPACE);
++		return NULL;
++	}
+ 	cs = &p->g->sets[no];
+ 	cs->ptr = p->g->setbits + css*((no)/CHAR_BIT);
+ 	cs->mask = 1 << ((no) % CHAR_BIT);
+ 	cs->hash = 0;
+ 	cs->smultis = 0;
+ 	cs->multis = NULL;
++	p->g->ncsets++;
+ 
+ 	return(cs);
+ }

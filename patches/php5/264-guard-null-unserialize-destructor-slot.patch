@@ -1,0 +1,171 @@
+Description: Guard destructor registration without an unserialization table
+ The destructor-slot helper returns NULL when no unserialization table is active.
+ var_push_dtor() previously dereferenced that result before recording the zval.
+ Return when no slot exists so an absent optional tracking table cannot cause a
+ null-pointer write. Normal unserialization paths with an active table are
+ unchanged.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/standard/var_unserializer.c
++++ b/ext/standard/var_unserializer.c
+@@ -97,6 +97,10 @@
+ PHPAPI void var_push_dtor(php_unserialize_data_t *var_hashx, zval **rval)
+ {
+ 	zval **slot = get_var_push_dtor_slot(var_hashx);
++	if (!slot) {
++		/* There is no active unserialization table to own this destructor. */
++		return;
++	}
+ 	Z_ADDREF_PP(rval);
+ 	*slot = *rval;
+ }
+@@ -295,21 +299,24 @@
+ 
+ 
+ 
+-static inline long parse_iv2(const unsigned char *p, const unsigned char **q)
++static inline long parse_iv2(const unsigned char *p, const unsigned char *max, const unsigned char **q)
+ {
+ 	char cursor;
+ 	long result = 0;
+ 	int neg = 0;
+ 
+-	switch (*p) {
+-		case '-':
+-			neg++;
+-			/* fall-through */
+-		case '+':
+-			p++;
+-	}
+-
+-	while (1) {
++	/* The input slice may not have a NUL byte after max. */
++	if (p < max) {
++		switch (*p) {
++			case '-':
++				neg++;
++				/* fall-through */
++			case '+':
++				p++;
++		}
++	}
++
++	while (p < max) {
+ 		cursor = (char)*p;
+ 		if (cursor >= '0' && cursor <= '9') {
+ 			result = result * 10 + (size_t)(cursor - (unsigned char)'0');
+@@ -323,9 +330,9 @@
+ 	return result;
+ }
+ 
+-static inline long parse_iv(const unsigned char *p)
+-{
+-	return parse_iv2(p, NULL);
++static inline long parse_iv(const unsigned char *p, const unsigned char *max)
++{
++	return parse_iv2(p, max, NULL);
+ }
+ 
+ /* no need to check for length - re2c already did */
+@@ -427,19 +434,21 @@
+ static inline int object_custom(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ {
+ 	long datalen;
+-
+-	if ((max - (*p)) < 3) {
++	const unsigned char *length_end;
++
++	/* Keep both the length scan and the following two-byte delimiter in range. */
++	if (max - *p < 2) {
+ 		zend_error(E_WARNING, "Insufficient data for unserializing");
+ 		return 0;
+ 	}
+ 
+-	datalen = parse_iv2((*p) + 2, p);
+-
+-	if ((max - (*p)) < 2) {
++	datalen = parse_iv2((*p) + 2, max, &length_end);
++
++	if (max - length_end < 2) {
+ 		zend_error(E_WARNING, "Insufficient data for unserializing");
+ 		return 0;
+ 	}
+-	(*p) += 2;
++	*p = length_end + 2;
+ 
+ 	if (datalen < 0 || (max - (*p)) <= datalen) {
+ 		zend_error(E_WARNING, "Insufficient data for unserializing - %ld required, %ld present", datalen, (long)(max - (*p)));
+@@ -461,15 +470,21 @@
+ static inline long object_common1(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
+ {
+ 	long elements;
+-
+-	if( *p >= max - 2) {
++	const unsigned char *length_end;
++
++	/* The body starts after a two-byte delimiter following the element count. */
++	if (max - *p < 2) {
+ 		zend_error(E_WARNING, "Bad unserialize data");
+ 		return -1;
+ 	}
+ 
+-	elements = parse_iv2((*p) + 2, p);
+-
+-	(*p) += 2;
++	elements = parse_iv2((*p) + 2, max, &length_end);
++	if (max - length_end < 2) {
++		zend_error(E_WARNING, "Bad unserialize data");
++		return -1;
++	}
++
++	*p = length_end + 2;
+ 
+ 	/* The internal class check here is a BC fix only, userspace classes implementing the
+ 	Serializable interface have eventually an inconsistent behavior at this place when
+@@ -1017,7 +1032,7 @@
+ 	++YYCURSOR;
+ #line 708 "ext/standard/var_unserializer.re"
+ 	{
+-	long elements = parse_iv(start + 2);
++	long elements = parse_iv(start + 2, max);
+ 	/* use iv() not uiv() in order to check data range */
+ 	*p = YYCURSOR;
+     if (!var_hash) return 0;
+@@ -1543,7 +1558,7 @@
+ #endif
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+-	ZVAL_LONG(*rval, parse_iv(start + 2));
++	ZVAL_LONG(*rval, parse_iv(start + 2, max));
+ 	return 1;
+ }
+ #line 1515 "<stdout>"
+@@ -1566,7 +1581,7 @@
+ 	{
+ 	*p = YYCURSOR;
+ 	INIT_PZVAL(*rval);
+-	ZVAL_BOOL(*rval, parse_iv(start + 2));
++	ZVAL_BOOL(*rval, parse_iv(start + 2, max));
+ 	return 1;
+ }
+ #line 1538 "<stdout>"
+@@ -1639,7 +1654,7 @@
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
+ 
+-	id = parse_iv(start + 2) - 1;
++	id = parse_iv(start + 2, max) - 1;
+ 	if (id == -1 || var_access(var_hash, id, &rval_ref) != SUCCESS) {
+ 		return 0;
+ 	}
+@@ -1715,7 +1730,7 @@
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
+ 
+-	id = parse_iv(start + 2) - 1;
++	id = parse_iv(start + 2, max) - 1;
+ 	if (id == -1 || var_access(var_hash, id, &rval_ref) != SUCCESS) {
+ 		return 0;
+ 	}

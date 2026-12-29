@@ -1,0 +1,22 @@
+Description: Provide a non-NULL message when mysqlnd transport setup fails
+ php_stream_xport_create() can return no stream without supplying an error
+ string. Passing that NULL value to SET_CLIENT_ERROR() reaches strlcpy(),
+ whose source argument must be non-NULL. Supply a stable fallback message
+ while preserving a transport-provided error when available.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/mysqlnd/mysqlnd_net.c
++++ b/ext/mysqlnd/mysqlnd_net.c
+@@ -178,7 +178,9 @@
+ 			mnd_sprintf_free(hashed_details);
+ 		}
+ 		errcode = CR_CONNECTION_ERROR;
+-		SET_CLIENT_ERROR(*error_info, errcode? errcode:CR_CONNECTION_ERROR, UNKNOWN_SQLSTATE, errstr);
++		/* A failed stream transport may not provide an error string. */
++		SET_CLIENT_ERROR(*error_info, errcode ? errcode : CR_CONNECTION_ERROR,
++					 UNKNOWN_SQLSTATE, errstr ? errstr : "Connection failed");
+ 		if (errstr) {
+ 			/* no mnd_ since we don't allocate it */
+ 			efree(errstr);

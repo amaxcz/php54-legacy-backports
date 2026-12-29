@@ -1,0 +1,26 @@
+Description: Handle SQLite aggregate context allocation failure
+ sqlite3_aggregate_context() may return NULL when SQLite cannot allocate the
+ per-aggregate state. The callback previously dereferenced that result while
+ testing whether the state was initialized. Report the allocation failure to
+ SQLite and release the still-empty argument vector before returning.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/pdo_sqlite/sqlite_driver.c
++++ b/ext/pdo_sqlite/sqlite_driver.c
+@@ -345,6 +345,14 @@
+ 	if (is_agg) {
+ 		/* summon the aggregation context */
+ 		agg_context = (zval**)sqlite3_aggregate_context(context, sizeof(zval*));
++		if (!agg_context) {
++			/* SQLite returns NULL when it cannot allocate aggregate state. */
++			if (zargs) {
++				efree(zargs);
++			}
++			sqlite3_result_error(context, "out of memory", -1);
++			return FAILURE;
++		}
+ 		if (!*agg_context) {
+ 			MAKE_STD_ZVAL(*agg_context);
+ 			ZVAL_NULL(*agg_context);

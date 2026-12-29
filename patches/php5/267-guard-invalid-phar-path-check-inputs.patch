@@ -1,0 +1,30 @@
+Description: Reject invalid pointers and lengths in Phar path checks
+ phar_path_check() dereferenced its pointer and length arguments before
+ validating them. A NULL path pointer or negative length from an internal
+ caller could therefore cause undefined pointer arithmetic or a SIGSEGV while
+ validating an archive path. Reject those invalid inputs before forming the
+ parser cursor and return the existing invalid-entry result.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/phar/phar_path_check.c
++++ b/ext/phar/phar_path_check.c
+@@ -24,8 +24,16 @@
+ 
+ phar_path_check_result phar_path_check(char **s, int *len, const char **error)
+ {
+-	const unsigned char *p = (const unsigned char*)*s;
++	const unsigned char *p;
+ 	const unsigned char *m = NULL;
++
++	if (s == NULL || *s == NULL || len == NULL || *len < 0) {
++		if (error) {
++			*error = "invalid path";
++		}
++		return pcr_err_empty_entry;
++	}
++	p = (const unsigned char*)*s;
+ 
+ 	if (*len == 1 && *p == '.') {
+ 		*error = "current directory reference";

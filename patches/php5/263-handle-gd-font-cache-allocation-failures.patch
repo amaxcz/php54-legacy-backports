@@ -1,0 +1,104 @@
+Description: Handle GD font-cache allocation failures without null dereferences
+ The GD font cache did not check allocation of its cache head or a new cache
+ entry. On failure it could dereference NULL after creating font or glyph
+ userdata. Check cache allocations, release userdata when it cannot be cached,
+ and propagate failure through the FreeType drawing path with its existing
+ cleanup. Release the FreeType library if cache setup fails.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/gd/libgd/gdcache.c
++++ b/ext/gd/libgd/gdcache.c
+@@ -63,6 +63,8 @@
+   gdCache_head_t *head;
+ 
+   head = (gdCache_head_t *) gdPMalloc(sizeof (gdCache_head_t));
++  if (!head)
++    return NULL;
+   head->mru = NULL;
+   head->size = size;
+   head->gdCacheTest = gdCacheTest;
+@@ -75,6 +77,9 @@
+ gdCacheDelete (gdCache_head_t * head)
+ {
+   gdCache_element_t *elem, *prev;
++
++  if (!head)
++    return;
+ 
+   elem = head->mru;
+   while (elem)
+@@ -93,6 +98,9 @@
+   int i = 0;
+   gdCache_element_t *elem, *prev = NULL, *prevprev = NULL;
+   void *userdata;
++
++  if (!head)
++    return NULL;
+ 
+   elem = head->mru;
+   while (elem)
+@@ -122,6 +130,12 @@
+   if (i < head->size)
+     {				/* cache still growing - add new elem */
+       elem = (gdCache_element_t *) gdPMalloc(sizeof (gdCache_element_t));
++      if (!elem)
++        {
++          (*(head->gdCacheRelease)) (userdata);
++          head->error = "Unable to allocate cache element";
++          return NULL;
++        }
+     }
+   else
+     {				/* cache full - replace least-recently-used */
+--- a/ext/gd/libgd/gdft.c
++++ b/ext/gd/libgd/gdft.c
+@@ -705,6 +705,9 @@
+ 					/* find antialised color */
+ 					tc_key.bgcolor = *pixel;
+ 					tc_elem = (tweencolor_t *) gdCacheGet(tc_cache, &tc_key);
++					if (!tc_elem) {
++						return "Unable to allocate glyph color cache entry";
++					}
+ 					*pixel = tc_elem->tweencolor;
+ 				}
+ 			}
+@@ -757,6 +760,11 @@
+ 		return -1;
+ 	}
+ 	fontCache = gdCacheCreate (FONTCACHESIZE, fontTest, fontFetch, fontRelease);
++	if (!fontCache) {
++		FT_Done_FreeType(library);
++		library = NULL;
++		return -1;
++	}
+ 	return 0;
+ }
+ 
+@@ -790,6 +798,7 @@
+ 	int yd = 0;
+ 	font_t *font;
+ 	fontkey_t fontkey;
++	char *bitmap_error;
+ 	char *next;
+ 	char *tmpstr = NULL;
+ 	int render = (im && (im->trueColor || (fg <= 255 && fg >= -255)));
+@@ -1103,7 +1112,16 @@
+ 
+ 			/* now, draw to our target surface */
+ 			bm = (FT_BitmapGlyph) image;
+-			gdft_draw_bitmap(tc_cache, im, fg, bm->bitmap, x + x1 + ((pen.x + 31) >> 6) + bm->left, y + y1 + ((pen.y + 31) >> 6) - bm->top);
++			bitmap_error = gdft_draw_bitmap(tc_cache, im, fg, bm->bitmap, x + x1 + ((pen.x + 31) >> 6) + bm->left, y + y1 + ((pen.y + 31) >> 6) - bm->top);
++			if (bitmap_error) {
++				FT_Done_Glyph(image);
++				if (tmpstr) {
++					gdFree(tmpstr);
++				}
++				gdCacheDelete(tc_cache);
++				gdMutexUnlock(gdFontCacheMutex);
++				return bitmap_error;
++			}
+ 		}
+ 
+ 		/* record current glyph index for kerning */

@@ -1,0 +1,191 @@
+Description: Guard missing XML attribute values and SOAP cache bindings
+ SOAP schema parsing dereferenced attribute child content without checking the
+ child node, and assumed every attribute had a namespace pointer. Empty or
+ namespace-less attributes could therefore reach invalid pointers while parsing
+ a WSDL schema. Read attribute values through a NULL-safe helper and skip
+ extension handling when libxml has no namespace object.
+
+ WSDL cache writing also dereferenced an uninitialized binding index when a
+ function had no binding or no index was present. Encode the existing zero
+ sentinel for an absent binding and the required zero has-binding byte; only
+ serialize binding details for positive indexes, matching the cache reader.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/soap/php_schema.c
++++ b/ext/soap/php_schema.c
+@@ -1725,6 +1725,14 @@
+   Content: (annotation?, (simpleType?))
+ </attribute>
+ */
++static const char *schema_attribute_value(xmlAttrPtr attr)
++{
++	if (attr != NULL && attr->children != NULL && attr->children->content != NULL) {
++		return (const char*)attr->children->content;
++	}
++	return "";
++}
++
+ static int schema_attribute(sdlPtr sdl, xmlAttrPtr tns, xmlNodePtr attrType, sdlTypePtr cur_type, sdlCtx *ctx)
+ {
+ 	sdlAttributePtr newAttr;
+@@ -1746,7 +1754,10 @@
+ 			char *attr_name, *ns;
+ 			xmlNsPtr nsptr;
+ 
+-			parse_namespace(ref->children->content, &attr_name, &ns);
++			if (schema_attribute_value(ref)[0] == '\0') {
++				soap_error0(E_ERROR, "Parsing Schema: attribute reference is empty");
++			}
++			parse_namespace((xmlChar*)schema_attribute_value(ref), &attr_name, &ns);
+ 			nsptr = xmlSearchNs(attrType->doc, attrType, BAD_CAST(ns));
+ 			if (nsptr != NULL) {
+ 				smart_str_appends(&key, (char*)nsptr->href);
+@@ -1757,7 +1768,7 @@
+ 					ns = tns;
+ 				}
+ 				if (ns) {
+-					smart_str_appends(&key, (char*)ns->children->content);
++					smart_str_appends(&key, schema_attribute_value(ns));
+ 				}
+ 			}
+ 			smart_str_appendc(&key, ':');
+@@ -1774,11 +1785,14 @@
+ 				ns = tns;
+ 			}
+ 			if (ns != NULL) {
+-				smart_str_appends(&key, (char*)ns->children->content);
++				smart_str_appends(&key, schema_attribute_value(ns));
+ 				smart_str_appendc(&key, ':');
+-				newAttr->namens = estrdup((char*)ns->children->content);
+-			}
+-			smart_str_appends(&key, (char*)name->children->content);
++				newAttr->namens = estrdup((char*)schema_attribute_value(ns));
++			}
++			if (schema_attribute_value(name)[0] == '\0') {
++				soap_error0(E_ERROR, "Parsing Schema: attribute name is empty");
++			}
++			smart_str_appends(&key, schema_attribute_value(name));
+ 			smart_str_0(&key);
+ 		}
+ 
+@@ -1809,7 +1823,10 @@
+ 		if (ref != NULL) {
+ 			soap_error0(E_ERROR, "Parsing Schema: attribute has both 'ref' and 'type' attributes");
+ 		}
+-		parse_namespace(type->children->content, &cptype, &str_ns);
++		if (schema_attribute_value(type)[0] == '\0') {
++			soap_error0(E_ERROR, "Parsing Schema: attribute type is empty");
++		}
++		parse_namespace((xmlChar*)schema_attribute_value(type), &cptype, &str_ns);
+ 		nsptr = xmlSearchNs(attrType->doc, attrType, BAD_CAST(str_ns));
+ 		if (nsptr != NULL) {
+ 			newAttr->encode = get_create_encoder(sdl, cur_type, nsptr->href, BAD_CAST(cptype));
+@@ -1821,13 +1838,13 @@
+ 	attr = attrType->properties;
+ 	while (attr != NULL) {
+ 		if (attr_is_equal_ex(attr, "default", SCHEMA_NAMESPACE)) {
+-			newAttr->def = estrdup((char*)attr->children->content);
++			newAttr->def = estrdup((char*)schema_attribute_value(attr));
+ 		} else if (attr_is_equal_ex(attr, "fixed", SCHEMA_NAMESPACE)) {
+-			newAttr->fixed = estrdup((char*)attr->children->content);
++			newAttr->fixed = estrdup((char*)schema_attribute_value(attr));
+ 		} else if (attr_is_equal_ex(attr, "form", SCHEMA_NAMESPACE)) {
+-			if (strncmp((char*)attr->children->content, "qualified", sizeof("qualified")) == 0) {
++			if (strncmp(schema_attribute_value(attr), "qualified", sizeof("qualified")) == 0) {
+ 			  newAttr->form = XSD_FORM_QUALIFIED;
+-			} else if (strncmp((char*)attr->children->content, "unqualified", sizeof("unqualified")) == 0) {
++			} else if (strncmp(schema_attribute_value(attr), "unqualified", sizeof("unqualified")) == 0) {
+ 			  newAttr->form = XSD_FORM_UNQUALIFIED;
+ 			} else {
+ 			  newAttr->form = XSD_FORM_DEFAULT;
+@@ -1835,17 +1852,17 @@
+ 		} else if (attr_is_equal_ex(attr, "id", SCHEMA_NAMESPACE)) {
+ 			/* skip */
+ 		} else if (attr_is_equal_ex(attr, "name", SCHEMA_NAMESPACE)) {
+-			newAttr->name = estrdup((char*)attr->children->content);
++			newAttr->name = estrdup((char*)schema_attribute_value(attr));
+ 		} else if (attr_is_equal_ex(attr, "ref", SCHEMA_NAMESPACE)) {
+ 			/* already processed */
+ 		} else if (attr_is_equal_ex(attr, "type", SCHEMA_NAMESPACE)) {
+ 			/* already processed */
+ 		} else if (attr_is_equal_ex(attr, "use", SCHEMA_NAMESPACE)) {
+-			if (strncmp((char*)attr->children->content, "prohibited", sizeof("prohibited")) == 0) {
++			if (strncmp(schema_attribute_value(attr), "prohibited", sizeof("prohibited")) == 0) {
+ 			  newAttr->use = XSD_USE_PROHIBITED;
+-			} else if (strncmp((char*)attr->children->content, "required", sizeof("required")) == 0) {
++			} else if (strncmp(schema_attribute_value(attr), "required", sizeof("required")) == 0) {
+ 			  newAttr->use = XSD_USE_REQUIRED;
+-			} else if (strncmp((char*)attr->children->content, "optional", sizeof("optional")) == 0) {
++			} else if (strncmp(schema_attribute_value(attr), "optional", sizeof("optional")) == 0) {
+ 			  newAttr->use = XSD_USE_OPTIONAL;
+ 			} else {
+ 			  newAttr->use = XSD_USE_DEFAULT;
+@@ -1853,7 +1870,7 @@
+ 		} else {
+ 			xmlNsPtr nsPtr = attr_find_ns(attr);
+ 
+-			if (strncmp((char*)nsPtr->href, SCHEMA_NAMESPACE, sizeof(SCHEMA_NAMESPACE))) {
++			if (nsPtr != NULL && strncmp((char*)nsPtr->href, SCHEMA_NAMESPACE, sizeof(SCHEMA_NAMESPACE))) {
+ 				smart_str key2 = {0};
+ 				sdlExtraAttributePtr ext;
+ 				xmlNsPtr nsptr;
+@@ -1861,13 +1878,13 @@
+ 
+ 				ext = emalloc(sizeof(sdlExtraAttribute));
+ 				memset(ext, 0, sizeof(sdlExtraAttribute));
+-				parse_namespace(attr->children->content, &value, &ns);
++				parse_namespace((xmlChar*)schema_attribute_value(attr), &value, &ns);
+ 				nsptr = xmlSearchNs(attr->doc, attr->parent, BAD_CAST(ns));
+ 				if (nsptr) {
+ 					ext->ns = estrdup((char*)nsptr->href);
+ 					ext->val = estrdup(value);
+ 				} else {
+-					ext->val = estrdup((char*)attr->children->content);
++						ext->val = estrdup((char*)schema_attribute_value(attr));
+ 				}
+ 				if (ns) {efree(ns);}
+ 				efree(value);
+@@ -1893,7 +1910,7 @@
+ 			if (node_is_equal_ex(parent, "schema", SCHEMA_NAMESPACE)) {
+ 				xmlAttrPtr def;
+ 				def = get_attribute(parent->properties, "attributeFormDefault");
+-				if(def == NULL || strncmp((char*)def->children->content, "qualified", sizeof("qualified"))) {
++				if(def == NULL || strncmp(schema_attribute_value(def), "qualified", sizeof("qualified"))) {
+ 					newAttr->form = XSD_FORM_UNQUALIFIED;
+ 				} else {
+ 					newAttr->form = XSD_FORM_QUALIFIED;
+--- a/ext/soap/php_sdl.c
++++ b/ext/soap/php_sdl.c
+@@ -2298,16 +2549,19 @@
+ 
+ 		zend_hash_internal_pointer_reset(&sdl->functions);
+ 		while (zend_hash_get_current_data(&sdl->functions, (void**)&tmp) == SUCCESS) {
++			int binding_num_value = 0;
+ 			sdl_serialize_key(&sdl->functions, out);
+ 			sdl_serialize_string((*tmp)->functionName, out);
+ 			sdl_serialize_string((*tmp)->requestName, out);
+ 			sdl_serialize_string((*tmp)->responseName, out);
+ 
++			binding_num = &binding_num_value;
+ 			if ((*tmp)->binding == NULL ||
+-			    zend_hash_find(&tmp_bindings,(char*)&(*tmp)->binding,sizeof((*tmp)->binding), (void**)&binding_num) != SUCCESS) {
++				zend_hash_find(&tmp_bindings, (char*)&(*tmp)->binding, sizeof((*tmp)->binding), (void**)&binding_num) != SUCCESS) {
++				binding_num = &binding_num_value;
+ 			}
+ 			WSDL_CACHE_PUT_INT(*binding_num, out);
+-			if (*binding_num >= 0) {
++			if (*binding_num > 0) {
+ 				if ((*tmp)->binding->bindingType == BINDING_SOAP && (*tmp)->bindingAttributes != NULL) {
+ 					sdlSoapBindingFunctionPtr binding = (sdlSoapBindingFunctionPtr)(*tmp)->bindingAttributes;
+ 					WSDL_CACHE_PUT_1(binding->style, out);
+@@ -2317,6 +2571,8 @@
+ 				} else {
+ 					WSDL_CACHE_PUT_1(0,out);
+ 				}
++			} else {
++				WSDL_CACHE_PUT_1(0, out);
+ 			}
+ 			sdl_serialize_parameters((*tmp)->requestParameters, &tmp_encoders, &tmp_types, out);
+ 			sdl_serialize_parameters((*tmp)->responseParameters, &tmp_encoders, &tmp_types, out);

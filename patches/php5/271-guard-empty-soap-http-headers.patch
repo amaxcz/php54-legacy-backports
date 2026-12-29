@@ -1,0 +1,22 @@
+Description: Handle an empty HTTP header block in the SOAP client
+ get_http_headers() can report the end of headers after reading an empty
+ first line while its smart string still has a NULL buffer. The SOAP client
+ then asks get_http_header_value() to find the status line and headers. Check
+ the input before strlen() so an empty response cannot cause a NULL read.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/soap/php_http.c
++++ b/ext/soap/php_http.c
+@@ -1279,6 +1279,10 @@
+ {
+ 	char *pos, *tmp = NULL;
+ 	int typelen, headerslen;
++
++	if (headers == NULL || type == NULL) {
++		return NULL;
++	}
+ 
+ 	typelen = strlen(type);
+ 	headerslen = strlen(headers);

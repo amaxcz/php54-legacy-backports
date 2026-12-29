@@ -1,0 +1,72 @@
+Description: Preserve capture history tree ownership on allocation failure
+ Capture-history child arrays are grown with realloc(), and clone/build callers
+ previously ignored child-array allocation failures. A failed growth could
+ lose the original array pointer or leave a newly allocated child unattached.
+ Preserve the old array until growth succeeds, free children on failed attach,
+ and release each node's child array with the tree. Successful capture-history
+ behavior is unchanged.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/mbstring/oniguruma/regexec.c
++++ b/ext/mbstring/oniguruma/regexec.c
+@@ -63,6 +63,8 @@
+ history_tree_free(OnigCaptureTreeNode* node)
+ {
+   history_tree_clear(node);
++  if (IS_NOT_NULL(node->childs))
++    xfree(node->childs);
+   xfree(node);
+ }
+ 
+@@ -99,19 +101,21 @@
+ 
+   if (parent->num_childs >= parent->allocated) {
+     int n, i;
++    OnigCaptureTreeNode** childs;
+ 
+     if (IS_NULL(parent->childs)) {
+       n = HISTORY_TREE_INIT_ALLOC_SIZE;
+-      parent->childs =
++      childs =
+         (OnigCaptureTreeNode** )xmalloc(sizeof(OnigCaptureTreeNode*) * n);
+     }
+     else {
+       n = parent->allocated * 2;
+-      parent->childs =
++      childs =
+         (OnigCaptureTreeNode** )xrealloc(parent->childs,
+                                          sizeof(OnigCaptureTreeNode*) * n);
+     }
+-    CHECK_NULL_RETURN_VAL(parent->childs, ONIGERR_MEMORY);
++    CHECK_NULL_RETURN_VAL(childs, ONIGERR_MEMORY);
++    parent->childs = childs;
+     for (i = parent->allocated; i < n; i++) {
+       parent->childs[i] = (OnigCaptureTreeNode* )0;
+     }
+@@ -140,7 +144,11 @@
+       history_tree_free(clone);
+       return (OnigCaptureTreeNode* )0;
+     }
+-    history_tree_add_child(clone, child);
++    if (history_tree_add_child(clone, child) != 0) {
++      history_tree_free(child);
++      history_tree_free(clone);
++      return (OnigCaptureTreeNode* )0;
++    }
+   }
+ 
+   return clone;
+@@ -1101,7 +1109,10 @@
+         child->group = n;
+         child->beg = (int )(k->u.mem.pstr - str);
+         r = history_tree_add_child(node, child);
+-        if (r != 0) return r;
++        if (r != 0) {
++          history_tree_free(child);
++          return r;
++        }
+         *kp = (k + 1);
+         r = make_capture_history_tree(child, kp, stk_top, str, reg);
+         if (r != 0) return r;

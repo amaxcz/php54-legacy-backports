@@ -1,0 +1,78 @@
+Description: Stop GD encoding and palette cleanup after allocation failure
+ gdImageWBMPCtx() reported a failed WBMP allocation and then used the NULL
+ result while filling the bitmap, which could crash the request. Return after
+ the warning. The palette quantizer also jumped to its cleanup label when its
+ state allocation failed, then dereferenced that NULL state during cleanup.
+ Guard the cleanup using the existing nullable state pointer and tolerate an
+ absent histogram. These changes keep the existing failure reporting and avoid
+ dereferencing allocations that did not succeed.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/gd/libgd/gd_wbmp.c
++++ b/ext/gd/libgd/gd_wbmp.c
+@@ -99,6 +99,7 @@
+ 	/* create the WBMP */
+ 	if ((wbmp = createwbmp (gdImageSX (image), gdImageSY (image), WBMP_WHITE)) == NULL) {
+ 		php_gd_error("Could not create WBMP");
++		return;
+ 	}
+ 
+ 	/* fill up the WBMP structure */
+--- a/ext/gd/libgd/gd_topal.c
++++ b/ext/gd/libgd/gd_topal.c
+@@ -2039,32 +2039,26 @@
+       }
+     }
+ success:
+-  for (i = 0; i < HIST_C0_ELEMS; i++)
+-    {
+-      if (cquantize->histogram[i])
+-	{
+-	  gdFree (cquantize->histogram[i]);
+-	}
+-    }
+-  if (cquantize->histogram)
+-    {
+-      gdFree (cquantize->histogram);
+-    }
+-  if (cquantize->fserrors)
+-    {
+-      gdFree (cquantize->fserrors);
+-    }
+-  if (cquantize->error_limiter_storage)
+-    {
+-      gdFree (cquantize->error_limiter_storage);
+-    }
+   if (cquantize)
+     {
+-      gdFree (cquantize);
+-    }
+-
+-#endif
+-}
+-
+-
+-#endif
++      for (i = 0; i < HIST_C0_ELEMS; i++)
++	{
++	  if (cquantize->histogram && cquantize->histogram[i])
++	    {
++	      gdFree (cquantize->histogram[i]);
++	    }
++	}
++	if (cquantize->histogram)
++	  gdFree (cquantize->histogram);
++	if (cquantize->fserrors)
++	  gdFree (cquantize->fserrors);
++	if (cquantize->error_limiter_storage)
++	  gdFree (cquantize->error_limiter_storage);
++	gdFree (cquantize);
++    }
++
++#endif
++}
++
++
++#endif

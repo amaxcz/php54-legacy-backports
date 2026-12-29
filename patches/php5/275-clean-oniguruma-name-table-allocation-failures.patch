@@ -1,0 +1,59 @@
+Description: Return cleanly when Oniguruma name-table allocations fail
+ The named-group table path allocates a table entry and a copied name
+ separately. It previously dereferenced a failed table allocation and leaked
+ the entry when copying its name failed. Check those allocations and release
+ both allocations if creating the table key fails, while preserving the
+ parser's existing ONIGERR_MEMORY return contract.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/mbstring/oniguruma/regparse.c
++++ b/ext/mbstring/oniguruma/regparse.c
+@@ -358,6 +358,7 @@
+   int result;
+ 
+   key = (st_strend_key* )xmalloc(sizeof(st_strend_key));
++  if (IS_NULL(key)) return -1;
+   key->s   = (unsigned char* )str_key;
+   key->end = (unsigned char* )end_key;
+   result = onig_st_insert(table, (st_data_t )key, value);
+@@ -737,6 +738,9 @@
+   int alloc;
+   NameEntry* e;
+   NameTable* t = (NameTable* )reg->name_table;
++#ifdef USE_ST_HASH_TABLE
++  int insert_result;
++#endif
+ 
+   if (name_end - name <= 0)
+     return ONIGERR_EMPTY_GROUP_NAME;
+@@ -746,15 +750,25 @@
+ #ifdef USE_ST_HASH_TABLE
+     if (IS_NULL(t)) {
+       t = onig_st_init_strend_table_with_size(5);
++      if (IS_NULL(t)) return ONIGERR_MEMORY;
+       reg->name_table = (void* )t;
+     }
+     e = (NameEntry* )xmalloc(sizeof(NameEntry));
+     CHECK_NULL_RETURN_VAL(e, ONIGERR_MEMORY);
+ 
+     e->name = strdup_with_null(reg->enc, name, name_end);
+-    if (IS_NULL(e->name)) return ONIGERR_MEMORY;
+-    onig_st_insert_strend(t, e->name, (e->name + (name_end - name)),
+-                          (HashDataType )e);
++    if (IS_NULL(e->name)) {
++      xfree(e);
++      return ONIGERR_MEMORY;
++    }
++    insert_result = onig_st_insert_strend(t, e->name,
++                                          (e->name + (name_end - name)),
++                                          (HashDataType )e);
++    if (insert_result < 0) {
++      xfree(e->name);
++      xfree(e);
++      return ONIGERR_MEMORY;
++    }
+ 
+     e->name_len   = name_end - name;
+     e->back_num   = 0;

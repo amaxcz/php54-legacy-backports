@@ -1,0 +1,24 @@
+Description: Free partially queued chunks when building an error page fails
+ The built-in server initializes the response sender and appends response
+ chunks incrementally. If a later allocation fails, the error path returned
+ without releasing chunks already appended to the sender. Destroy the partial
+ sender and clear its initialized flag so the client destructor does not
+ attempt to destroy it a second time.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/sapi/cli/php_cli_server.c
++++ b/sapi/cli/php_cli_server.c
+@@ -1934,6 +1934,11 @@
+ 		pefree(errstr, 1);
+ 	}
+ 	efree(escaped_request_uri);
++	/* Release chunks already queued before a later allocation failed. */
++	if (client->content_sender_initialized) {
++		php_cli_server_content_sender_dtor(&client->content_sender);
++		client->content_sender_initialized = 0;
++	}
+ 	return FAILURE;
+ } /* }}} */
+ 

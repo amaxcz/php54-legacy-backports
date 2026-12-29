@@ -1,0 +1,24 @@
+Description: Stop mysqlnd string duplication after allocation failure
+ _mysqlnd_pestrndup() writes the copied bytes immediately after pemalloc().
+ For persistent allocations pemalloc() uses malloc(), which can return NULL
+ without ZendMM's fatal out-of-memory handling. Raise a fatal error before any
+ pointer arithmetic or write so a failed persistent allocation cannot become
+ undefined behavior or a NULL dereference.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/mysqlnd/mysqlnd_alloc.c
++++ b/ext/mysqlnd/mysqlnd_alloc.c
+@@ -546,6 +546,11 @@
+ 	DBG_INF_FMT("ptr=%p", ptr); 
+ 
+ 	ret = pemalloc(REAL_SIZE(length) + 1, persistent);
++	if (!ret) {
++		/* Persistent malloc can fail without ZendMM's fatal OOM handling. */
++		zend_error(E_ERROR, "Out of memory allocating mysqlnd string");
++		DBG_RETURN(NULL);
++	}
+ 	{
+ 		size_t l = length;
+ 		char * p = (char *) ptr;

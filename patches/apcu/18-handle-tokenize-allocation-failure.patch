@@ -1,0 +1,57 @@
+Description: Handle APC token array and substring allocation failures
+ apc_tokenize() uses malloc-backed APC wrappers that report allocation errors
+ and return NULL instead of terminating the request. The function previously
+ dereferenced a failed initial allocation, overwrote the only pointer to the
+ token array when realloc failed, and retained earlier token strings when a
+ later substring allocation failed. Check each allocation, preserve the old
+ realloc pointer until success, and release all partial tokens before
+ returning NULL.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/apc.c
++++ b/apc.c
+@@ -220,6 +220,9 @@
+     end  = strlen(s) - 1;
+ 
+     tokens = (char**) apc_emalloc(size * sizeof(char*) TSRMLS_CC);
++    if (!tokens) {
++        return NULL;
++    }
+     tokens[n] = NULL;
+ 
+     while (cur <= end) {
+@@ -229,12 +232,31 @@
+ 
+         /* resize token array if necessary */
+         if (n == size-1) {
++            char **new_tokens;
++            int i;
+             size *= 2;
+-            tokens = (char**) apc_erealloc(tokens, size * sizeof(char*) TSRMLS_CC);
++            new_tokens = (char**) apc_erealloc(tokens, size * sizeof(char*) TSRMLS_CC);
++            if (!new_tokens) {
++                /* realloc() leaves tokens valid when it cannot grow the array. */
++                for (i = 0; i < n; i++) {
++                    apc_efree(tokens[i] TSRMLS_CC);
++                }
++                apc_efree(tokens TSRMLS_CC);
++                return NULL;
++            }
++            tokens = new_tokens;
+         }
+ 
+         /* save the current token */
+         tokens[n] = apc_substr(s, cur, next-cur TSRMLS_CC);
++        if (!tokens[n]) {
++            int i;
++            for (i = 0; i < n; i++) {
++                apc_efree(tokens[i] TSRMLS_CC);
++            }
++            apc_efree(tokens TSRMLS_CC);
++            return NULL;
++        }
+ 
+         tokens[++n] = NULL;
+         cur = next + 1;

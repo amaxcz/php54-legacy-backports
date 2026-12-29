@@ -1,0 +1,25 @@
+Description: Reject a NULL SOAP response parameter before reading its fields
+ The response parser obtains parameter metadata from the WSDL response table
+ and then reads the parameter name and encoder. A NULL table value would be
+ dereferenced before the later conversion fallback could handle it. Treat
+ absent metadata as an invalid response and release the partially built
+ response before returning.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/soap/php_packet_soap.c
++++ b/ext/soap/php_packet_soap.c
+@@ -269,6 +269,12 @@
+ 				zend_hash_internal_pointer_reset(fn->responseParameters);
+ 				while (zend_hash_get_current_data(fn->responseParameters, (void **)&h_param) == SUCCESS) {
+ 					param = (*h_param);
++					if (!param) {
++						soap_error0(E_ERROR, "Invalid SOAP response parameter metadata");
++						xmlFreeDoc(response);
++						zval_dtor(return_value);
++						return FAILURE;
++					}
+ 					if (fnb->style == SOAP_DOCUMENT) {
+ 						if (param->element) {
+ 							name = param->element->name;

@@ -1,0 +1,112 @@
+Description: Guard SoapServer methods when constructor state is unavailable
+ SoapServer methods retrieve their native service record from an object
+ property. Reflection can create a SoapServer without running its constructor,
+ leaving that property unset; several methods then dereference a NULL service
+ pointer and terminate the PHP process. Check the retrieved record before
+ using it, restore the method's temporary SOAP error-handler state on early
+ return, and keep getFunctions()'s array return value initialized. Add a PHPT
+ regression test for calling getFunctions() on an uninitialized SoapServer.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/soap/soap.c
++++ b/ext/soap/soap.c
+@@ -1250,6 +1250,10 @@
+ 	SOAP_SERVER_BEGIN_CODE();
+ 
+ 	FETCH_THIS_SERVICE(service);
++	if (!service) {
++		SOAP_SERVER_END_CODE();
++		return;
++	}
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "l", &value) != FAILURE) {
+ 		if (service->type == SOAP_CLASS) {
+@@ -1285,6 +1289,10 @@
+ 	SOAP_SERVER_BEGIN_CODE();
+ 
+ 	FETCH_THIS_SERVICE(service);
++	if (!service) {
++		SOAP_SERVER_END_CODE();
++		return;
++	}
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "s*", &classname, &classname_len, &argv, &num_args) == FAILURE) {
+ 		return;
+@@ -1330,6 +1338,10 @@
+ 	SOAP_SERVER_BEGIN_CODE();
+ 
+ 	FETCH_THIS_SERVICE(service);
++	if (!service) {
++		SOAP_SERVER_END_CODE();
++		return;
++	}
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "o", &obj) == FAILURE) {
+ 		return;
+@@ -1361,6 +1373,10 @@
+ 	FETCH_THIS_SERVICE(service);
+ 
+ 	array_init(return_value);
++	if (!service) {
++		SOAP_SERVER_END_CODE();
++		return;
++	}
+ 	if (service->type == SOAP_OBJECT) {
+ 		ft = &(Z_OBJCE_P(service->soap_object)->function_table);
+ 	} else if (service->type == SOAP_CLASS) {
+@@ -1405,6 +1421,10 @@
+ 	SOAP_SERVER_BEGIN_CODE();
+ 
+ 	FETCH_THIS_SERVICE(service);
++	if (!service) {
++		SOAP_SERVER_END_CODE();
++		return;
++	}
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "z", &function_name) == FAILURE) {
+ 		return;
+@@ -1516,6 +1536,10 @@
+ 	SOAP_SERVER_BEGIN_CODE();
+ 
+ 	FETCH_THIS_SERVICE(service);
++	if (!service) {
++		SOAP_SERVER_END_CODE();
++		return;
++	}
+ 	SOAP_GLOBAL(soap_version) = service->version;
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS() TSRMLS_CC, "|s", &arg, &arg_len) == FAILURE) {
+@@ -2023,6 +2047,10 @@
+ 
+ 	SOAP_SERVER_BEGIN_CODE();
+ 	FETCH_THIS_SERVICE(service);
++	if (!service) {
++		SOAP_SERVER_END_CODE();
++		return;
++	}
+ 	old_encoding = SOAP_GLOBAL(encoding);
+ 	SOAP_GLOBAL(encoding) = service->encoding;
+ 
+--- /dev/null
++++ b/ext/soap/tests/soap_server_without_constructor.phpt
+@@ -0,0 +1,18 @@
++--TEST--
++SoapServer::getFunctions() handles an object without constructor state safely
++--SKIPIF--
++<?php
++if (!extension_loaded('soap')) die('skip soap extension not loaded');
++if (!method_exists('ReflectionClass', 'newInstanceWithoutConstructor')) {
++    die('skip ReflectionClass::newInstanceWithoutConstructor() is not available');
++}
++?>
++--FILE--
++<?php
++$reflection = new ReflectionClass('SoapServer');
++$server = $reflection->newInstanceWithoutConstructor();
++var_dump($server->getFunctions());
++?>
++--EXPECT--
++array(0) {
++}

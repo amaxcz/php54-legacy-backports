@@ -1,0 +1,69 @@
+Description: Handle backtrace frames without function metadata
+ Backtrace collection can encounter synthetic execution frames supplied by a
+ SAPI without a function descriptor. The frame-formatting fallback already
+ handles a missing function name, but the code previously dereferenced the
+ descriptor before reaching that fallback. Check the descriptor before reading
+ its scope or name in both backtrace functions; preserve the existing fallback
+ formatting for include, eval, and unknown frames.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/Zend/zend_builtin_functions.c
++++ b/Zend/zend_builtin_functions.c
+@@ -1642,13 +1642,16 @@
+    Restores the previously defined exception handler function */
+ ZEND_FUNCTION(restore_exception_handler)
+ {
+-	if (EG(user_exception_handler)) {
+-		zval_ptr_dtor(&EG(user_exception_handler));
+-	}
++	zval *zeh = EG(user_exception_handler);
++
++	/* A handler destructor can call restore_exception_handler() recursively. */
+ 	if (zend_ptr_stack_num_elements(&EG(user_exception_handlers))==0) {
+ 		EG(user_exception_handler) = NULL;
+ 	} else {
+ 		EG(user_exception_handler) = zend_ptr_stack_pop(&EG(user_exception_handlers));
++	}
++	if (zeh) {
++		zval_ptr_dtor(&zeh);
+ 	}
+ 	RETURN_TRUE;
+ }
+@@ -2123,14 +2126,15 @@
+ 			lineno = 0;
+ 		}
+ 
+-		function_name = (ptr->function_state.function->common.scope &&
++		/* Synthetic SAPI frames may have no function descriptor. */
++		function_name = ptr->function_state.function ? (ptr->function_state.function->common.scope &&
+ 			ptr->function_state.function->common.scope->trait_aliases) ?
+ 				zend_resolve_method_name(
+ 					ptr->object ?
+ 						Z_OBJCE_P(ptr->object) : 
+ 						ptr->function_state.function->common.scope,
+ 					ptr->function_state.function) :
+-				ptr->function_state.function->common.function_name;
++					ptr->function_state.function->common.function_name : NULL;
+ 
+ 		if (function_name) {
+ 			if (ptr->object) {
+@@ -2311,14 +2315,15 @@
+ 			filename = NULL;
+ 		}
+ 
+-		function_name = (ptr->function_state.function->common.scope &&
++		/* Synthetic SAPI frames may have no function descriptor. */
++		function_name = ptr->function_state.function ? (ptr->function_state.function->common.scope &&
+ 			ptr->function_state.function->common.scope->trait_aliases) ?
+ 				zend_resolve_method_name(
+ 					ptr->object ?
+ 						Z_OBJCE_P(ptr->object) : 
+ 						ptr->function_state.function->common.scope,
+ 					ptr->function_state.function) :
+-				ptr->function_state.function->common.function_name;
++				ptr->function_state.function->common.function_name : NULL;
+ 
+ 		if (function_name) {
+ 			add_assoc_string_ex(stack_frame, "function", sizeof("function"), (char*)function_name, 1);
