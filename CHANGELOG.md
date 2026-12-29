@@ -28,6 +28,7 @@ This file records notable security, compatibility, build, and test changes in `p
 - Prevented signed overflow in `zend_strtod()` when parsing overlong decimal exponents; Clang UBSan exposed the overflow in the existing Phar PHPT suite.
 - Rejected SOAP HTTP responses whose first header line is empty before the client searches the missing header buffer for cookies.
 - Avoided null zero-length prefix copies in nested `http_build_query()` calls and skipped `qsort()` when fileinfo entry arrays are empty or singular.
+- Skipped file timestamp restoration for fileinfo streams that have no pathname.
 
 ### Documentation
 

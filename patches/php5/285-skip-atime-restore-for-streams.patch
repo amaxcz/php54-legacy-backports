@@ -1,0 +1,38 @@
+Description: Skip atime restoration when fileinfo has no pathname
+ Stream-backed fileinfo calls pass no pathname to libmagic. When
+ FILEINFO_PRESERVE_ATIME is enabled, avoid passing that NULL pathname to
+ utimes() or utime(); stream wrappers do not provide a filesystem path whose
+ timestamps can be restored. Keep timestamp restoration for named files.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/ext/fileinfo/libmagic/magic.c
++++ b/ext/fileinfo/libmagic/magic.c
+@@ -289,6 +289,7 @@
+ {
+ 
+-	if ((ms->flags & MAGIC_PRESERVE_ATIME) != 0) {
++	/* Stream wrappers have no pathname for utimes()/utime() to restore. */
++	if ((ms->flags & MAGIC_PRESERVE_ATIME) != 0 && name != NULL) {
+ 		/*
+ 		 * Try to restore access, modification times if read it.
+ 		 * This is really *bad* because it will modify the status
+--- /dev/null
++++ b/ext/fileinfo/tests/finfo_preserve_atime_stream.phpt
+@@ -0,0 +1,15 @@
++--TEST--
++fileinfo preserve atime does not pass a NULL pathname for stream wrappers
++--SKIPIF--
++<?php
++if (!extension_loaded('fileinfo') || !in_array('data', stream_get_wrappers())) {
++    die('skip fileinfo and data stream wrapper are required');
++}
++?>
++--FILE--
++<?php
++$finfo = new finfo(FILEINFO_PRESERVE_ATIME);
++var_dump(is_string($finfo->file('data://text/plain,hello')));
++?>
++--EXPECT--
++bool(true)
