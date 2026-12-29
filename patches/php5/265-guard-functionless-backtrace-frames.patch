@@ -11,26 +11,6 @@ Last-Update: 2026-12-29
 
 --- a/Zend/zend_builtin_functions.c
 +++ b/Zend/zend_builtin_functions.c
-@@ -1642,13 +1642,16 @@
-    Restores the previously defined exception handler function */
- ZEND_FUNCTION(restore_exception_handler)
- {
--	if (EG(user_exception_handler)) {
--		zval_ptr_dtor(&EG(user_exception_handler));
--	}
-+	zval *zeh = EG(user_exception_handler);
-+
-+	/* A handler destructor can call restore_exception_handler() recursively. */
- 	if (zend_ptr_stack_num_elements(&EG(user_exception_handlers))==0) {
- 		EG(user_exception_handler) = NULL;
- 	} else {
- 		EG(user_exception_handler) = zend_ptr_stack_pop(&EG(user_exception_handlers));
-+	}
-+	if (zeh) {
-+		zval_ptr_dtor(&zeh);
- 	}
- 	RETURN_TRUE;
- }
 @@ -2123,14 +2126,15 @@
  			lineno = 0;
  		}
