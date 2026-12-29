@@ -277,3 +277,4 @@ fix-fpm-trace-uintptr-header.patch
 278-stop-mysqlnd-persistent-dup-null-deref.patch
 279-guard-null-soap-response-parameter.patch
 280-guard-mysqli-poll-null-input-array.patch
+281-bound-zend-strtod-exponent-accumulation.patch

@@ -1,0 +1,30 @@
+Description: Avoid signed overflow while parsing long decimal exponents
+ zend_strtod() accumulates an exponent in 32-bit `Long` and checked its
+ digit count only after accumulation. A long numeric string could therefore
+ overflow the accumulator before it was clamped, causing undefined behavior
+ in numeric-string conversion and comparisons. Stop accumulating once the
+ existing exponent-length limit is exceeded, consume the remaining digits,
+ and let the existing clamp choose the saturated exponent. This does not
+ change the result for exponent strings within the supported limit.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+
+--- a/Zend/zend_strtod.c
++++ b/Zend/zend_strtod.c
+@@ -2147,7 +2147,14 @@
+ 				L = c - '0';
+ 				s1 = s;
+-				while((c = *++s) >= '0' && c <= '9')
++				while((c = *++s) >= '0' && c <= '9') {
++					/* L is 32-bit; don't multiply it by ten again. */
++					if (s - s1 > 8) {
++						while ((c = *++s) >= '0' && c <= '9') {
++						}
++						break;
++					}
+ 					L = 10*L + c - '0';
++				}
+ 				if (s - s1 > 8 || L > 19999)
+ 					/* Avoid confusion from exponents
+ 					 * so large that e might overflow.
