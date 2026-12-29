@@ -3,8 +3,8 @@ Description: Reject truncated XML-RPC dateTime strings before fixed-offset reads
  digits from fixed offsets. A short untrusted value could make those reads
  extend beyond its string, or beyond the stack buffer used after hyphen
  removal. Validate the compacted representation before reading those fields
- and terminate the normalized buffer explicitly. Invalid values retain the
- existing zero timestamp behavior.
+ and terminate the normalized buffer explicitly. The decoder rejects a
+ response containing an invalid dateTime value.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
@@ -38,9 +38,9 @@ Last-Update: 2026-12-29
 +foreach (array('1-0', '10') as $datetime) {
 +    $xml = '<?xml version="1.0"?><methodResponse><params><param><value><dateTime.iso8601>' . $datetime . '</dateTime.iso8601></value></param></params></methodResponse>';
 +    $result = xmlrpc_decode($xml);
-+    var_dump($result->timestamp);
++    var_dump($result === NULL);
 +}
 +?>
 +--EXPECT--
-+int(0)
-+int(0)
++bool(true)
++bool(true)
