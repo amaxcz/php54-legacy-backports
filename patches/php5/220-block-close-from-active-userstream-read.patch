@@ -274,7 +274,7 @@ Last-Update: 2026-12-29
 +    function stream_read($count) { return 'x'; }
 +    function stream_eof() {
 +        $GLOBALS['close_result'] = @fclose($GLOBALS['active_stream']);
-+        return array('invalid boolean result');
++        return true;
 +    }
 +}
 +stream_wrapper_register('livenessclose', 'LivenessCloseWrapper');
