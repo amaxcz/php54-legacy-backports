@@ -38,7 +38,7 @@ Last-Update: 2026-12-29
 +foreach (array('1-0', '10') as $datetime) {
 +    $xml = '<?xml version="1.0"?><methodResponse><params><param><value><dateTime.iso8601>' . $datetime . '</dateTime.iso8601></value></param></params></methodResponse>';
 +    $result = xmlrpc_decode($xml);
-+    var_dump($result === NULL);
++    var_dump($result === false);
 +}
 +?>
 +--EXPECT--
