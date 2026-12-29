@@ -11,7 +11,7 @@ This file records notable security, compatibility, build, and test changes in `p
 - Fixed Wheezy GCC signed-pointer warnings in stream buffer growth and initialized user-stream callback results across bailout paths.
 - Made the `posix_kill()` parameter test independent of whether process group 999 exists on the CI host.
 - Added fileinfo regression coverage for loading an empty magic directory.
-- Removed the obsolete IMAP header subject pointer left behind by bounded subject formatting.
+- Removed the obsolete IMAP header subject pointer as part of the bounded subject formatting fix.
 
 ### Security
 

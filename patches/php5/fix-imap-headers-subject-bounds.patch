@@ -1,12 +1,15 @@
-Description: Bound IMAP header subject formatting
+Description: Bound IMAP header subject formatting and remove an obsolete pointer
  Fetch the subject into a fixed-size temporary buffer before appending it to
- the bounded header line, leaving space for the message-size suffix.
+ the bounded header line, leaving space for the message-size suffix. Remove
+ the old subject pointer declaration that is no longer used by this path.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
 --- a/ext/imap/php_imap.c
 +++ b/ext/imap/php_imap.c
+@@ -1649,1 +1649,0 @@
+-	char *t;
 @@ -1682,8 +1682,18 @@
  			}
  			strlcat(tmp, "} ", sizeof(tmp));
