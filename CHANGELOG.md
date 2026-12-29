@@ -6,6 +6,7 @@ This file records notable security, compatibility, build, and test changes in `p
 
 ### Security
 
+- Reject IV-requiring ciphers in PHP 5.4 `openssl_seal()`, which has no way to return the IV required by OpenSSL; added regression coverage for rejection and no-IV cipher round trips.
 - Guarded mysqlnd prepared-result cleanup from dereferencing an absent statement while recording a row-read error during result draining.
 - Made `zend_llist_remove_tail()` return no value after freeing the list node, eliminating its dangling result pointer.
 

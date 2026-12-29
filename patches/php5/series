@@ -286,3 +286,4 @@ fix-fpm-trace-uintptr-header.patch
 287-use-unmatched-pid-in-posix-kill-test.patch
 288-guard-null-statement-error-copy.patch
 289-make-zend-llist-remove-tail-void.patch
+290-reject-openssl-seal-iv-ciphers.patch
