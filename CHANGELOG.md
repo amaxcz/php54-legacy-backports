@@ -7,6 +7,7 @@ This file records notable security, compatibility, build, and test changes in `p
 ### Security
 
 - Guarded mysqlnd prepared-result cleanup from dereferencing an absent statement while recording a row-read error during result draining.
+- Made `zend_llist_remove_tail()` return no value after freeing the list node, eliminating its dangling result pointer.
 
 ### Build and tests
 

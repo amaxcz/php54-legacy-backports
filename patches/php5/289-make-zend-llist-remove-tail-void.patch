@@ -1,0 +1,48 @@
+Description: Do not return an element after freeing its list node
+ `zend_llist_remove_tail()` saves `old_tail->data`, runs the list destructor,
+ frees `old_tail`, and then returns the saved pointer. The returned address
+ points inside the freed `zend_llist_element`, even when the destructor is
+ absent; callers that inspect it can read freed storage or crash. The only
+ in-tree caller ignores the return value. Match the established Zend API
+ behavior by making the operation return `void` and removing the dangling
+ result, while preserving destructor execution and list cleanup.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-29
+---
+--- a/Zend/zend_llist.c
++++ b/Zend/zend_llist.c
+@@ -128,7 +128,7 @@
+ }
+ 
+ 
+-ZEND_API void *zend_llist_remove_tail(zend_llist *l)
++ZEND_API void zend_llist_remove_tail(zend_llist *l)
+ {
+ 	zend_llist_element *old_tail;
+ 	void *data;
+@@ -150,10 +150,9 @@
+ 
+ 		--l->count;
+ 
+-		return data;
+-	}
+-
+-	return NULL;
++	}
++
++	return;
+ }
+ 
+ 
+--- a/Zend/zend_llist.h
++++ b/Zend/zend_llist.h
+@@ -53,7 +53,7 @@
+ ZEND_API void zend_llist_del_element(zend_llist *l, void *element, int (*compare)(void *element1, void *element2));
+ ZEND_API void zend_llist_destroy(zend_llist *l);
+ ZEND_API void zend_llist_clean(zend_llist *l);
+-ZEND_API void *zend_llist_remove_tail(zend_llist *l);
++ZEND_API void zend_llist_remove_tail(zend_llist *l);
+ ZEND_API void zend_llist_copy(zend_llist *dst, zend_llist *src);
+ ZEND_API void zend_llist_apply(zend_llist *l, llist_apply_func_t func TSRMLS_DC);
+ ZEND_API void zend_llist_apply_with_del(zend_llist *l, int (*func)(void *data));
