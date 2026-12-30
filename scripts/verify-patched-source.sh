@@ -35,5 +35,35 @@ if [[ -f "$patched/README.md" ]]; then
   cp "$patched/README.md" "$source_dir/README.md"
 fi
 find "$source_dir" -type d -empty -delete
+
+# Git's ident attribute expands $Id$ to each blob's current object ID on
+# checkout. Compare the source content without that checkout-only expansion.
+normalize_ident_expansions() {
+  python3 - "$1" <<'PY'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+attributes = root / ".gitattributes"
+if not attributes.is_file():
+    sys.exit(0)
+
+pattern = re.compile(rb"\$Id: [^$\r\n]* \$")
+for line in attributes.read_text(encoding="utf-8", errors="replace").splitlines():
+    fields = line.split()
+    if not fields or fields[0].startswith("#") or "ident" not in fields[1:]:
+        continue
+    path = root / fields[0].lstrip("/")
+    if path.is_file():
+        data = path.read_bytes()
+        normalized = pattern.sub(b"$Id$", data)
+        if normalized != data:
+            path.write_bytes(normalized)
+PY
+}
+
+normalize_ident_expansions "$source_dir"
+normalize_ident_expansions "$patched"
 diff -qr --exclude=.git "$source_dir" "$patched"
 printf 'The zero-fuzz patch series matches %s\n' "$expected"
