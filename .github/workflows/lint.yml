@@ -131,6 +131,5 @@ jobs:
           done
           echo "Zero-fuzz patch replay passed for PHP 5.4 and Wave-1 PECL."
 
-      - name: Compare replay with pinned patched-source.sha (informational)
-        continue-on-error: true
+      - name: Compare replay with pinned patched-source.sha
         run: bash repo/scripts/verify-patched-source.sh tarballs patched

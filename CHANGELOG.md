@@ -12,6 +12,8 @@ This file records notable security, compatibility, build, and test changes in `p
 - Made the `posix_kill()` parameter test independent of whether process group 999 exists on the CI host.
 - Added fileinfo regression coverage for loading an empty magic directory.
 - Removed the obsolete IMAP header subject pointer as part of the bounded subject formatting fix.
+- Refreshed the pinned `patched-source` snapshot from the current zero-fuzz replay.
+- Normalized Git `ident` expansions when comparing the patched-source snapshot with replayed source.
 
 ### Security
 
