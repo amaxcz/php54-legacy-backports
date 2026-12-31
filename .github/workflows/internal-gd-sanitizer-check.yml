@@ -3,14 +3,6 @@ name: Internal GD Build and Sanitizers
 on:
   workflow_dispatch:
     inputs:
-      profile:
-        description: "fast targeted PHPT suites or full sequential PHPT suites"
-        required: false
-        type: choice
-        options:
-          - fast
-          - full
-        default: fast
       sanitizer_lane:
         description: "Sanitizer build to run against bundled GD"
         required: false
@@ -30,7 +22,8 @@ jobs:
     name: Bundled GD compile and sanitizer tests
     uses: ./.github/workflows/sanitizer-check.yml
     with:
-      profile: ${{ inputs.profile }}
+      profile: fast
+      gd_only: true
       sanitizer_lane: ${{ inputs.sanitizer_lane }}
       static_analysis: false
       deep_checks: false

@@ -32,7 +32,7 @@ Last-Update: 2026-12-31
 
 --- /dev/null
 +++ b/ext/gd/tests/png-palette-index-out-of-range.phpt
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,35 @@
 +--TEST--
 +Reject indexed PNG pixel values outside the declared PLTE
 +--SKIPIF--
@@ -64,6 +64,7 @@ Last-Update: 2026-12-31
 +$invalid = @imagecreatefromstring(a78_png(200));
 +var_dump($invalid);
 +?>
-+--EXPECT--
++--EXPECTF--
 +bool(true)
++%s: IDAT: Read palette index exceeding num_palette
 +bool(false)

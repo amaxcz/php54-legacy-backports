@@ -14,6 +14,10 @@ on:
         required: false
         type: string
         default: fast
+      gd_only:
+        required: false
+        type: boolean
+        default: false
       sanitizer_lane:
         required: false
         type: string
@@ -52,6 +56,11 @@ on:
           - fast
           - full
         default: fast
+      gd_only:
+        description: "Limit the PHP PHPT targets in sanitizer jobs to ext/gd/tests"
+        required: false
+        type: boolean
+        default: false
       sanitizer_lane:
         description: "Select one base sanitizer lane, all, or none"
         required: false
@@ -159,6 +168,8 @@ jobs:
     if: inputs.sanitizer_lane != 'none' && needs.plan-matrix.outputs.sanitizers_matrix != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      FAST_PHPT_TARGETS: ${{ inputs.gd_only && 'ext/gd/tests' || 'Zend/tests/ns_026.phpt ext/soap/tests ext/phar/tests ext/exif/tests ext/gd/tests ext/dom/tests ext/wddx/tests ext/session/tests ext/filter/tests sapi/cli/tests' }}
     strategy:
       fail-fast: false
       matrix:
