@@ -1,0 +1,39 @@
+name: Internal GD Build and Sanitizers
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "fast targeted PHPT suites or full sequential PHPT suites"
+        required: false
+        type: choice
+        options:
+          - fast
+          - full
+        default: fast
+      sanitizer_lane:
+        description: "Sanitizer build to run against bundled GD"
+        required: false
+        type: choice
+        options:
+          - all
+          - gcc-asan-ubsan
+          - clang-asan-ubsan
+          - clang-tsan-zts
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  bundled-gd:
+    name: Bundled GD compile and sanitizer tests
+    uses: ./.github/workflows/sanitizer-check.yml
+    with:
+      profile: ${{ inputs.profile }}
+      sanitizer_lane: ${{ inputs.sanitizer_lane }}
+      static_analysis: false
+      deep_checks: false
+      massif_profile: false
+      heaptrack_profile: false
+      clang_msan: false
