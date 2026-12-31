@@ -42,7 +42,7 @@ Last-Update: 2026-12-31
 
 --- /dev/null
 +++ b/ext/gd/tests/wbmp-overflowed-varint.phpt
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,35 @@
 +--TEST--
 +GD WBMP decoder rejects dimensions whose base-128 encoding exceeds INT_MAX
 +--SKIPIF--
