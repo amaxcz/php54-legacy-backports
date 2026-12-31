@@ -391,6 +391,16 @@ gdImagePtr gdImageCreateFromPngCtx (gdIOCtx * infile)
 			for (h = 0; h < height; ++h) {
 				for (w = 0; w < width; ++w) {
 					register png_byte idx = row_pointers[h][w];
+					if (idx >= num_palette) {
+						php_gd_error("gd-png error: image data references out-of-range color index (%u)", (unsigned int)idx);
+						if (palette_allocated) {
+							gdFree(palette);
+						}
+						gdFree(image_data);
+						gdFree(row_pointers);
+						gdImageDestroy(im);
+						return NULL;
+					}
 					im->pixels[h][w] = idx;
 					open[idx] = 0;
 				}

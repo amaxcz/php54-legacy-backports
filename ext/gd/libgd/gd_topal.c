@@ -777,7 +777,7 @@ LOCAL (void)
 }
 
 
-LOCAL (void)
+LOCAL (int)
 #ifdef ORIGINAL_LIB_JPEG
 select_colors (j_decompress_ptr cinfo, int desired_colors)
 #else
@@ -795,6 +795,10 @@ select_colors (gdImagePtr oim, gdImagePtr nim, my_cquantize_ptr cquantize, int d
     ((j_common_ptr) cinfo, JPOOL_IMAGE, desired_colors * SIZEOF (box));
 #else
   boxlist = (boxptr) safe_emalloc(desired_colors, sizeof (box), 1);
+  if (!boxlist)
+    {
+      return 0;
+    }
 #endif
   /* Initialize one box containing whole space */
   numboxes = 1;
@@ -840,6 +844,7 @@ select_colors (gdImagePtr oim, gdImagePtr nim, my_cquantize_ptr cquantize, int d
 
   gdFree (boxlist);
 #endif
+  return 1;
 }
 
 
@@ -1584,7 +1589,7 @@ pass2_fs_dither (j_decompress_ptr cinfo,
  * to Aaron Giles for this idea.
  */
 
-LOCAL (void)
+LOCAL (int)
 #ifdef ORIGINAL_LIB_JPEG
 init_error_limit (j_decompress_ptr cinfo)
 #else
@@ -1603,7 +1608,7 @@ init_error_limit (gdImagePtr oim, gdImagePtr nim, my_cquantize_ptr cquantize)
     (int *) safe_emalloc ((MAXJSAMPLE * 2 + 1), sizeof (int), 0);
   if (!cquantize->error_limiter_storage)
     {
-      return;
+      return 0;
     }
   table = cquantize->error_limiter_storage;
 #endif
@@ -1632,6 +1637,7 @@ init_error_limit (gdImagePtr oim, gdImagePtr nim, my_cquantize_ptr cquantize)
       table[-in] = -out;
     }
 #undef STEPSIZE
+  return 1;
 }
 
 
@@ -1785,6 +1791,7 @@ static void gdImageTrueColorToPaletteBody (gdImagePtr oim, int dither, int color
 #ifndef ORIGINAL_LIB_JPEG
   /* Allocate the JPEG palette-storage */
   size_t arraysize;
+  FSERRPTR fserrors;
   int maxColors = gdMaxColors;
   gdImagePtr nim;
   if (cimP) {
@@ -1868,7 +1875,12 @@ static void gdImageTrueColorToPaletteBody (gdImagePtr oim, int dither, int color
     }
   cquantize->needs_zeroed = TRUE;	/* histogram is garbage now */
 #else
-  cquantize->histogram = (hist3d) safe_emalloc (HIST_C0_ELEMS, sizeof (hist2d), 0);
+  /* Cleanup examines every slot, so initialize the outer array first. */
+  cquantize->histogram = (hist3d) ecalloc (HIST_C0_ELEMS, sizeof (hist2d));
+  if (!cquantize->histogram)
+    {
+      goto outOfMemory;
+    }
   for (i = 0; i < HIST_C0_ELEMS; i++)
     {
       cquantize->histogram[i] =
@@ -1924,22 +1936,29 @@ static void gdImageTrueColorToPaletteBody (gdImagePtr oim, int dither, int color
 #else
 
   cquantize->fserrors = (FSERRPTR) safe_emalloc (3, sizeof (FSERROR), 0);
-  init_error_limit (oim, nim, cquantize);
-  arraysize = (size_t) ((nim->sx + 2) * (3 * sizeof (FSERROR)));
-  /* Allocate Floyd-Steinberg workspace. */
-  cquantize->fserrors = gdRealloc(cquantize->fserrors, arraysize);
-  memset(cquantize->fserrors, 0, arraysize);
-  if (!cquantize->fserrors)
+  if (!init_error_limit (oim, nim, cquantize))
     {
       goto outOfMemory;
     }
+  arraysize = (size_t) ((nim->sx + 2) * (3 * sizeof (FSERROR)));
+  /* Allocate Floyd-Steinberg workspace. */
+  fserrors = gdRealloc(cquantize->fserrors, arraysize);
+  if (!fserrors)
+    {
+      goto outOfMemory;
+    }
+  cquantize->fserrors = fserrors;
+  memset(cquantize->fserrors, 0, arraysize);
   cquantize->on_odd_row = FALSE;
 
   /* Do the work! */
   zeroHistogram (cquantize->histogram);
   prescan_quantize (oim, nim, cquantize);
   /* TBB 2.0.5: pass colorsWanted, not 256! */
-  select_colors (oim, nim, cquantize, colorsWanted);
+  if (!select_colors (oim, nim, cquantize, colorsWanted))
+    {
+      goto outOfMemory;
+    }
   zeroHistogram (cquantize->histogram);
   if (dither)
     {

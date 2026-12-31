@@ -166,7 +166,10 @@ static struct gfxinfo *php_handle_bmp (php_stream * stream TSRMLS_DC)
 		result = (struct gfxinfo *) ecalloc (1, sizeof(struct gfxinfo));
 		result->width    =  (((unsigned int)dim[ 7]) << 24) + (((unsigned int)dim[ 6]) << 16) + (((unsigned int)dim[ 5]) << 8) + ((unsigned int) dim[ 4]);
 		result->height   =  (((unsigned int)dim[11]) << 24) + (((unsigned int)dim[10]) << 16) + (((unsigned int)dim[ 9]) << 8) + ((unsigned int) dim[ 8]);
-		result->height   =  abs((int32_t)result->height);
+		/* DIB height is signed; unsigned subtraction handles INT32_MIN. */
+		if (result->height & 0x80000000U) {
+			result->height = 0U - result->height;
+		}
 		result->bits     =  (((unsigned int)dim[15]) <<  8) +  ((unsigned int)dim[14]);
 	} else {
 		return NULL;
@@ -191,6 +194,24 @@ static unsigned long int php_swf_get_bits (unsigned char* buffer, unsigned int p
 	return result;
 }
 /* }}} */
+
+/* SWF RECT coordinates are signed two's-complement values. */
+static long php_swf_get_signed_bits(unsigned char *buffer, unsigned int pos, unsigned int count)
+{
+	unsigned long value, sign_bit;
+
+	if (count == 0) {
+		return 0;
+	}
+
+	value = php_swf_get_bits(buffer, pos, count);
+	sign_bit = 1UL << (count - 1);
+	if (value & sign_bit) {
+		return -(long)((sign_bit << 1) - value);
+	}
+
+	return (long)value;
+}
 
 #if HAVE_ZLIB && !defined(COMPILE_DL_ZLIB)
 /* {{{ php_handle_swc
@@ -251,10 +272,17 @@ static struct gfxinfo *php_handle_swc(php_stream * stream TSRMLS_DC)
 	if (!status) {
 		result = (struct gfxinfo *) ecalloc (1, sizeof (struct gfxinfo));
 		bits = php_swf_get_bits ((unsigned char *) b, 0, 5);
-		result->width = (php_swf_get_bits ((unsigned char *) b, 5 + bits, bits) -
-			php_swf_get_bits ((unsigned char *) b, 5, bits)) / 20;
-		result->height = (php_swf_get_bits ((unsigned char *) b, 5 + (3 * bits), bits) -
-			php_swf_get_bits ((unsigned char *) b, 5 + (2 * bits), bits)) / 20;
+		{
+			long width_twips = php_swf_get_signed_bits((unsigned char *) b, 5 + bits, bits) - php_swf_get_signed_bits((unsigned char *) b, 5, bits);
+			long height_twips = php_swf_get_signed_bits((unsigned char *) b, 5 + (3 * bits), bits) - php_swf_get_signed_bits((unsigned char *) b, 5 + (2 * bits), bits);
+			if (width_twips < 0 || height_twips < 0) {
+				efree(result);
+				result = NULL;
+			} else {
+				result->width = width_twips / 20;
+				result->height = height_twips / 20;
+			}
+		}
 	} else {
 		result = NULL;
 	}	
@@ -281,10 +309,16 @@ static struct gfxinfo *php_handle_swf (php_stream * stream TSRMLS_DC)
 
 	result = (struct gfxinfo *) ecalloc (1, sizeof (struct gfxinfo));
 	bits = php_swf_get_bits (a, 0, 5);
-	result->width = (php_swf_get_bits (a, 5 + bits, bits) -
-		php_swf_get_bits (a, 5, bits)) / 20;
-	result->height = (php_swf_get_bits (a, 5 + (3 * bits), bits) -
-		php_swf_get_bits (a, 5 + (2 * bits), bits)) / 20;
+	{
+		long width_twips = php_swf_get_signed_bits(a, 5 + bits, bits) - php_swf_get_signed_bits(a, 5, bits);
+		long height_twips = php_swf_get_signed_bits(a, 5 + (3 * bits), bits) - php_swf_get_signed_bits(a, 5 + (2 * bits), bits);
+		if (width_twips < 0 || height_twips < 0) {
+			efree(result);
+			return NULL;
+		}
+		result->width = width_twips / 20;
+		result->height = height_twips / 20;
+	}
 	result->bits     = 0;
 	result->channels = 0;
 	return result;
@@ -430,7 +464,9 @@ static int php_skip_variable(php_stream * stream TSRMLS_DC)
 		return 0;
 	}
 	length = length - 2;
-	php_stream_seek(stream, (long)length, SEEK_CUR);
+	if (php_stream_seek(stream, (long)length, SEEK_CUR)) {
+		return 0;
+	}
 	return 1;
 }
 /* }}} */
@@ -498,11 +534,22 @@ static struct gfxinfo *php_handle_jpeg (php_stream * stream, zval *info TSRMLS_D
 					/* handle SOFn block */
 					result = (struct gfxinfo *) ecalloc(1, sizeof(struct gfxinfo));
 					length = php_read2(stream TSRMLS_CC);
-					result->bits     = php_stream_getc(stream);
-					result->height   = php_read2(stream TSRMLS_CC);
-					result->width    = php_read2(stream TSRMLS_CC);
-					result->channels = php_stream_getc(stream);
-					if (!info || length < 8) { /* if we don't want an extanded info -> return */
+					if (length < 8) {
+						efree(result);
+						return NULL;
+					}
+					{
+						unsigned char sof_fields[6];
+						if (php_stream_read(stream, (char *) sof_fields, sizeof(sof_fields)) != sizeof(sof_fields)) {
+							efree(result);
+							return NULL;
+						}
+						result->bits     = sof_fields[0];
+						result->height   = ((unsigned int) sof_fields[1] << 8) | sof_fields[2];
+						result->width    = ((unsigned int) sof_fields[3] << 8) | sof_fields[4];
+						result->channels = sof_fields[5];
+					}
+					if (!info) { /* if we don't want extended info -> return */
 						return result;
 					}
 					if (php_stream_seek(stream, length - 8, SEEK_CUR)) { /* file error after info */
@@ -653,14 +700,17 @@ static struct gfxinfo *php_handle_jpc(php_stream * stream TSRMLS_DC)
 	/* Collect bit depth info */
 	highest_bit_depth = 0;
 	for (i = 0; i < result->channels; i++) {
-		bit_depth = php_stream_getc(stream); /* Ssiz[i] */
-		bit_depth++;
+		unsigned char component[3];
+
+		if (php_stream_read(stream, (char *) component, sizeof(component)) != sizeof(component)) {
+			efree(result);
+			return NULL;
+		}
+		bit_depth = component[0] + 1; /* Ssiz[i] */
 		if (bit_depth > highest_bit_depth) {
 			highest_bit_depth = bit_depth;
 		}
-
-		php_stream_getc(stream); /* XRsiz[i] */
-		php_stream_getc(stream); /* YRsiz[i] */
+		/* component[1] and [2] are XRsiz[i] and YRsiz[i]. */
 	}
 
 	result->bits = highest_bit_depth;
@@ -805,6 +855,7 @@ static struct gfxinfo *php_handle_tiff (php_stream * stream, zval *info, int mot
 	unsigned char *dir_entry;
 	size_t ifd_size, dir_size, entry_value, width=0, height=0, ifd_addr;
 	int entry_tag , entry_type;
+	int invalid_dimensions = 0;
 	char *ifd_data, ifd_ptr[4];
 
 	if (php_stream_read(stream, ifd_ptr, 4) != 4)
@@ -832,6 +883,14 @@ static struct gfxinfo *php_handle_tiff (php_stream * stream, zval *info, int mot
 		dir_entry 	 = (unsigned char *) (ifd_data+2+i*12);
 		entry_tag    = php_ifd_get16u(dir_entry+0, motorola_intel);
 		entry_type   = php_ifd_get16u(dir_entry+2, motorola_intel);
+		/* TIFF dimensions are unsigned scalar fields. */
+		if ((entry_tag == TAG_IMAGEWIDTH || entry_tag == TAG_COMP_IMAGEWIDTH ||
+		     entry_tag == TAG_IMAGEHEIGHT || entry_tag == TAG_COMP_IMAGEHEIGHT) &&
+		    ((entry_type != TAG_FMT_BYTE && entry_type != TAG_FMT_USHORT && entry_type != TAG_FMT_ULONG) ||
+		     php_ifd_get32u(dir_entry + 4, motorola_intel) != 1)) {
+			invalid_dimensions = 1;
+			continue;
+		}
 		switch(entry_type) {
 			case TAG_FMT_BYTE:
 			case TAG_FMT_SBYTE:
@@ -864,7 +923,7 @@ static struct gfxinfo *php_handle_tiff (php_stream * stream, zval *info, int mot
 		}
 	}
 	efree(ifd_data);
-	if ( width && height) {
+	if (!invalid_dimensions && width && height) {
 		/* not the same when in for-loop */
 		result = (struct gfxinfo *) ecalloc(1, sizeof(struct gfxinfo));
 		result->height   = height;
@@ -921,6 +980,9 @@ static struct gfxinfo *php_handle_iff(php_stream * stream TSRMLS_DC)
 				result->bits     = bits;
 				result->channels = 0;
 				return result;
+			}
+			if (size > 9 && php_stream_seek(stream, size - 9, SEEK_CUR)) {
+				return NULL;
 			}
 		} else {
 			if (php_stream_seek(stream, size, SEEK_CUR)) {
@@ -1015,11 +1077,15 @@ static struct gfxinfo *php_handle_wbmp(php_stream * stream TSRMLS_DC)
  */
 static int php_get_xbm(php_stream *stream, struct gfxinfo **result TSRMLS_DC)
 {
-    char *fline;
-    char *iname;
-    char *type;
-    int value;
-    unsigned int width = 0, height = 0;
+	char linebuf[1024];
+	char iname[1024];
+	char *fline;
+	char *type;
+	int value;
+	int skip_line = 0;
+	int line_complete;
+	size_t line_len;
+	unsigned int width = 0, height = 0;
 
 	if (result) {
 		*result = NULL;
@@ -1027,35 +1093,37 @@ static int php_get_xbm(php_stream *stream, struct gfxinfo **result TSRMLS_DC)
 	if (php_stream_rewind(stream)) {
 		return 0;
 	}
-	while ((fline=php_stream_gets(stream, NULL, 0)) != NULL) {
-		iname = estrdup(fline); /* simple way to get necessary buffer of required size */
-		if (sscanf(fline, "#define %s %d", iname, &value) == 2) {
+	while ((fline = php_stream_get_line(stream, linebuf, sizeof(linebuf), &line_len)) != NULL) {
+		/* Use the byte count; strlen() would stop early on binary input. */
+		line_complete = line_len > 0 &&
+			(line_len < sizeof(linebuf) - 1 || fline[line_len - 1] == '\n' || fline[line_len - 1] == '\r');
+		if (skip_line) {
+			if (line_complete) {
+				skip_line = 0;
+			}
+			continue;
+		}
+		if (!line_complete) {
+			/* Ignore this overlong line and consume its remainder in bounded chunks. */
+			skip_line = 1;
+			continue;
+		}
+		if (sscanf(fline, "#define %1023s %d", iname, &value) == 2) {
 			if (!(type = strrchr(iname, '_'))) {
 				type = iname;
 			} else {
 				type++;
 			}
-	
 			if (!strcmp("width", type)) {
 				width = (unsigned int) value;
-				if (height) {
-					efree(iname);
-					break;
-				}
 			}
 			if (!strcmp("height", type)) {
 				height = (unsigned int) value;
-				if (width) {
-					efree(iname);
-					break;
-				}
 			}
 		}
-		efree(fline);
-		efree(iname);
-	}
-	if (fline) {
-		efree(fline);
+		if (width && height) {
+			break;
+		}
 	}
 
 	if (width && height) {
@@ -1370,7 +1438,7 @@ static void php_getimagesize_from_stream(php_stream *stream, zval **info, INTERN
 		add_index_long(return_value, 0, result->width);
 		add_index_long(return_value, 1, result->height);
 		add_index_long(return_value, 2, itype);
-		spprintf(&temp, 0, "width=\"%d\" height=\"%d\"", result->width, result->height);
+		spprintf(&temp, 0, "width=\"%u\" height=\"%u\"", result->width, result->height);
 		add_index_string(return_value, 3, temp, 0);
 
 		if (result->bits != 0) {

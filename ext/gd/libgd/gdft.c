@@ -787,6 +787,7 @@ gdImageStringFTEx (gdImage * im, int *brect, int fg, char *fontlist, double ptsi
 	FT_Vector pen, delta, penf;
 	FT_Face face;
 	FT_Glyph image;
+	FT_Error glyph_error;
 	FT_GlyphSlot slot;
 	FT_Bool use_kerning;
 	FT_UInt glyph_index, previous;
@@ -1061,7 +1062,19 @@ gdImageStringFTEx (gdImage * im, int *brect, int fg, char *fontlist, double ptsi
 		}
 
 		/* transform glyph image */
-		FT_Get_Glyph(slot, &image);
+		image = NULL;
+		glyph_error = FT_Get_Glyph(slot, &image);
+		if (glyph_error || !image) {
+			if (image) {
+				FT_Done_Glyph(image);
+			}
+			if (tmpstr) {
+				gdFree(tmpstr);
+			}
+			gdCacheDelete(tc_cache);
+			gdMutexUnlock(gdFontCacheMutex);
+			return "Problem loading glyph";
+		}
 		if (brect) { /* only if need brect */
 			FT_Glyph_Get_CBox(image, ft_glyph_bbox_gridfit, &glyph_bbox);
 			glyph_bbox.xMin += penf.x;

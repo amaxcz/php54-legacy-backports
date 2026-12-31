@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <stddef.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,14 +38,17 @@
 int
 getmbi (int (*getin) (void *in), void *in)
 {
-  int i, mbi = 0;
+  int i, mbi = 0, payload;
 
   do
     {
       i = getin (in);
       if (i < 0)
 	return (-1);
-      mbi = (mbi << 7) | (i & 0x7f);
+      payload = i & 0x7f;
+      if (mbi > (INT_MAX - payload) / 128)
+	return (-1);
+      mbi = (mbi << 7) | payload;
     }
   while (i & 0x80);
 
@@ -63,20 +67,24 @@ getmbi (int (*getin) (void *in), void *in)
 void
 putmbi (int i, void (*putout) (int c, void *out), void *out)
 {
-  int cnt, l, accu;
+  int cnt, l;
+  unsigned int value, accu;
 
-  /* Get number of septets */
+  if (i < 0)
+    return;
+
+  value = (unsigned int) i;
+  /* Get number of septets without shifting a signed mask out of range. */
   cnt = 0;
   accu = 0;
-  while (accu != i)
-    accu += i & 0x7f << 7 * cnt++;
+  while (accu != value)
+    accu += value & (0x7fU << 7 * cnt++);
 
   /* Produce the multibyte output */
   for (l = cnt - 1; l > 0; l--)
-    putout (0x80 | (i & 0x7f << 7 * l) >> 7 * l, out);
+    putout (0x80 | ((value & (0x7fU << 7 * l)) >> 7 * l), out);
 
-  putout (i & 0x7f, out);
-
+  putout (value & 0x7fU, out);
 }
 
 
@@ -163,8 +171,10 @@ readwbmp (int (*getin) (void *in), void *in, Wbmp ** return_wbmp)
       return (-1);
     }
 
-  if (skipheader (getin, in))
+  if (skipheader (getin, in)) {
+    gdFree (wbmp);
     return (-1);
+  }
 
 
   wbmp->width = getmbi (getin, in);
@@ -208,6 +218,11 @@ readwbmp (int (*getin) (void *in), void *in, Wbmp ** return_wbmp)
       for (col = 0; col < wbmp->width;)
 	{
 	  byte = getin (in);
+	  if (byte < 0)
+	    {
+	      freewbmp (wbmp);
+	      return (-1);
+	    }
 
 	  for (pel = 7; pel >= 0; pel--)
 	    {
