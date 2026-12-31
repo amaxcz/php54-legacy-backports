@@ -20,6 +20,7 @@ if [[ -n "$conflicts" ]]; then
 fi
 (cd "$tarballs" && sha256sum -c SHA256SUMS)
 
+mkdir -p "$repo/../tmp"
 scratch_root=$(cd "$repo/../tmp" && pwd)
 scratch=$(mktemp -d "$scratch_root/verify-patched-source.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
