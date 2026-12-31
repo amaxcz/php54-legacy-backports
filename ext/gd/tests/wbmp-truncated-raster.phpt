@@ -5,30 +5,27 @@ GD WBMP decoder rejects a truncated raster and accepts a complete 1x1 image
 if (!extension_loaded('gd') || !function_exists('imagecreatefromwbmp')) {
     die('skip GD WBMP support not available');
 }
-if (!in_array('data', stream_get_wrappers(), true)) {
-    die('skip data stream wrapper not available');
-}
 ?>
 --FILE--
 <?php
-$truncated = "\0\0\1\1";
-$complete = "\0\0\1\1\0";
-foreach (array($truncated, $complete) as $index => $data) {
-    $uri = 'data://application/octet-stream;base64,' . base64_encode($data);
-    $im = @imagecreatefromwbmp($uri);
-    if ($index === 0) {
-        var_dump($im === false);
-    } else {
-        var_dump($im !== false);
-        if ($im !== false) {
-            var_dump(imagesx($im), imagesy($im));
-            imagedestroy($im);
-        }
-    }
-    if ($index === 0 && $im !== false) {
-        imagedestroy($im);
-    }
+$path = tempnam(sys_get_temp_dir(), 'php54-wbmp-');
+if ($path === false) {
+    die('unable to create test input');
 }
+file_put_contents($path, "\0\0\1\1");
+$im = @imagecreatefromwbmp($path);
+var_dump($im === false);
+if ($im !== false) {
+    imagedestroy($im);
+}
+file_put_contents($path, "\0\0\1\1\0");
+$im = @imagecreatefromwbmp($path);
+var_dump($im !== false);
+if ($im !== false) {
+    var_dump(imagesx($im), imagesy($im));
+    imagedestroy($im);
+}
+unlink($path);
 ?>
 --EXPECT--
 bool(true)

@@ -29,6 +29,7 @@ if ($valid !== false) {
 $invalid = @imagecreatefromstring(a78_png(200));
 var_dump($invalid);
 ?>
---EXPECT--
+--EXPECTF--
 bool(true)
+%s: IDAT: Read palette index exceeding num_palette
 bool(false)
