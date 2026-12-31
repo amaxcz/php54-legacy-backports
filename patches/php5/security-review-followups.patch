@@ -1,5 +1,8 @@
-Description: Close remaining crash, parser-boundary, and open-handle gaps from the audit.
-Origin: targeted PHP 5.4 backports
+Description: Close remaining crash, parser-boundary, and open-handle gaps in PHP 5.4.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/dom/dom_iterators.c b/ext/dom/dom_iterators.c
 index aaa70911..e8335fdf 100644

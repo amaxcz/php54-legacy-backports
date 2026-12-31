@@ -1,8 +1,9 @@
-Description: FastCGI bounds and error-handling fixes from PHP 5.4 internal audit.
+Description: Harden FastCGI bounds and error handling in PHP 5.4.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-23
+Last-Update: 2026-12-30
+
+
 diff --git a/sapi/cgi/fastcgi.c b/sapi/cgi/fastcgi.c
 index 96441407..06be3f58 100644
 --- a/sapi/cgi/fastcgi.c

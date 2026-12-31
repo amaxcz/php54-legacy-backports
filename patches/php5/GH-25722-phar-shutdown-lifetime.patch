@@ -1,5 +1,8 @@
 Description: Keep Phar archive cache entries alive through request shutdown.
-Origin: upstream 972d6673fc25
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/phar/phar.c b/ext/phar/phar.c
 index 49f61c98..1f56bace 100644

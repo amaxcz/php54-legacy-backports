@@ -1,24 +1,25 @@
-Description: Fix real bugs uncovered by DeadStores / -Wunused* audit (run 52046033175)
+Description: Fix real bugs reported by DeadStores and -Wunused* analysis.
  Reviewing all 158 non-generated deadcode.DeadStores warnings and all 31 GCC
  -Wunused* warnings confirmed that nearly all are benign (debug-macro vars
  such as EXIF_DEBUG / VALGRIND_MAKE_MEM_NOACCESS, intentionally ignored FTP
- responses, rcsid[] strings, conditionally unused arginfo tables, and
+ responses, rcsid strings, conditionally unused arginfo tables, and
  lex/bison generated code). Two genuine defects were found and fixed:
  .
  1. ext/curl/interface.c (security hardening, DeadStore on `error` at line 182):
-    In php_curl_option_url(), when open_basedir is enabled, the return value of
-    curl_easy_setopt(ch->cp, CURLOPT_PROTOCOLS, CURLPROTO_ALL & ~CURLPROTO_FILE)
-    was stored in `error` and never checked. If libcurl failed to apply the
-    protocol restriction, php_curl_option_url() would still succeed and leave
-    file:// enabled under open_basedir. Check `error != CURLE_OK`, emit a
-    warning, and return 0.
+ In php_curl_option_url(), when open_basedir is enabled, the return value of
+ curl_easy_setopt(ch->cp, CURLOPT_PROTOCOLS, CURLPROTO_ALL & ~CURLPROTO_FILE)
+ was stored in `error` and never checked. If libcurl failed to apply the
+ protocol restriction, php_curl_option_url() would still succeed and leave
+ file:// enabled under open_basedir. Check `error != CURLE_OK`, emit a
+ warning, and return 0.
  2. ext/mbstring/oniguruma/regparse.c (DeadStore on `r` at line 4170):
-    In the multibyte fetch-back loop of parse_char_class(), the return code of
-    fetch_token_in_cc() was overwritten on each iteration and never checked for
-    errors. Jump to `err` immediately when `r < 0`.
+ In the multibyte fetch-back loop of parse_char_class(), the return code of
+ fetch_token_in_cc() was overwritten on each iteration and never checked for
+ errors. Jump to `err` immediately when `r < 0`.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/ext/curl/interface.c
 +++ b/ext/curl/interface.c

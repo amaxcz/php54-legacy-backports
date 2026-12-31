@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/mbstring/php_mbregex.c
 +++ b/ext/mbstring/php_mbregex.c
 @@ -968,7 +968,12 @@

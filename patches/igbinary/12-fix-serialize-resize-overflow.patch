@@ -5,7 +5,9 @@ Description: Guard igbinary_serialize_resize() against size_t overflow
  payloads.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
+
 --- a/src/php5/igbinary.c
 +++ b/src/php5/igbinary.c
 @@ -781,13 +781,25 @@

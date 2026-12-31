@@ -4,14 +4,10 @@ Description: Guard missing XML attribute values and SOAP cache bindings
  namespace-less attributes could therefore reach invalid pointers while parsing
  a WSDL schema. Read attribute values through a NULL-safe helper and skip
  extension handling when libxml has no namespace object.
-
- WSDL cache writing also dereferenced an uninitialized binding index when a
- function had no binding or no index was present. Encode the existing zero
- sentinel for an absent binding and the required zero has-binding byte; only
- serialize binding details for positive indexes, matching the cache reader.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-29
+Last-Update: 2026-12-30
+
 
 --- a/ext/soap/php_schema.c
 +++ b/ext/soap/php_schema.c

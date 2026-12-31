@@ -3,13 +3,10 @@ Description: Validate binary MySQL TIME and DATE field lengths
  field size without first checking that the length prefix was present. They
  then read fixed offsets from nonempty payloads even when the server-provided
  length was shorter than the protocol's fixed representation.
-
- Check that the length prefix is available, retain the existing packet-end
- check, and reject short TIME/DATE payloads before reading their fields. The
- comments document the protocol sizes used by the guard.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/mysqlnd/mysqlnd_ps_codec.c
 +++ b/ext/mysqlnd/mysqlnd_ps_codec.c

@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/soap/php_sdl.c
 +++ b/ext/soap/php_sdl.c
 @@ -29,6 +29,9 @@

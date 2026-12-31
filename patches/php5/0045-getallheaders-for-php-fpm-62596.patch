@@ -1,10 +1,8 @@
-From: krakjoe <joe.watkins@live.co.uk>
-Date: Thu, 31 Oct 2013 07:47:18 +0000
-Subject: getallheaders for php-fpm #62596
+Description: getallheaders for php-fpm #62596
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
 
----
- sapi/fpm/fpm/fpm_main.c | 85 ++++++++++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 84 insertions(+), 1 deletion(-)
 
 diff --git a/sapi/fpm/fpm/fpm_main.c b/sapi/fpm/fpm/fpm_main.c
 index d12ac01..dbc8204 100644

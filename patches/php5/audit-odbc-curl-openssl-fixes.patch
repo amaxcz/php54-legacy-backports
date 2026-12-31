@@ -1,13 +1,14 @@
 Description: Fix 64-bit stack smash in ODBC, UAF in curl_copy_handle, and 1-byte overflow in openssl_seal
  - ext/odbc/php_odbc.c: pass SQLPOINTER to SQLParamData() instead of a 4-byte
-   int so 64-bit ODBC drivers cannot overwrite adjacent stack variables.
+ int so 64-bit ODBC drivers cannot overwrite adjacent stack variables.
  - ext/curl/interface.c: set CURLOPT_PASSWDDATA on dupch->cp instead of ch->cp
-   in curl_copy_handle() to prevent use-after-free after curl_close($dup).
+ in curl_copy_handle() to prevent use-after-free after curl_close($dup).
  - ext/openssl/openssl.c: allocate the missing +1 byte for the trailing NUL
-   in openssl_seal().
+ in openssl_seal().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/odbc/php_odbc.c
 +++ b/ext/odbc/php_odbc.c

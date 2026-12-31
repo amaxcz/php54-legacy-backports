@@ -1,9 +1,9 @@
 Description: Initialize result.value on all return paths of hash_si_find_or_insert() to fix gcc -fanalyzer uninitialized-value findings.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/src/php5/hash_si.c b/src/php5/hash_si.c
 index 2190c14..bcd6826 100644
 --- a/src/php5/hash_si.c

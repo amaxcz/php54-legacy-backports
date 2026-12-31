@@ -1,0 +1,128 @@
+Description: Stop palette quantization when an allocation fails
+ The histogram pointer array is later traversed during cleanup. Initialize its
+ slots before allocating the individual planes, and check the outer allocation
+ before writing any entries. Propagate color-selection workspace failure to
+ the existing cleanup path. Also check the error-limiter allocation and check
+ realloc() before clearing the Floyd-Steinberg workspace; retain the old
+ pointer if realloc() fails so cleanup can release it.
+ .
+ These checks cover allocator calls that return NULL, including the system
+ allocator path with USE_ZEND_ALLOC=0. Normal ZendMM exhaustion may bail out
+ before returning NULL.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/gd/libgd/gd_topal.c
++++ b/ext/gd/libgd/gd_topal.c
+@@ -777,7 +777,7 @@
+ }
+ 
+ 
+-LOCAL (void)
++LOCAL (int)
+ #ifdef ORIGINAL_LIB_JPEG
+ select_colors (j_decompress_ptr cinfo, int desired_colors)
+ #else
+@@ -795,6 +795,10 @@
+     ((j_common_ptr) cinfo, JPOOL_IMAGE, desired_colors * SIZEOF (box));
+ #else
+   boxlist = (boxptr) safe_emalloc(desired_colors, sizeof (box), 1);
++  if (!boxlist)
++    {
++      return 0;
++    }
+ #endif
+   /* Initialize one box containing whole space */
+   numboxes = 1;
+@@ -840,6 +844,7 @@
+ 
+   gdFree (boxlist);
+ #endif
++  return 1;
+ }
+ 
+ 
+@@ -1584,7 +1589,7 @@
+  * to Aaron Giles for this idea.
+  */
+ 
+-LOCAL (void)
++LOCAL (int)
+ #ifdef ORIGINAL_LIB_JPEG
+ init_error_limit (j_decompress_ptr cinfo)
+ #else
+@@ -1603,7 +1608,7 @@
+     (int *) safe_emalloc ((MAXJSAMPLE * 2 + 1), sizeof (int), 0);
+   if (!cquantize->error_limiter_storage)
+     {
+-      return;
++      return 0;
+     }
+   table = cquantize->error_limiter_storage;
+ #endif
+@@ -1632,6 +1637,7 @@
+       table[-in] = -out;
+     }
+ #undef STEPSIZE
++  return 1;
+ }
+ 
+ 
+@@ -1785,6 +1791,7 @@
+ #ifndef ORIGINAL_LIB_JPEG
+   /* Allocate the JPEG palette-storage */
+   size_t arraysize;
++  FSERRPTR fserrors;
+   int maxColors = gdMaxColors;
+   gdImagePtr nim;
+   if (cimP) {
+@@ -1868,7 +1875,12 @@
+     }
+   cquantize->needs_zeroed = TRUE;	/* histogram is garbage now */
+ #else
+-  cquantize->histogram = (hist3d) safe_emalloc (HIST_C0_ELEMS, sizeof (hist2d), 0);
++  /* Cleanup examines every slot, so initialize the outer array first. */
++  cquantize->histogram = (hist3d) ecalloc (HIST_C0_ELEMS, sizeof (hist2d));
++  if (!cquantize->histogram)
++    {
++      goto outOfMemory;
++    }
+   for (i = 0; i < HIST_C0_ELEMS; i++)
+     {
+       cquantize->histogram[i] =
+@@ -1924,22 +1936,29 @@
+ #else
+ 
+   cquantize->fserrors = (FSERRPTR) safe_emalloc (3, sizeof (FSERROR), 0);
+-  init_error_limit (oim, nim, cquantize);
++  if (!init_error_limit (oim, nim, cquantize))
++    {
++      goto outOfMemory;
++    }
+   arraysize = (size_t) ((nim->sx + 2) * (3 * sizeof (FSERROR)));
+   /* Allocate Floyd-Steinberg workspace. */
+-  cquantize->fserrors = gdRealloc(cquantize->fserrors, arraysize);
+-  memset(cquantize->fserrors, 0, arraysize);
+-  if (!cquantize->fserrors)
++  fserrors = gdRealloc(cquantize->fserrors, arraysize);
++  if (!fserrors)
+     {
+       goto outOfMemory;
+     }
++  cquantize->fserrors = fserrors;
++  memset(cquantize->fserrors, 0, arraysize);
+   cquantize->on_odd_row = FALSE;
+ 
+   /* Do the work! */
+   zeroHistogram (cquantize->histogram);
+   prescan_quantize (oim, nim, cquantize);
+   /* TBB 2.0.5: pass colorsWanted, not 256! */
+-  select_colors (oim, nim, cquantize, colorsWanted);
++  if (!select_colors (oim, nim, cquantize, colorsWanted))
++    {
++      goto outOfMemory;
++    }
+   zeroHistogram (cquantize->histogram);
+   if (dither)
+     {

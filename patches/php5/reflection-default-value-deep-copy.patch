@@ -4,10 +4,9 @@ Description: Deep-copy IS_CONSTANT_ARRAY in ReflectionParameter::getDefaultValue
  OPcache shared memory when opcache.protect_memory=1 (PHP Bug #70631).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
 
-diff -ruN php-orig/php-5.4.45/ext/reflection/php_reflection.c php/php-5.4.45/ext/reflection/php_reflection.c
+
 --- a/ext/reflection/php_reflection.c	2015-09-01 22:09:37
 +++ b/ext/reflection/php_reflection.c	2026-12-26 01:43:47
 @@ -2570,6 +2570,59 @@

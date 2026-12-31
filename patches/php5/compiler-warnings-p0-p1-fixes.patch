@@ -1,29 +1,28 @@
 Description: Fix P0/P1/P2 compiler warnings across PHP 5.4 core and extensions
  Fix real bugs and high-signal warnings surfaced by the Debian Wheezy build log:
  - P0: Add missing prototype for mbfl_filt_put_invalid_char() in
-   ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c.
+ ext/mbstring/libmbfl/filters/mbfilter_utf8_mobile.c.
  - P0: Include php_main.h in sapi/apache2handler/php_functions.c for
-   php_handle_aborted_connection().
+ php_handle_aborted_connection().
  - P0: Declare ap_die() for Apache 2.2 in sapi/apache2handler/sapi_apache2.c.
  - P0: Add missing return 0 in mbfl_filt_put_invalid_char() and
-   mbfl_filt_conv_wchar_jis2004().
+ mbfl_filt_conv_wchar_jis2004().
  - P1: Fix curl_progress() return type (size_t -> int) and on_progress_avail()
-   callback signature (php_stream* -> void*) in ext/curl.
+ callback signature (php_stream* -> void*) in ext/curl.
  - P1: Fix 64-bit truncation of spl_object_hash() (%016x -> %016lx).
  - P1: Cast SAFE_STR() in ext/soap/php_sdl.c to (const char *) (12 warnings).
  - P1: Cast my_ulonglong to (uint64_t) in ext/mysqli format macros (12 warnings).
  - P1: Fix %u -> %lu for size_t in sapi/apache2filter/sapi_apache2.c.
  - P1: Fix SDWORD %ld cast in ext/pdo_odbc/odbc_driver.c.
  - P1: Use zend_uintptr_t/zend_intptr_t intermediate casts in ext/odbc,
-   ext/pdo_odbc, and ext/mssql (7 pointer/int warnings).
+ ext/pdo_odbc, and ext/mssql (7 pointer/int warnings).
  - P2: Add explicit parentheses around && inside || in
-   ext/standard/http_fopen_wrapper.c.
+ ext/standard/http_fopen_wrapper.c.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
 
-diff -ruN php-orig/php-5.4.45/ext/curl/interface.c php/php-5.4.45/ext/curl/interface.c
+
 --- a/ext/curl/interface.c	2026-12-26 00:03:14
 +++ b/ext/curl/interface.c	2026-12-26 00:04:08
 @@ -1071,7 +1071,7 @@

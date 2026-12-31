@@ -3,13 +3,10 @@ Description: Bound IMAP encoded-word lookahead at the input end
  checking the input end, then read the following byte before evaluating its
  boundary condition. A final encoded word therefore caused an out-of-bounds
  read.
-
- Stop the whitespace scan at the string end and check both bytes of the next
- encoded-word marker before reading them. Add a regression test for an encoded
- word at the end of the input.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/imap/php_imap.c
 +++ b/ext/imap/php_imap.c

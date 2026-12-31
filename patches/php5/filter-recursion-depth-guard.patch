@@ -1,5 +1,8 @@
 Description: Bound recursive filter traversal depth on Zend Engine 2.
-Origin: upstream fa8a9d1c996c6954a4220e8c3b4e84234bbc2ad
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/filter/filter.c b/ext/filter/filter.c
 index ad78b4a0..401d6a04 100644

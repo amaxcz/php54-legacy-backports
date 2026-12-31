@@ -1,12 +1,12 @@
-Description: Fix remaining confirmed OPcache audit findings (B-01..B-17)
- Fix all 17 confirmed defects from the 2026-12-25 deep OPcache audit:
+Description: Fix remaining OPcache optimizer and shared-memory defects.
+ Fix all 17 confirmed defects from the 2026-12-25 deep OPcache :
  - B-01: Allocate +2 (+1 for PHP 5.3+) opcodes in assemble_code_blocks().
  - B-02: Handle ZEND_ASSIGN_DIM numeric key conversion in update_op2_const().
  - B-03: Save/restore CG(active_class_entry) in compile_and_cache_file() and
-   CG(active_op_array)/CG(active_class_entry) in opcache_compile_file().
+ CG(active_op_array)/CG(active_class_entry) in opcache_compile_file().
  - B-04: Move accel_unlock_all() after zend_accel_fast_shutdown().
  - B-05: Update/clear block edges before calling del_source() in all 21
-   zend_jmp_optimization() call sites and guard to != from before merging.
+ zend_jmp_optimization() call sites and guard to != from before merging.
  - B-06: Use strncmp() instead of memcmp() in is_cacheable_stream_path().
  - B-07: Prevent unsigned/signed wraparound in file_update_protection check.
  - B-08: Ensure force_restart_time backoff is set before kill_all_lockers() returns.
@@ -17,15 +17,14 @@ Description: Fix remaining confirmed OPcache audit findings (B-01..B-17)
  - B-13: Clear file_handle->opened_path on memory_exhausted/restart_pending fallback.
  - B-14: Adjust op2.opline_num for ZEND_FAST_CALL and ZEND_FAST_RET in nop_removal.c.
  - B-15: Check exec_fname before strlen() and lock SHM reads in PHP 5.2
-   accel_php_resolve_path()/persistent_stream_open_function().
+ accel_php_resolve_path()/persistent_stream_open_function().
  - B-16: Remove premature taken_T[i] = 0 for ZEND_ASSIGN_DIM OP_DATA->op2.
  - B-17: Remove bogus ReleaseMutex() and NULL-out closed handles in shared_alloc_win32.c.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
 
-diff -ruN zendopcache-7.0.5/Optimizer/block_pass.c ../opcache12/zendopcache-7.0.5/Optimizer/block_pass.c
+
 --- a/Optimizer/block_pass.c	2026-12-25 23:05:06
 +++ b/Optimizer/block_pass.c	2026-12-25 23:07:23
 @@ -399,7 +399,7 @@

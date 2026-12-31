@@ -1,5 +1,8 @@
 Description: Reset BZ2 input pointers after decompression errors.
-Origin: upstream 6ed1187 adapted to PHP 5.4
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/bz2/bz2_filter.c b/ext/bz2/bz2_filter.c
 index a8a16408..31917f33 100644

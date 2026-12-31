@@ -1,0 +1,33 @@
+Description: Format unsigned image dimensions with the matching conversion specifier
+ `result->width` and `result->height` are unsigned int fields. Use `%u` to
+ avoid a variadic format/type mismatch and preserve values above INT_MAX in
+ the textual `getimagesize()` result.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -1368,7 +1368,7 @@
+ 		add_index_long(return_value, 0, result->width);
+ 		add_index_long(return_value, 1, result->height);
+ 		add_index_long(return_value, 2, itype);
+-		spprintf(&temp, 0, "width=\"%d\" height=\"%d\"", result->width, result->height);
++		spprintf(&temp, 0, "width=\"%u\" height=\"%u\"", result->width, result->height);
+ 		add_index_string(return_value, 3, temp, 0);
+ 
+ 		if (result->bits != 0) {
+
+--- /dev/null
++++ b/ext/standard/tests/image/getimagesize-unsigned-dimensions.phpt
+@@ -0,0 +1,11 @@
++--TEST--
++getimagesizefromstring formats unsigned PNG dimensions without signed conversion
++--FILE--
++<?php
++$png = "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IHDR'
++    . pack('N', 0x80000000) . pack('N', 2) . "\x08\x02\0\0\0";
++$result = @getimagesizefromstring($png);
++echo $result[0], ' ', $result[3], "\n";
++?>
++--EXPECT--
++2147483648 width="2147483648" height="2"

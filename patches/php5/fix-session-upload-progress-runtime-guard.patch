@@ -9,6 +9,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
 
+
 --- a/ext/session/session.c
 +++ b/ext/session/session.c
 @@ -83,6 +83,12 @@

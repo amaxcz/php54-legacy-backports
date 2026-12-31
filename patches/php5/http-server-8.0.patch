@@ -1,12 +1,8 @@
-From: Sara Golemon <pollita@php.net>
-Date: Tue, 15 Sep 2020 15:36:36 +0000
-Subject: Allow http tests to run in parallel by using ephemeral ports
+Description: Allow http tests to run in parallel by using ephemeral ports
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
 
-Origin: https://github.com/php/php-src/commit/95f2583743bdd758d8dbdc7e23e08a4a2d39e8da
----
- ext/standard/tests/http/server-8.0.inc | 124 +++++++++++++++++++++++++++++++++
- 1 file changed, 124 insertions(+)
- create mode 100644 ext/standard/tests/http/server-8.0.inc
 
 diff --git a/ext/standard/tests/http/server-8.0.inc b/ext/standard/tests/http/server-8.0.inc
 new file mode 100644

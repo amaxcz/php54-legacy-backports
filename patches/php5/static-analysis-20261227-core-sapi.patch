@@ -1,31 +1,32 @@
-Description: Fix core and CLI SAPI static analysis findings (run 52046033175)
+Description: Fix core and CLI SAPI static analysis findings
  1. sapi/cli/php_cli_server.c (unix.Malloc, double-free, P0):
-    In php_cli_server_request_translate_vpath(), prev_path was freed at the
-    bottom of the loop without being reset to NULL. If the immediately
-    following check (q == vpath && *q != DEFAULT_SLASH) triggered, prev_path
-    was freed a second time. Reset prev_path to NULL right after freeing it
-    and remove the redundant second free.
+ In php_cli_server_request_translate_vpath(), prev_path was freed at the
+ bottom of the loop without being reset to NULL. If the immediately
+ following check (q == vpath && *q != DEFAULT_SLASH) triggered, prev_path
+ was freed a second time. Reset prev_path to NULL right after freeing it
+ and remove the redundant second free.
  2. sapi/cli/php_cli_server.c (buggy condition, P1):
-    Fix `if (server_sock >= -1)` to `if (server_sock >= 0)` so the error
-    cleanup path never passes invalid socket descriptor -1 to closesocket().
+ Fix `if (server_sock >= -1)` to `if (server_sock >= 0)` so the error
+ cleanup path never passes invalid socket descriptor -1 to closesocket().
  3. sapi/cli/php_cli.c (-Wrestrict, P1):
-    php_select(fd+1, &dfd, &wfd, &dfd, &tv) passed the same fd_set pointer to
-    two restrict-qualified parameters (readfds and exceptfds), which is
-    undefined behavior under C99. Since dfd is freshly zeroed and unused for
-    read readiness, pass NULL for readfds.
+ php_select(fd+1, &dfd, &wfd, &dfd, &tv) passed the same fd_set pointer to
+ two restrict-qualified parameters (readfds and exceptfds), which is
+ undefined behavior under C99. Since dfd is freshly zeroed and unused for
+ read readiness, pass NULL for readfds.
  4. Zend/zend_API.c (core.UndefinedBinaryOperatorResult, P1):
-    In zend_declare_property_ex(), property_info.name and name_length were
-    only initialized inside the three ZEND_ACC_PPP_MASK cases. An unexpected
-    access_type mask left them uninitialized when passed to
-    zend_new_interned_string(). Initialize both fields and treat default as
-    ZEND_ACC_PUBLIC (matching existing fallback semantics).
+ In zend_declare_property_ex(), property_info.name and name_length were
+ only initialized inside the three ZEND_ACC_PPP_MASK cases. An unexpected
+ access_type mask left them uninitialized when passed to
+ zend_new_interned_string(). Initialize both fields and treat default as
+ ZEND_ACC_PUBLIC (matching existing fallback semantics).
  5. Zend/zend_builtin_functions.c (-Wanalyzer-deref-before-check, P2):
-    If an object's ->get() handler returns NULL, jumping back to repeat:
-    would immediately dereference NULL in Z_TYPE_P(val). Guard with
-    `if (!val) { break; }` before jumping to repeat:.
+ If an object's ->get() handler returns NULL, jumping back to repeat:
+ would immediately dereference NULL in Z_TYPE_P(val). Guard with
+ `if (!val) { break; }` before jumping to repeat:.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/sapi/cli/php_cli_server.c
 +++ b/sapi/cli/php_cli_server.c

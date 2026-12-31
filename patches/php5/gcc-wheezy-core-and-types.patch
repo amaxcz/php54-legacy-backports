@@ -1,36 +1,37 @@
 Description: Fix real 64-bit memory bugs, leaks, races, and type mismatches found by GCC 4.7.2 on Wheezy
  - ext/pdo_odbc/php_pdo_odbc_int.h: change pdo_odbc_param.len from SQLINTEGER
-   (4 bytes) to SQLLEN (8 bytes on amd64) to stop heap corruption in
-   SQLBindParameter().
+ (4 bytes) to SQLLEN (8 bytes on amd64) to stop heap corruption in
+ SQLBindParameter().
  - ext/pdo_odbc/odbc_stmt.c: change precision and colsize to SQLULEN to stop
-   4-byte stack smashes in SQLDescribeParam() and SQLDescribeCol().
+ 4-byte stack smashes in SQLDescribeParam() and SQLDescribeCol().
  - Zend/zend_execute.c: free container_copy and dim_copy before returning from
-   string-offset read (fixes leak introduced when copying around error handlers).
+ string-offset read (fixes leak introduced when copying around error handlers).
  - Zend/zend_vm_execute.h: zero-initialize free_op_data1/free_op_data2 in the
-   7 zend_binary_assign_op_helper_SPEC_* handlers flagged by GCC 4.7.2.
+ 7 zend_binary_assign_op_helper_SPEC_* handlers flagged by GCC 4.7.2.
  - Zend/zend_signal.c: include zend.h before <string.h> and drop duplicate
-   #define _GNU_SOURCE before php_config.h.
+ #define _GNU_SOURCE before php_config.h.
  - ext/xmlrpc/libxmlrpc/xmlrpc_introspection.c: return bSuccess instead of
-   hardcoded 0 in XMLRPC_ServerRegisterIntrospectionCallback().
+ hardcoded 0 in XMLRPC_ServerRegisterIntrospectionCallback().
  - sapi/fpm/fpm/fpm_status.c: acquire/release per-proc scoreboard lock when
-   reading scoreboard_p->procs[i].
+ reading scoreboard_p->procs[i].
  - ext/mysqli/mysqli_nonapi.c, mysqli_prop.c: duplicate const mysql error
-   strings with estrdup(..., dup=0) for add_assoc_string_ex().
+ strings with estrdup(..., dup=0) for add_assoc_string_ex().
  - ext/intl/dateformat/dateformat_format.c, dateformat_parse.c: clone const
-   UCalendar before mutating; keep error-setting calls while dropping dead
-   locals; mark add_to_localtime_arr calendar param const.
+ UCalendar before mutating; keep error-setting calls while dropping dead
+ locals; mark add_to_localtime_arr calendar param const.
  - ext/intl/msgformat/msgformat_format.c, msgformat_parse.c: zero-init mf with
-   memset() to avoid -Wmissing-braces.
+ memset() to avoid -Wmissing-braces.
  - ext/mcrypt/mcrypt_filter.c: copy const cipher name before
-   mcrypt_module_open().
+ mcrypt_module_open().
  - ext/mssql/php_mssql.c: declare res_buf as char * for spprintf/ZVAL_STRINGL.
  - ext/pdo_dblib/pdo_dblib.c: use int line in msg_handler() for FreeTDS.
  - sapi/apache2handler/sapi_apache2.c: rename local request_rec *main to
-   main_req and remove unused vm_stack_top / current_execute_data.
+ main_req and remove unused vm_stack_top / current_execute_data.
  - sapi/apache2filter/php_apache.h: remove unused static prototypes from header.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/Zend/zend_execute.c
 +++ b/Zend/zend_execute.c

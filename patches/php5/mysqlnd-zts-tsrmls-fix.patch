@@ -3,8 +3,8 @@ Description: Pass TSRMLS_CC to free_result() in mysqlnd_result.c for ZTS builds
  failure so ZTS builds compile cleanly (no-op on NTS).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
 
 --- a/ext/mysqlnd/mysqlnd_result.c
 +++ b/ext/mysqlnd/mysqlnd_result.c

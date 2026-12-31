@@ -1,8 +1,9 @@
-Description: Follow-up audit fixes from PHP 5.4 second-pass code review.
+Description: Apply second-pass hardening fixes across PHP 5.4.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-23
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/mysqlnd/mysqlnd_wireprotocol.c b/ext/mysqlnd/mysqlnd_wireprotocol.c
 index 2382d02d..a24dac81 100644
 --- a/ext/mysqlnd/mysqlnd_wireprotocol.c

@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/standard/var_unserializer.c
 +++ b/ext/standard/var_unserializer.c
 @@ -97,6 +97,10 @@

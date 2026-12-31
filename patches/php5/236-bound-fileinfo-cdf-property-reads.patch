@@ -4,14 +4,10 @@ Description: Bound CDF property offsets and reads
  present. Its string path read an untrusted length before validating the
  length field and payload, and failure freed the result while leaving the
  caller's pointer and count unchanged.
-
- Validate the complete section and property table before forming payload
- pointers, check every scalar and string read against the section end, guard
- property-count growth, and clear the freed result state on failure. Comments
- call out the section-bound invariant and cleanup ownership.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/fileinfo/libmagic/cdf.c
 +++ b/ext/fileinfo/libmagic/cdf.c

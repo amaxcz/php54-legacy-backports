@@ -1,39 +1,17 @@
-Description: Deep audit fixes (part 7) for Zend OPcache 7.0.5 (B1-B13).
- Addresses confirmed findings from Gemini-План аудита кода-20261225-1416.md:
- - B1 (P0) ZendAccelerator.c: always return ZEND_HASH_APPLY_REMOVE in
-   accel_clean_non_persistent_function() to prevent double-decrement/UAF of
-   uncached Closure objects stored in static class properties.
- - B2 (P0) Optimizer/zend_optimizer.c, Optimizer/block_pass.c: add
-   zend_optimizer_op2_needs_string_const() to reject folding non-string
-   constants into op2 of method/property/class opcodes.
- - B3 (P0) Optimizer/zend_optimizer.c: handle ZEND_FREE inside switch blocks
-   with default-before-case identically to ZEND_CASE in replace_tmp_by_const().
- - B4 (P1) ZendAccelerator.c: also clear ZEND_HANDLE_FD/fd after
-   zend_file_handle_dtor() in persistent_compile_file().
- - B5 (P1) ZendAccelerator.c: wrap function_table/class_table reverse apply
-   in zend_try/zend_end_try inside zend_accel_fast_shutdown().
- - B6 (P1) ZendAccelerator.c: add allow_force parameter to accel_is_inactive()
-   and apply backoff on EPERM/!died in kill_all_lockers().
- - B7 (P1) Optimizer/block_pass.c: protect cfg->loop_cont, check !to->protected
-   in del_source(), check b->protected before merging, guard memcpy length > 0.
- - B8 (P2) Optimizer/pass1_5.c, Optimizer/pass2.c: avoid LC_NUMERIC-dependent
-   IS_DOUBLE -> IS_STRING folding during compile-time optimization.
- - B9 (P2) Optimizer/zend_optimizer.c: mutate literal in place in
-   update_op2_const() check_numeric branch to preserve refcount/is_ref and
-   reset hash_value.
- - B10 (P2) ZendAccelerator.c: save key before compile_and_cache_file() when
-   it still references ZCG(key).
- - B11 (P2) zend_accelerator_blacklist.c: fix init/shutdown order, skip single
-   overlong regexp entry instead of aborting, check buffer fill length rather
-   than strlen() before discarding overlong lines.
- - B12 (P2) zend_accelerator_module.c: use double reqs in opcache_get_status()
-   and OnUpdateLongGEZero for revalidate_freq/file_update_protection.
- - B13 (P2) Optimizer/pass3.c: require IS_TMP_VAR before comparing op1.var to
-   result.var in ZEND_JMPZ_EX/ZEND_JMPNZ_EX folding.
+Description: Harden OPcache optimizer, shutdown, and shared-memory handling
+ Keep optimizer operand types valid across constant folding and switch handling;
+ protect control-flow graph updates from invalid edges and lengths; and preserve
+ literal refcounts and hashes during constant updates. Unwind shutdown table
+ walks on bailout, clear file handles after destruction, back off when worker
+ termination is denied, and preserve the cache key across compilation. Also
+ bound blacklist parsing, fix initialization order, and keep status and
+ revalidation settings within their declared types.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 --- a/Optimizer/block_pass.c	2026-12-25 14:17:14
 +++ b/Optimizer/block_pass.c	2026-12-25 14:17:50
 @@ -218,6 +218,7 @@

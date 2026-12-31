@@ -1,5 +1,8 @@
 Description: Keep streams alive and reject pclose/proc_close during user-filter callbacks.
-Origin: upstream e0643a1 and 0f01ffe, adapted to PHP 5 resource ownership
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/standard/file.c b/ext/standard/file.c
 index 20c0b9d1..b2a18463 100644

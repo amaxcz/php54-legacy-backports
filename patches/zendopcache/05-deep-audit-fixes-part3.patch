@@ -1,8 +1,9 @@
-Description: Deep audit fixes (part 3) for Zend OPcache 7.0.5 (21 confirmed findings).
+Description: deep hardening fixes (part 3) for Zend OPcache 7.0.5 (21 confirmed findings).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 diff --git a/Optimizer/block_pass.c b/Optimizer/block_pass.c
 --- a/Optimizer/block_pass.c	2026-12-25 04:41:03
 +++ b/Optimizer/block_pass.c	2026-12-25 04:44:42

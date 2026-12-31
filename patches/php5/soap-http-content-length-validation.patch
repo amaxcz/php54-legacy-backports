@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
 
+
 --- a/ext/soap/php_http.c
 +++ b/ext/soap/php_http.c
 @@ -23,6 +23,8 @@

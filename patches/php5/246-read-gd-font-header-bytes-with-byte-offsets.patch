@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/gd/gd.c
 +++ b/ext/gd/gd.c
 @@ -1518,7 +1518,8 @@

@@ -1,7 +1,10 @@
 Description: Guard NULL dereferences and deref-before-check findings reported by gcc -fanalyzer
  in SOAP, HTTP stream wrapper, fopen/include path helpers, CGI query parsing, and CLI server.
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/ext/soap/php_encoding.c
 +++ b/ext/soap/php_encoding.c
 @@ -509,7 +509,7 @@

@@ -1,8 +1,9 @@
-Description: Deep audit fixes (part 2) for Zend OPcache 7.0.5 (P0-P2 findings from 2026-12-25 audit).
+Description: Harden OPcache optimizer, shared-memory, and lock handling.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 diff --git a/Optimizer/block_pass.c b/Optimizer/block_pass.c
 --- a/Optimizer/block_pass.c	2026-12-25 02:37:55
 +++ b/Optimizer/block_pass.c	2026-12-25 02:40:26

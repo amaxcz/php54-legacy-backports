@@ -1,24 +1,24 @@
-Description: Deep audit fixes for igbinary 2.0.8 (src/php5/igbinary.c)
+Description: deep hardening fixes for igbinary 2.0.8 (src/php5/igbinary.c)
  - IG-1: guard HASH_OF(z) != NULL in PS_SERIALIZER_DECODE_FUNC(igbinary)
-   before calling zend_hash_internal_pointer_reset_ex().
+ before calling zend_hash_internal_pointer_reset_ex().
  - IG-2: pass persistent=0 to zend_mangle_property_name() for temporary
-   priv_name/prot_name lookup keys freed with efree() in
-   igbinary_serialize_array_sleep().
+ priv_name/prot_name lookup keys freed with efree() in
+ igbinary_serialize_array_sleep().
  - IG-3: defer destruction of overwritten array/object zvals via
-   igsd->dtor_vars (freed in igbinary_unserialize_data_deinit()) so
-   igsd->references cannot hold dangling pointers on duplicate keys.
+ igsd->dtor_vars (freed in igbinary_unserialize_data_deinit()) so
+ igsd->references cannot hold dangling pointers on duplicate keys.
  - IG-4: verify key_type == HASH_KEY_IS_STRING before strcmp(key, MAGIC_MEMBER)
-   in igbinary_serialize_array() (both occurrences).
+ in igbinary_serialize_array() (both occurrences).
  - IG-5: use ZVAL_STRINGL for non-NUL-terminated class name, report
-   PG(unserialize_callback_func) in warnings, and check object_init_ex()
-   return value.
+ PG(unserialize_callback_func) in warnings, and check object_init_ex()
+ return value.
  - IG-6: call zval_dtor(return_value) before RETURN_NULL() when
-   igbinary_unserialize() fails.
+ igbinary_unserialize() fails.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 --- a/src/php5/igbinary.c	2026-12-26 12:27:17
 +++ b/src/php5/igbinary.c	2026-12-26 12:28:42
 @@ -176,6 +176,10 @@

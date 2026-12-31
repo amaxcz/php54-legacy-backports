@@ -4,14 +4,10 @@ Description: Bound GD2 compressed chunk sizes before allocation
  addition and oversized values can request attacker-controlled allocations.
  Negative values are later passed to the chunk reader. The invalid chunkMax
  branch also returned without releasing the image and chunk index.
-
- Compute the bounded uncompressed chunk size first, reject negative or
- compressBound-exceeding compressed sizes before taking the maximum, and route
- invalid chunk dimensions through the existing cleanup label. The largest legal
- compressed chunk is bounded by zlib's bound for the raw chunk.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/gd/libgd/gd_gd2.c
 +++ b/ext/gd/libgd/gd_gd2.c

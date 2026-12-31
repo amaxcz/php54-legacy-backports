@@ -3,13 +3,10 @@ Description: Check openssl_seal output size before allocation
  using int arithmetic. For a sufficiently large input, the addition can overflow
  before emalloc(), while EVP_SealUpdate() still writes output based on the input
  length.
-
- Check the block size and total length against INT_MAX before allocating, and
- perform the allocation addition in size_t. Return the existing false result and
- clean up the initialized cipher context when the length is not representable.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/openssl/openssl.c
 +++ b/ext/openssl/openssl.c

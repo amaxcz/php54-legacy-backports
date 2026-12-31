@@ -1,9 +1,9 @@
-Description: Fix all 18 remaining PHP 5.4 core UBSan findings from clang-asan-ubsan run 51949338242 (gd_gif_in OOB read, imageloadfont overflow check order, zip DOS epoch clamp, zend_dval_to_lval range/NaN/Inf handling, exif/gd/soap unsigned shifts, NULL memcpy/offsetof guards).
+Description: Fix all 18 remaining PHP 5.4 core UBSan findings from clang-asan-ubsan (gd_gif_in OOB read, imageloadfont overflow check order, zip DOS epoch clamp, zend_dval_to_lval range/NaN/Inf handling, exif/gd/soap unsigned shifts, NULL memcpy/offsetof guards).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/Zend/zend_alloc.c b/Zend/zend_alloc.c
 index 8dea6797..d0815490 100644
 --- a/Zend/zend_alloc.c

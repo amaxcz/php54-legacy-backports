@@ -1,13 +1,14 @@
 Description: Fix two UAF/double-free bugs in igbinary PHP 5 unserializer
  - In PS_SERIALIZER_DECODE_FUNC(igbinary), use zval_ptr_dtor(&z) instead of
-   unconditional zval_dtor(z); FREE_ZVAL(z) so session self-references do not
-   cause use-after-free or double-free.
+ unconditional zval_dtor(z); FREE_ZVAL(z) so session self-references do not
+ cause use-after-free or double-free.
  - In igbinary_unserialize_array(), retain overwritten numeric object
-   properties in igsd->dtor_vars before zend_hash_update() to prevent dangling
-   references.
+ properties in igsd->dtor_vars before zend_hash_update() to prevent dangling
+ references.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/src/php5/igbinary.c
 +++ b/src/php5/igbinary.c

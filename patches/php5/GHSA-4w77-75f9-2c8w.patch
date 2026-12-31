@@ -1,14 +1,8 @@
-From: Niels Dossche <7771979+nielsdos@users.noreply.github.com>
-Date: Sat, 9 Nov 2024 15:29:52 +0100
-Subject: Fix GHSA-4w77-75f9-2c8w
+Description: Fix GHSA-4w77-75f9-2c8w
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
 
-Origin: https://github.com/php/php-src/commit/3ec6ac482ec99e622e8fcc92e4c7314f89a69a98
-Bug: https://github.com/php/php-src/security/advisories/GHSA-4w77-75f9-2c8w
----
- sapi/cli/php_cli_server.c               |  2 ++
- sapi/cli/tests/ghsa-4w77-75f9-2c8w.phpt | 41 +++++++++++++++++++++++++++++++++
- 2 files changed, 43 insertions(+)
- create mode 100644 sapi/cli/tests/ghsa-4w77-75f9-2c8w.phpt
 
 diff --git a/sapi/cli/php_cli_server.c b/sapi/cli/php_cli_server.c
 index 82bd573..68c123e 100644

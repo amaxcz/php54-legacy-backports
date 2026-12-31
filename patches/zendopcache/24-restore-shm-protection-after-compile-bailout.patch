@@ -7,6 +7,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ZendAccelerator.c
 +++ b/ZendAccelerator.c
 @@ -2012,6 +2012,8 @@

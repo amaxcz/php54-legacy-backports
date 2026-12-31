@@ -1,88 +1,18 @@
-Description: Audit 2026-12-27b (PHP 5.4.45 SAPI & core) — apache2handler ZTS race/xbithack/defer logic, CLI server SIGSEGV/OOM/overflow/sender bugs, apache2filter double-free & filter skip, HTTP_PROXY prefix regression, CVE-2024-2756 gpc_element leak, ctype UB, xp_socket liveness, CGI/FPM doc_root underflow, fastcgi NULL checks, Zeus/milter fixes
+Description: Harden PHP 5.4 SAPI, request parsing, and callback lifetimes
+ Use local HashTable cursors in Apache configuration walks to avoid ZTS races;
+ validate nested and deferred Apache requests; and preserve output-filter and
+ header ownership. Bound fragmented CLI-server headers and bodies, validate
+ length arithmetic and send progress, and correct path translation and FastCGI
+ hash allocation handling. Also make HTTP_PROXY matching exact, check ctype
+ inputs as unsigned bytes, validate CGI/FPM document-root boundaries, and clean
+ callback results on non-long returns. The changes address crashes, memory
+ corruption, request smuggling, source disclosure, and worker hangs in the
+ affected SAPI paths while keeping their existing interfaces.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
 
-This patch addresses all confirmed SAPI and main/* defects from audit
-20261227-0303 (plus its reasoning notes and verified hypotheses):
 
-1. [P0-3] Data race on HashTable::pInternalPointer in apache2handler under ZTS MPMs
-   (sapi/apache2handler/apache_config.c, sapi/apache2handler/sapi_apache2.c).
-   r->per_dir_config is shared across concurrent worker threads serving the same
-   directory. Iterating d->config / c->config with NULL instead of a local
-   HashPosition caused concurrent threads to overwrite pInternalPointer, risking
-   skipped directives (e.g. open_basedir / engine Off) or mismatched key/value pairs.
-   Why this fix: Switching solely to local HashPosition with *_ex() HashTable APIs
-   is completely thread-safe and preserves full ABI compatibility.
-
-2. [P0-4, P0-5, P1-5, P2-5] Built-in CLI server & HTTP parser hardening
-   (sapi/cli/php_cli_server.c, sapi/cli/php_http_parser.c).
-   - Fragmented header values across 3+ TCP chunks freed and nulled
-     current_header_name on chunk 2 and dereferenced NULL on chunk 3 (SIGSEGV).
-     Duplicate headers leaked permanently allocated values. Fragmented query_string
-     and request_uri leaked and truncated prior chunks. Copied header_name lacked a
-     terminating NUL.
-   - on_body() pre-allocated pemalloc(parser->content_length, 1) straight from an
-     untrusted header (single-packet OOM) and php_http_parser.c multiplied
-     content_length by 10/16 without overflow checks and ignored on_body() errors.
-   - php_cli_server_content_sender_send() broke out of switch instead of returning
-     on partial send(), reordering/dropping response chunks and leaking memory.
-   - translate_vpath() rolled q left of vpath (above document_root with size
-     underflow), and send_through() returned nbytes_left instead of sent bytes and
-     looped forever on send() == 0.
-   Why this fix: Each defect is fixed locally in place without changing CLI server
-   architecture or breaking existing request semantics.
-
-3. [P0-6, P2-7] apache2filter double-free and skipped output filter
-   (sapi/apache2filter/sapi_apache2.c).
-   - Returning 0 after calling sapi_free_header() on colon-less headers caused
-     main/SAPI.c:sapi_header_add_op() to free the same header a second time.
-   - php_output_filter stored ctx->f = f->next, yet both php_apache_sapi_ub_write()
-     and php_apache_sapi_flush() called ap_pass_brigade(f->next, bb), skipping one
-     output filter or hitting NULL.
-   Why this fix: Matches apache2handler's ownership contract (caller frees on
-   non-ADD return) and passes the brigade directly to f in both ub_write and flush.
-
-4. [P1-1] Regression in CVE-2016-5385 backport (main/SAPI.c: sapi_getenv()).
-   strncasecmp(name, "HTTP_PROXY", name_len) matched any prefix ("", "H", "HTTP",
-   "HTTP_"), blocking legitimate environment variables. Checking exact length 10
-   (or name_len > 10 && name[10] == '\0') fixes prefixes while still blocking
-   embedded-NUL bypasses like "HTTP_PROXY\0x".
-
-5. [P1-2, P2-3, H3, H4] apache2handler custom-patch and handler fixes
-   (sapi/apache2handler/sapi_apache2.c, php_functions.c).
-   - P1-2: Check effective xbithack from get_php_config(conf, ...) before returning
-     DECLINED on nested/deferred requests (prevented source disclosure).
-   - P2-3: Clear ctx->content_type on SAPI_HEADER_DELETE(Content-Type) and
-     SAPI_HEADER_DELETE_ALL; validate sline[7] is an ASCII digit before setting
-     proto_num; avoid global static saved_umask race (stack variable under #ifndef
-     ZTS); remove duplicate ADD_LONG(mtime) overwriting ADD_TIME(mtime).
-   - H3: Clear filter->ctx = NULL before ap_remove_output_filter().
-   - H4: In php_apache_defer_request(), do not silently swallow a second distinct
-     deferred request as DONE with eos_sent=1; log and return
-     HTTP_INTERNAL_SERVER_ERROR.
-
-6. [P1-3] Regression in CVE-2024-2756 patch (main/php_variables.c).
-   Note: php_is_forbidden_variable_name() is the CVE-2024-2756 backport guarding
-   __Host-/__Secure- cookie prefixes (not GLOBALS/_SERVER). Moving the check before
-   MAKE_STD_ZVAL(gpc_element) in plain_var: eliminates the unconditional zval leak
-   while keeping CVE-2024-2756 protection fully intact.
-
-7. [P2-1, P2-2, P2-4, H6, P2-7, fastcgi]
-   - Cast client-controlled char to (unsigned char) in isspace()/tolower() across
-     main/rfc1867.c, main/SAPI.c, and main/php_variables.c (C ctype UB).
-   - main/streams/xp_socket.c: separate recv(..., MSG_PEEK) == 0 (clean EOF) from
-     n < 0 && errno != EWOULDBLOCK so stale errno cannot report dead sockets alive.
-   - sapi/cgi/cgi_main.c & sapi/fpm/fpm/fpm_main.c: fix off-by-one trailing slash
-     check after zend_dirname(); move Win32 efree(doc_root) inside if (doc_root);
-     ensure trailing CRLF on truncated status line; fix H6 OOB read (s2 - 1) when
-     doc_root_len == 0 by clamping start >= 0.
-   - sapi/cgi/fastcgi.c: check fcgi_hash_strndup() return values for NULL.
-   - sapi/isapi/php5isapi.c (WITH_ZEUS): guard scriptname_len <= variable_len.
-   - sapi/milter/php_milter.c: call zval_dtor(&retval) when callbacks return
-     non-long values.
-
----
 --- a/sapi/apache2handler/apache_config.c
 +++ b/sapi/apache2handler/apache_config.c
 @@ -187,12 +187,13 @@

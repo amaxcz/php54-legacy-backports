@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
 
+
 --- a/sapi/apache2filter/sapi_apache2.c
 +++ b/sapi/apache2filter/sapi_apache2.c
 @@ -242,9 +242,11 @@

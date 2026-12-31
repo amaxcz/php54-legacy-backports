@@ -6,8 +6,8 @@ Description: Fix gdcache size-1 NULL deref, sqlite3 agg_context NULL check, and 
  redundant NULL checks after ecalloc/dereference in locale_methods.c.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
 
 --- a/ext/gd/libgd/gdcache.c
 +++ b/ext/gd/libgd/gdcache.c

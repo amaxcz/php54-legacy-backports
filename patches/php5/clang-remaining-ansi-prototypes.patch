@@ -1,9 +1,9 @@
 Description: Convert all remaining K&R function definitions and unprototyped callbacks to ANSI C (bcmath num2str/output, ext/standard/sha1.c, ext/standard/scanf.c strtol/strtoul dispatch, oniguruma st.h/st.c/regparse.c typed hash callbacks), and guard unused readdir_r stack buffers on glibc Linux.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/bcmath/libbcmath/src/num2str.c b/ext/bcmath/libbcmath/src/num2str.c
 index 14c57726..321bf64c 100644
 --- a/ext/bcmath/libbcmath/src/num2str.c

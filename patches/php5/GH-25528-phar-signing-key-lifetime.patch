@@ -1,5 +1,8 @@
 Description: Copy Phar OpenSSL signing keys and release them at request shutdown.
-Origin: upstream 97adf31cc22, adapted to Zend 2 memory management
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/phar/phar.c b/ext/phar/phar.c
 index 1f56bace..e9d28e70 100644

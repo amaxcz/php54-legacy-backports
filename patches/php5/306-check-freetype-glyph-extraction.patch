@@ -1,0 +1,40 @@
+Description: Check FreeType glyph extraction before using the glyph handle
+ `gdImageStringFTEx()` ignores the error from `FT_Get_Glyph()` and immediately
+ uses the returned `FT_Glyph` for bounding-box calculation and rendering. On
+ allocation failure FreeType can return an error without a usable glyph
+ handle. Initialize and check the output, then release the per-call cache and
+ temporary string before returning the existing glyph-loading error.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+--- a/ext/gd/libgd/gdft.c
++++ b/ext/gd/libgd/gdft.c
+@@ -779,6 +779,7 @@
+ 	FT_Vector pen, delta, penf;
+ 	FT_Face face;
+ 	FT_Glyph image;
++	FT_Error glyph_error;
+ 	FT_GlyphSlot slot;
+ 	FT_Bool use_kerning;
+ 	FT_UInt glyph_index, previous;
+@@ -1052,7 +1053,19 @@
+ 		}
+ 
+ 		/* transform glyph image */
+-		FT_Get_Glyph(slot, &image);
++		image = NULL;
++		glyph_error = FT_Get_Glyph(slot, &image);
++		if (glyph_error || !image) {
++			if (image) {
++				FT_Done_Glyph(image);
++			}
++			if (tmpstr) {
++				gdFree(tmpstr);
++			}
++			gdCacheDelete(tc_cache);
++			gdMutexUnlock(gdFontCacheMutex);
++			return "Problem loading glyph";
++		}
+ 		if (brect) { /* only if need brect */
+ 			FT_Glyph_Get_CBox(image, ft_glyph_bbox_gridfit, &glyph_bbox);
+ 			glyph_bbox.xMin += penf.x;

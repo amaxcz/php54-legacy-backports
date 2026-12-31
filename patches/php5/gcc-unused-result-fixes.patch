@@ -1,13 +1,13 @@
 Description: Handle return values of php_mblen() and VCWD_GETCWD() (-Wunused-result).
  - ext/standard/exec.c: explicitly consume the return value of all 6
-   php_mblen(NULL, 0) state-reset calls.
+ php_mblen(NULL, 0) state-reset calls.
  - Zend/zend_language_scanner.l: check VCWD_GETCWD(dirname, MAXPATHLEN)
-   and fall back to "." if getcwd() fails.
+ and fall back to "." if getcwd() fails.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
-diff -uNr orig/Zend/zend_language_scanner.l new/Zend/zend_language_scanner.l
+Last-Update: 2026-12-30
+
+
 --- a/Zend/zend_language_scanner.l	2026-12-26 19:26:57
 +++ b/Zend/zend_language_scanner.l	2026-12-26 19:26:57
 @@ -1695,7 +1695,10 @@

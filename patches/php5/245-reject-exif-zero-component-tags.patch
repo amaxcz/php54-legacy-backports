@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/exif/exif.c
 +++ b/ext/exif/exif.c
 @@ -2883,8 +2883,9 @@

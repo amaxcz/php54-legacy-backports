@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/phar/phar_path_check.c
 +++ b/ext/phar/phar_path_check.c
 @@ -24,8 +24,16 @@

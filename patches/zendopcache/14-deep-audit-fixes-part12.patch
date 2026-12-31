@@ -1,46 +1,45 @@
-Description: Deep audit fixes (part 12) for zendopcache 7.0.5
+Description: deep hardening fixes (part 12) for zendopcache 7.0.5
  - ZendAccelerator.c: guard compile_and_cache_file() against re-entrancy
-   (CG(function_table) == &ZCG(function_table)), non-plain file:// wrapper,
-   and filtered/non-plain stream handles (P0-1).
+ (CG(function_table) == &ZCG(function_table)), non-plain file:// wrapper,
+ and filtered/non-plain stream handles.
  - ZendAccelerator.c: verify canonical full_path match on hash lookups in
-   cache_script_in_shared_memory(), persistent_compile_file_ex(),
-   persistent_zend_resolve_path(), and zend_accel_invalidate() (P1-1).
+ cache_script_in_shared_memory(), persistent_compile_file_ex(),
+ persistent_zend_resolve_path(), and zend_accel_invalidate().
  - ZendAccelerator.h, ZendAccelerator.c, zend_accelerator_module.c: add
-   persistent_compile_file_ex(..., load_script, op_array_out) so
-   opcache_compile_file() populates the cache without binding classes/functions
-   or polluting EG(included_files) (P1-2).
- - ZendAccelerator.c: mark orig_compiler_options volatile across zend_try (E3),
-   reset ZCG(cwd)/ZCG(cwd_len) after efree in accel_chdir() (P2-1), clear
-   restart_pending only after zend_shared_alloc_restore_state() and recover
-   orphaned restart_in_progress (P2-2), account wasted_shared_memory in
-   zend_accel_add_key() (P2-3), fall back to filename lookup in
-   zend_accel_invalidate() when realpath() fails (P2-4), move
-   !revalidate_path outside parentheses in persistent_zend_resolve_path()
-   (P2-5), guard interned string size calculation against overflow (E5), and
-   defensively reset ZEND_HANDLE_STREAM / ZEND_HANDLE_MAPPED after
-   zend_file_handle_dtor().
+ persistent_compile_file_ex(..., load_script, op_array_out) so
+ opcache_compile_file() populates the cache without binding classes/functions
+ or polluting EG(included_files).
+ - ZendAccelerator.c: mark orig_compiler_options volatile across zend_try,
+ reset ZCG(cwd)/ZCG(cwd_len) after efree in accel_chdir(), clear
+ restart_pending only after zend_shared_alloc_restore_state() and recover
+ orphaned restart_in_progress, account wasted_shared_memory in
+ zend_accel_add_key(), fall back to filename lookup in
+ zend_accel_invalidate() when realpath() fails, move
+ !revalidate_path outside parentheses in persistent_zend_resolve_path(), guard interned string size calculation against overflow, and
+ defensively reset ZEND_HANDLE_STREAM / ZEND_HANDLE_MAPPED after
+ zend_file_handle_dtor().
  - zend_accelerator_util_funcs.c: in zend_hash_unique_copy(), copy and run
-   pCopyConstructor into a temporary buffer before inserting into target so
-   target is never left half-initialized on bailout (E1).
+ pCopyConstructor into a temporary buffer before inserting into target so
+ target is never left half-initialized on bailout.
  - zend_persist.c, Optimizer/pass1_5.c: look up mangled
-   __COMPILER_HALT_OFFSET__ directly in EG(zend_constants) with IS_LONG check
-   instead of toggling EG(in_execution) (P1-3).
+ __COMPILER_HALT_OFFSET__ directly in EG(zend_constants) with IS_LONG check
+ instead of toggling EG(in_execution).
  - Optimizer/pass1_5.c: allocate cache_slot only in the non-interned branch
-   of ZEND_INIT_FCALL_BY_NAME (E6).
+ of ZEND_INIT_FCALL_BY_NAME.
  - Optimizer/block_pass.c: advance last_op before continue in DIV/MOD and
-   CONCAT IS_DOUBLE fast paths (P1-4); exclude ZEND_INSTANCEOF and
-   ZEND_FETCH_DIM_TMP_VAR from T=PRINT(X) constant folding and call
-   VAR_UNSET(opline->op1) (E2).
+ CONCAT IS_DOUBLE fast paths; exclude ZEND_INSTANCEOF and
+ ZEND_FETCH_DIM_TMP_VAR from T=PRINT(X) constant folding and call
+ VAR_UNSET(opline->op1).
  - Optimizer/pass2.c: normalize constant operand to IS_BOOL when rewriting
-   JMPZ_EX/JMPNZ_EX to QM_ASSIGN (E4).
+ JMPZ_EX/JMPNZ_EX to QM_ASSIGN.
  - zend_persist_calc.c: guard trait_precedences[i]->trait_method against NULL.
  - shared_alloc_win32.c: open mapping with FILE_MAP_ALL_ACCESS (H4).
  - zend_accelerator_module.c: reject NULL new_value in OnEnable() (H6).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 --- a/Optimizer/block_pass.c	2026-12-26 03:40:50
 +++ b/Optimizer/block_pass.c	2026-12-26 03:40:50
 @@ -717,8 +717,12 @@

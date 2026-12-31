@@ -1,26 +1,27 @@
-Description: Fix 8 confirmed audit defects in apcu-4.0.11
- - P0-4: Snapshot entries under APC_RLOCK (with ref_count++) and release
-   APC_RUNLOCK before deserializing/serializing in APCIterator and apc_bin_dump
-   (also pre-serializing IS_ARRAY when !cache->serializer for exact sizing).
- - P0-5: Defer apc_cache_preload() until RINIT after apc_cache_serializer()
-   when a non-default serializer (e.g. igbinary) is configured, eliminating
-   MINIT-order type confusion SIGSEGV.
- - P0-6: Wrap apc_cache_store() SHM pool lifecycle and apc_store_helper()
-   interruption blocking in zend_try/zend_catch.
- - P1-5: Wrap both apc_cache_fetch_zval() paths in PHP_FUNCTION(apcu_fetch)
-   with zend_try/zend_catch to release entry->ref_count on bailout.
- - P1-6: Validate raw pointers >= bd and entry key/val/string bounds in
-   apc_unswizzle_bd() and apc_bin_load().
- - P1-9: Remove async-signal-unsafe TSRMLS_FETCH() in apc_core_unmap(),
-   preserve SIG_DFL/SIG_IGN for clean MSHUTDOWN restore, and guard ZTS init.
- - P2-4: Guard INT_MAX/2 in apc_stack_push(), reset indices in
-   apc_iterator_delete(), normalize MAP_FAILED to NULL in apc_mmap(), and avoid
-   recursive lock inside ATOMIC_INC/DEC on SPIN/FCNTL without atomics.
- - P2-7: Use unsigned size_t and %p in SWIZZLE/_apc_swizzle_ptr, replace
-   inline (size_t)-1 with SIZE_MAX, and set header->avail = empty->size.
+Description: Fix confirmed APCu 4.0.11 defects in cache locking, cleanup, and value handling.
+ - Snapshot entries under APC_RLOCK (with ref_count++) and release
+ APC_RUNLOCK before deserializing/serializing in APCIterator and apc_bin_dump
+ (also pre-serializing IS_ARRAY when !cache->serializer for exact sizing).
+ - Defer apc_cache_preload() until RINIT after apc_cache_serializer()
+ when a non-default serializer (e.g. igbinary) is configured, eliminating
+ MINIT-order type confusion SIGSEGV.
+ - Wrap apc_cache_store() SHM pool lifecycle and apc_store_helper()
+ interruption blocking in zend_try/zend_catch.
+ - Wrap both apc_cache_fetch_zval() paths in PHP_FUNCTION(apcu_fetch)
+ with zend_try/zend_catch to release entry->ref_count on bailout.
+ - Validate raw pointers >= bd and entry key/val/string bounds in
+ apc_unswizzle_bd() and apc_bin_load().
+ - Remove async-signal-unsafe TSRMLS_FETCH() in apc_core_unmap(),
+ preserve SIG_DFL/SIG_IGN for clean MSHUTDOWN restore, and guard ZTS init.
+ - Guard INT_MAX/2 in apc_stack_push(), reset indices in
+ apc_iterator_delete(), normalize MAP_FAILED to NULL in apc_mmap(), and avoid
+ recursive lock inside ATOMIC_INC/DEC on SPIN/FCNTL without atomics.
+ - Use unsigned size_t and %p in SWIZZLE/_apc_swizzle_ptr, replace
+ inline (size_t)-1 with SIZE_MAX, and set header->avail = empty->size.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/apc_bin.c
 +++ b/apc_bin.c

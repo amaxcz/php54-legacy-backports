@@ -1,0 +1,59 @@
+Description: Validate TIFF image dimension field types and counts
+ ImageWidth and ImageLength are unsigned TIFF fields with one value. Accept
+ the defined unsigned BYTE, SHORT and LONG forms and reject signed or malformed
+ dimension entries before exposing their values as image metadata.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -807,4 +807,5 @@
+ 	size_t ifd_size, dir_size, entry_value, width=0, height=0, ifd_addr;
+ 	int entry_tag , entry_type;
++	int invalid_dimensions = 0;
+ 	char *ifd_data, ifd_ptr[4];
+ 
+@@ -834,4 +835,12 @@
+ 		entry_tag    = php_ifd_get16u(dir_entry+0, motorola_intel);
+ 		entry_type   = php_ifd_get16u(dir_entry+2, motorola_intel);
++		/* TIFF dimensions are unsigned scalar fields. */
++		if ((entry_tag == TAG_IMAGEWIDTH || entry_tag == TAG_COMP_IMAGEWIDTH ||
++		     entry_tag == TAG_IMAGEHEIGHT || entry_tag == TAG_COMP_IMAGEHEIGHT) &&
++		    ((entry_type != TAG_FMT_BYTE && entry_type != TAG_FMT_USHORT && entry_type != TAG_FMT_ULONG) ||
++		     php_ifd_get32u(dir_entry + 4, motorola_intel) != 1)) {
++			invalid_dimensions = 1;
++			continue;
++		}
+ 		switch(entry_type) {
+ 			case TAG_FMT_BYTE:
+@@ -866,5 +875,5 @@
+ 	}
+ 	efree(ifd_data);
+-	if ( width && height) {
++	if (!invalid_dimensions && width && height) {
+ 		/* not the same when in for-loop */
+ 		result = (struct gfxinfo *) ecalloc(1, sizeof(struct gfxinfo));
+
+--- /dev/null
++++ b/ext/standard/tests/image/getimagesize-tiff-dimension-types.phpt
+@@ -0,0 +1,20 @@
++--TEST--
++getimagesizefromstring rejects signed TIFF dimensions and accepts unsigned dimensions
++--FILE--
++<?php
++function make_tiff($type, $width, $height) {
++    return "II*\0" . pack('V', 8) . pack('v', 2)
++        . pack('v', 0x0100) . pack('v', $type) . pack('V', 1) . pack('V', $width)
++        . pack('v', 0x0101) . pack('v', $type) . pack('V', 1) . pack('V', $height)
++        . pack('V', 0);
++}
++$valid = @getimagesizefromstring(make_tiff(4, 1, 1));
++$invalid = @getimagesizefromstring(make_tiff(9, 0xffffffff, 0xffffffff));
++var_dump(is_array($valid), $valid ? $valid[0] : false, $valid ? $valid[1] : false);
++var_dump($invalid);
++?>
++--EXPECT--
++bool(true)
++int(1)
++int(1)
++bool(false)

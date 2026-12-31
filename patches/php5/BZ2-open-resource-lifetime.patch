@@ -1,5 +1,8 @@
 Description: Guard failed BZ2 opens and separate descriptor ownership.
-Origin: upstream 5dd84e74855962e65a58079d1ed5f55dc09f514a; resource ownership adapted from PHP 8.4
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/bz2/bz2.c b/ext/bz2/bz2.c
 index 1c4ef8fb..538f4bb6 100644

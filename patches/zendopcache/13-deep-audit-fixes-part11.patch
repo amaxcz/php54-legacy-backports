@@ -1,35 +1,34 @@
-Description: Fix all 13 findings from 2026-12-26 OPcache audit plus -Wall cleanups
+Description: Fix OPcache optimizer lifetime and operand handling warnings.
  Fix all confirmed defects across PHP 5.3 / 5.4 / 5.5+:
- - P0-1: Check ZEND_OP1_TYPE(opline) == IS_CONST before ZEND_OP1_LITERAL() for
-   ZEND_BW_NOT in Optimizer/block_pass.c.
- - P0-2: Move accel_unlock_all() and ZCG(cwd) cleanup from accel_deactivate()
-   to accel_post_deactivate() via STANDARD_MODULE_PROPERTIES_EX so SHM remains
-   read-locked throughout shutdown_executor().
- - P0-3: Allocate sizeof(zval_gc_info) and zero u.buffered in zend_persist_zval_ptr()
-   / zend_persist_zval_ptr_calc() for PHP 5.3+, and recursively pin refcounts of
-   nested array elements in op_array->literals (with explicit protect_memory=1
-   contract comment).
- - P1-1: NULL ce->static_members_table[i] before calling accel_fast_zval_ptr_dtor().
- - P1-2: Allow zend_accel_add_key() to rebind keys pointing at corrupted scripts.
- - P2-1: Move VAR_UNSET(opline->op1) before COPY_NODE() in zend_optimize_block().
- - P2-2: Guard opline->extended_value != 0 for ZEND_CATCH in block_pass.c/nop_removal.c.
- - P2-3: Guard !block->len before computing start_opline + len - 1.
- - P2-4: Tighten DIV/MOD zero/non-numeric guards in pass1_5.c and block_pass.c.
- - P2-5: Match ".phar" on extension boundary in persistent_compile_file() (#76747).
- - P2-6: Add __sync_synchronize() before ZCSG(restart_in_progress) = 0.
- - P2-7: Double-check ZCSG(include_paths) under lock in accel_startup() and clear
-   ZCG(include_path_check) when resolved or full.
- - P2-8: Guard PHP 5.5+ @-fetch IS_CV rewrite against auto-globals, incompatible
-   use opcodes, and literal leaks.
+ - Check ZEND_OP1_TYPE(opline) == IS_CONST before ZEND_OP1_LITERAL() for
+ ZEND_BW_NOT in Optimizer/block_pass.c.
+ - Move accel_unlock_all() and ZCG(cwd) cleanup from accel_deactivate()
+ to accel_post_deactivate() via STANDARD_MODULE_PROPERTIES_EX so SHM remains
+ read-locked throughout shutdown_executor().
+ - Allocate sizeof(zval_gc_info) and zero u.buffered in zend_persist_zval_ptr()
+ / zend_persist_zval_ptr_calc() for PHP 5.3+, and recursively pin refcounts of
+ nested array elements in op_array->literals (with explicit protect_memory=1
+ contract comment).
+ - NULL ce->static_members_table[i] before calling accel_fast_zval_ptr_dtor().
+ - Allow zend_accel_add_key() to rebind keys pointing at corrupted scripts.
+ - Move VAR_UNSET(opline->op1) before COPY_NODE() in zend_optimize_block().
+ - Guard opline->extended_value != 0 for ZEND_CATCH in block_pass.c/nop_removal.c.
+ - Guard !block->len before computing start_opline + len - 1.
+ - Tighten DIV/MOD zero/non-numeric guards in pass1_5.c and block_pass.c.
+ - Match ".phar" on extension boundary in persistent_compile_file() (#76747).
+ - Add __sync_synchronize() before ZCSG(restart_in_progress) = 0.
+ - Double-check ZCSG(include_paths) under lock in accel_startup() and clear
+ ZCG(include_path_check) when resolved or full.
+ - Guard PHP 5.5+ @-fetch IS_CV rewrite against auto-globals, incompatible
+ use opcodes, and literal leaks.
  - W-1/W-2: Initialize blacklist_path_length = 0 and remove unused str variable.
  - H-2/H-3: Zero ce->num_traits after clearing ce->traits and NULL dangling
-   op_array->prototype when absent from xlat table.
+ op_array->prototype when absent from xlat table.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
 
-diff -ruN op-orig/zendopcache-7.0.5/Optimizer/block_pass.c op/zendopcache-7.0.5/Optimizer/block_pass.c
+
 --- a/Optimizer/block_pass.c	2026-12-26 01:42:56
 +++ b/Optimizer/block_pass.c	2026-12-26 01:43:42
 @@ -137,7 +137,9 @@

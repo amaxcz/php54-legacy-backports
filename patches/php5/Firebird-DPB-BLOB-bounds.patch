@@ -1,5 +1,8 @@
 Description: Bound Firebird connection parameters and report actual BLOB bytes.
-Origin: upstream 9099edcea132bce665df277545568f2379dce967 and 7394eebc51
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/pdo_firebird/firebird_driver.c b/ext/pdo_firebird/firebird_driver.c
 index 6c5add98..4673e8bd 100644

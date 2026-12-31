@@ -9,6 +9,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/sysvsem/sysvsem.c
 +++ b/ext/sysvsem/sysvsem.c
 @@ -163,7 +163,9 @@

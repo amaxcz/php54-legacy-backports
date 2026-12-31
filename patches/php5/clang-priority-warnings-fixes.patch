@@ -1,9 +1,9 @@
-Description: Fix all 31 priority non-pointer-sign/non-K&R compiler warnings from clang-asan-ubsan run 51949338242 (real 64/32-bit z_crc_t* bug in zip_source_pkware.c, mbfilter alias pointer type, zend_compile.c const lcname, zend_ini_parser const msg, oniguruma PFETCH clamp, php_stream_mmap_range enum type, dead pointer-bool checks, Zend/zend_API.c (double)LONG_MAX, empty while body, %.*k pragma, macro guards, glibc readdir).
+Description: Fix all 31 priority non-pointer-sign/non-K&R compiler warnings from clang-asan-ubsan (real 64/32-bit z_crc_t* bug in zip_source_pkware.c, mbfilter alias pointer type, zend_compile.c const lcname, zend_ini_parser const msg, oniguruma PFETCH clamp, php_stream_mmap_range enum type, dead pointer-bool checks, Zend/zend_API.c (double)LONG_MAX, empty while body, %.*k pragma, macro guards, glibc readdir).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/Zend/zend_API.c b/Zend/zend_API.c
 index 22b5f5f5..8b56226f 100644
 --- a/Zend/zend_API.c

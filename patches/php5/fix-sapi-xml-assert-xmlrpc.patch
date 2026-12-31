@@ -1,27 +1,29 @@
 Description: Fix FPM poll slot tracking, FastCGI EINTR select, apache2filter read check, libxml/xml handler bugs, assert quiet_eval restore, and xmlrpc base64 races/OOB
  - sapi/fpm/fpm/events/poll.c: in the fallback free-slot scan loop, record the
-   actual slot index i in ev->index and advance next_free_slot past i instead of
-   assigning an unrelated next_free_slot++ that breaks fpm_event_poll_wait().
+ actual slot index i in ev->index and advance next_free_slot past i instead of
+ assigning an unrelated next_free_slot++ that breaks fpm_event_poll_wait().
  - sapi/cgi/fastcgi.c: fix operator precedence in ret = select(...) >= 0 so
-   negative returns are preserved and EINTR retries work.
+ negative returns are preserved and EINTR retries work.
  - sapi/apache2filter/sapi_apache2.c: check apr_bucket_read() return value and
-   initialize n before inspecting it in php_input_filter().
+ initialize n before inspecting it in php_input_filter().
  - sapi/apache2handler/php_functions.c: check tmp1.len > 0 instead of unsigned
-   (tmp1.len - 1) >= 0 in PHP_MINFO_FUNCTION(apache).
+ (tmp1.len - 1) >= 0 in PHP_MINFO_FUNCTION(apache).
  - ext/libxml/libxml.c: avoid passing zval* fci->function_name directly to %s
-   in php_libxml_ctx_error().
+ in php_libxml_ctx_error().
  - ext/xml/xml.c: verify Z_TYPE_P(handler) == IS_ARRAY before Z_ARRVAL_P() in
-   xml_call_handler(), release non-NULL retval on FAILURE, and use
-   zval_ptr_dtor(&retval) instead of efree(retval) in
-   _xml_externalEntityRefHandler().
+ xml_call_handler(), release non-NULL retval on FAILURE, and use
+ zval_ptr_dtor(&retval) instead of efree(retval) in
+ _xml_externalEntityRefHandler().
  - ext/standard/assert.c: restore EG(error_reporting) when zend_eval_stringl()
-   fails under assert.quiet_eval before bailing out or returning FALSE.
+ fails under assert.quiet_eval before bailing out or returning FALSE.
  - ext/xmlrpc/libxmlrpc/base64.c: make dtable local to encode/decode to avoid
-   shared mutable state in ZTS builds, initialize all 256 entries in decode, and
-   check offset >= length before dereferencing source in encode.
+ shared mutable state in ZTS builds, initialize all 256 entries in decode, and
+ check offset >= length before dereferencing source in encode.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
+
 --- a/sapi/fpm/fpm/events/poll.c
 +++ b/sapi/fpm/fpm/events/poll.c
 @@ -213,7 +213,8 @@

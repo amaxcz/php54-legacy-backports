@@ -1,6 +1,9 @@
 Description: Guard NULL return from timelib_tzinfo_ctor() in timelib_tzinfo_clone().
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/ext/date/lib/timelib.c
 +++ b/ext/date/lib/timelib.c
 @@ -119,6 +119,9 @@

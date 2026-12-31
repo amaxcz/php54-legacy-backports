@@ -1,13 +1,14 @@
 Description: Fix negative content_length read bypass in CGI/FPM and syslog priority in FPM zlog
  - sapi/cgi/cgi_main.c (sapi_cgi_read_post, sapi_fcgi_read_post),
-   sapi/fpm/fpm/fpm_main.c: guard against negative content_length or
-   read_post_bytes >= content_length so unsigned wrap cannot allow unbounded
-   STDIN reads.
+ sapi/fpm/fpm/fpm_main.c: guard against negative content_length or
+ read_post_bytes >= content_length so unsigned wrap cannot allow unbounded
+ STDIN reads.
  - sapi/fpm/fpm/zlog.c: pass the message severity (flags & ZLOG_LEVEL_MASK)
-   to php_syslog() instead of the global zlog_level threshold.
+ to php_syslog() instead of the global zlog_level threshold.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/sapi/cgi/cgi_main.c
 +++ b/sapi/cgi/cgi_main.c

@@ -1,9 +1,9 @@
 Description: Fix all -Wpointer-sign warnings at libxml2/expat boundaries in ext/dom, ext/simplexml, and ext/xml (preserving expat_compat.h ABI).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/dom/attr.c b/ext/dom/attr.c
 index ebbc41f6..e0809d32 100644
 --- a/ext/dom/attr.c

@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/mysqlnd/mysqlnd_alloc.c
 +++ b/ext/mysqlnd/mysqlnd_alloc.c
 @@ -546,6 +546,11 @@

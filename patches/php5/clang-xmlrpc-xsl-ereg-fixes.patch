@@ -1,16 +1,16 @@
 Description: Fix enum conversion, pointer-sign, and uint key len warnings in xmlrpc/xsl/ereg
  - ext/xmlrpc/xmlrpc-epi-php.c, ext/xmlrpc/libxmlrpc/xmlrpc.c: return the
-   matching enum constants (xmlrpc_vector_none / xmlrpc_type_none) instead of
-   xmlrpc_none.
+ matching enum constants (xmlrpc_vector_none / xmlrpc_type_none) instead of
+ xmlrpc_none.
  - ext/xsl/xsltprocessor.c: convert libxml2 xmlChar */BAD_CAST boundaries
-   explicitly and change string_key_len to uint for
-   zend_hash_get_current_key_ex() (clears all 18 warnings).
+ explicitly and change string_key_len to uint for
+ zend_hash_get_current_key_ex() (clears all 18 warnings).
  - ext/ereg/regex/cclass.h, regcomp.c, engine.c: use const char * in struct
-   cclass and explicit casts on unsigned char * libc string calls.
+ cclass and explicit casts on unsigned char * libc string calls.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/xmlrpc/xmlrpc-epi-php.c
 +++ b/ext/xmlrpc/xmlrpc-epi-php.c

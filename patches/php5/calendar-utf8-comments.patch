@@ -1,9 +1,9 @@
 Description: Add UTF-8 decoded Hebrew comments next to ISO-8859-8 \xNN escapes in ext/calendar/calendar.c and ext/calendar/jewish.c to preserve source readability.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/calendar/calendar.c b/ext/calendar/calendar.c
 index 4cbb0b11..84bc94f3 100644
 --- a/ext/calendar/calendar.c

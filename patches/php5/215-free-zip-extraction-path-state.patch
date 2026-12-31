@@ -1,12 +1,13 @@
 Description: Release temporary path allocations on ZIP extraction errors
  php_zip_extract_file() allocates cwd state with malloc() and may return from a
- failed directory creation without freeing it for directory entries.  The
- overlong full-path branch also left the spprintf() buffer allocated.  Release
+ failed directory creation without freeing it for directory entries. The
+ overlong full-path branch also left the spprintf() buffer allocated. Release
  both allocations on their respective error paths and exercise failed
  directory extraction in PHPT.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/zip/php_zip.c
 +++ b/ext/zip/php_zip.c

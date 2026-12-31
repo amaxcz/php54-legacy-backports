@@ -1,8 +1,9 @@
 Description: Fix null-dereference, deref-before-check, and uninitialized-variable findings from gcc -fanalyzer in phar and soap.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-23
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/phar/stream.c b/ext/phar/stream.c
 --- a/ext/phar/stream.c
 +++ b/ext/phar/stream.c

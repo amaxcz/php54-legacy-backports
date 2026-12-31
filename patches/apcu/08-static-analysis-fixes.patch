@@ -1,31 +1,32 @@
-Description: Fix static analysis findings in APCu 4.0.11 (run 52046033175)
+Description: Fix static analysis findings in APCu 4.0.11
  1. php_apc.c (core.StackAddressEscape, P0):
-    In zif_apcu_store(), the function executed early return/RETURN_FALSE/
-    RETURN_TRUE statements directly inside a zend_try { ... } zend_catch { ... }
-    block, bypassing zend_end_try(). That left EG(bailout) pointing to the
-    local __bailout jmp_buf of an exited stack frame. If any later code in the
-    same request triggered zend_bailout(), longjmp() would jump into stale stack
-    memory. Fix by recording the outcome in a local ret_mode variable and
-    returning only after zend_end_try() and HANDLE_UNBLOCK_INTERRUPTIONS().
+ In zif_apcu_store(), the function executed early return/RETURN_FALSE/
+ RETURN_TRUE statements directly inside a zend_try { ... } zend_catch { ... }
+ block, bypassing zend_end_try(). That left EG(bailout) pointing to the
+ local __bailout jmp_buf of an exited stack frame. If any later code in the
+ same request triggered zend_bailout(), longjmp() would jump into stale stack
+ memory. Fix by recording the outcome in a local ret_mode variable and
+ returning only after zend_end_try() and HANDLE_UNBLOCK_INTERRUPTIONS().
  2. apc_bin.c (core.NullDereference, P1):
-    apc_bin_dump() guarded memset(bd->entries, ...) against NULL, then
-    unconditionally indexed bd->entries[count] inside the loop. If
-    apc_bd_alloc_ex() fails with snap_count > 0, clean up the snapshot,
-    llist, hash tables, pool_ptr, and bd and return NULL instead of crashing.
+ apc_bin_dump() guarded memset(bd->entries, ...) against NULL, then
+ unconditionally indexed bd->entries[count] inside the loop. If
+ apc_bd_alloc_ex() fails with snap_count > 0, clean up the snapshot,
+ llist, hash tables, pool_ptr, and bd and return NULL instead of crashing.
  3. apc_sma.c (core.NonNullParamChecker, P1):
-    Guard memcpy(&mask[strlen(mask)-6], "XXXXXX", 6) with mask != NULL and
-    strlen(mask) >= 6 so short or NULL file masks cannot trigger undefined
-    behavior or a crash when multiple segments are configured.
+ Guard memcpy(&mask[strlen(mask)-6], "XXXXXX", 6) with mask != NULL and
+ strlen(mask) >= 6 so short or NULL file masks cannot trigger undefined
+ behavior or a crash when multiple segments are configured.
  4. apc_cache.c (core.DivideZero, P2 defensive):
-    Guard against dst->nTableSize == 0 before computing curr->h % dst->nTableSize
-    in my_copy_hashtable().
+ Guard against dst->nTableSize == 0 before computing curr->h % dst->nTableSize
+ in my_copy_hashtable().
  5. apc_mmap.c (security.insecureAPI.mktemp, P2):
-    Replace the TOCTOU-prone mktemp() call before shm_open(..., O_CREAT|O_EXCL)
-    with a bounded 64-attempt suffix generation loop retrying only on EEXIST.
-    This eliminates mktemp() without changing the POSIX shm_open semantics.
+ Replace the TOCTOU-prone mktemp() call before shm_open(..., O_CREAT|O_EXCL)
+ with a bounded 64-attempt suffix generation loop retrying only on EEXIST.
+ This eliminates mktemp() without changing the POSIX shm_open semantics.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/php_apc.c
 +++ b/php_apc.c

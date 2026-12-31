@@ -1,17 +1,18 @@
 Description: Fix remaining Wave-3 extension bugs in openssl_open, dateformat, snmp, pcre, and phar/zip
  - ext/openssl/openssl.c: free pkey in openssl_open() when cipher is unknown.
  - ext/intl/dateformat/dateformat_parse.c: validate parse_pos against
-   [0, text_utf16_len] before calling udat_parse/udat_parseCalendar.
+ [0, text_utf16_len] before calling udat_parse/udat_parseCalendar.
  - ext/snmp/snmp.c: free SNMP response PDU before continue in multi-packet
-   SNMP_CMD_SET.
+ SNMP_CMD_SET.
  - ext/pcre/php_pcre.c: free offsets on both early RETURN_FALSE paths in
-   php_pcre_split_impl().
+ php_pcre_split_impl().
  - ext/phar/zip.c: use pefree() for mydata->signature in PHAR_ZIP_FAIL
-   macros; initialize mydata->alias/alias_len before inserting into
-   phar_alias_map instead of passing NULL/0 (actual_alias).
+ macros; initialize mydata->alias/alias_len before inserting into
+ phar_alias_map instead of passing NULL/0 (actual_alias).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/openssl/openssl.c
 +++ b/ext/openssl/openssl.c

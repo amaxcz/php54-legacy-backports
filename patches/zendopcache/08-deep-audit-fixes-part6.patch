@@ -1,21 +1,22 @@
-Description: Deep audit fixes (part 6) for Zend OPcache 7.0.5.
+Description: deep hardening fixes (part 6) for Zend OPcache 7.0.5.
  Verified directly against PHP 5.4.45 core sources:
  - Optimizer/block_pass.c: do not clear access on the entry block (blocks[0])
-   in del_source() when its sources list becomes empty; otherwise
-   zend_rebuild_access_path(..., find_start=1) can drop the entry block.
+ in del_source() when its sources list becomes empty; otherwise
+ zend_rebuild_access_path(..., find_start=1) can drop the entry block.
  - zend_accelerator_module.c: move orig_shm_unprotected declaration to top of
-   opcache_compile_file() to restore C89 / MSVC < 2013 compatibility.
+ opcache_compile_file() to restore C89 / MSVC < 2013 compatibility.
  - Optimizer/pass2.c: use long for nest_levels and guard <= 0 in
-   ZEND_BRK/ZEND_CONT to avoid LP64 truncation turning invalid break values
-   into valid jumps.
+ ZEND_BRK/ZEND_CONT to avoid LP64 truncation turning invalid break values
+ into valid jumps.
  - ZendAccelerator.c: clear ZEND_HANDLE_FP/type after zend_file_handle_dtor()
-   in persistent_compile_file() to prevent double-fclose() when caller runs
-   zend_destroy_file_handle(); document accel_clean_non_persistent_function()
-   contract vs Zend/zend_execute_API.c clean_non_persistent_function().
+ in persistent_compile_file() to prevent double-fclose() when caller runs
+ zend_destroy_file_handle(); document accel_clean_non_persistent_function()
+ contract vs Zend/zend_execute_API.c clean_non_persistent_function().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 --- a/Optimizer/block_pass.c	2026-12-25 12:38:20
 +++ b/Optimizer/block_pass.c	2026-12-25 12:42:01
 @@ -361,7 +361,9 @@

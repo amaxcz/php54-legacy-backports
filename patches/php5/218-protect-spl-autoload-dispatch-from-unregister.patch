@@ -4,15 +4,10 @@ Description: Keep SPL autoload dispatch safe when callbacks unregister handlers
  HashPosition into the live HashTable across the callback. Removing the bucket
  frees the position target, so advancing the iterator reads freed memory; removing
  the complete list also leaves the global table pointer NULL.
-
- Snapshot the handler keys before invoking user code, then look up each key in
- the current table before dispatch. Removed handlers are skipped, newly registered
- handlers wait until the next dispatch, and unregistering the whole list ends the
- current walk without dereferencing stale buckets. This keeps callbacks in their
- original order while making mutation during dispatch safe.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/spl/php_spl.c
 +++ b/ext/spl/php_spl.c

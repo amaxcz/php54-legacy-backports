@@ -1,17 +1,18 @@
 Description: Fix OOB reads, null-length handling, and zval leaks in mysqlnd
  - ext/mysqlnd/mysqlnd_ps_codec.c: check encoded length availability before
-   php_mysqlnd_net_field_length(); check exact field lengths (>= 4, >= 7,
-   >= 11) in ps_fetch_datetime(); handle MYSQLND_NULL_LENGTH safely in
-   ps_fetch_string().
+ php_mysqlnd_net_field_length(); check exact field lengths (>= 4, >= 7,
+ >= 11) in ps_fetch_datetime(); handle MYSQLND_NULL_LENGTH safely in
+ ps_fetch_string().
  - ext/mysqlnd/mysqlnd_wireprotocol.c: validate binary row packet length
-   against null bitmap; call zval_dtor() before ZVAL_NULL() on error paths
-   so previously decoded strings are not leaked; validate field length
-   availability in php_mysqlnd_rowp_read_text_protocol().
+ against null bitmap; call zval_dtor() before ZVAL_NULL() on error paths
+ so previously decoded strings are not leaked; validate field length
+ availability in php_mysqlnd_rowp_read_text_protocol().
  - ext/mysqlnd/mysqlnd_alloc.c: skip stats header write when nmemb == 0 in
-   _mysqlnd_ecalloc()/_mysqlnd_pecalloc().
+ _mysqlnd_ecalloc()/_mysqlnd_pecalloc().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/mysqlnd/mysqlnd_ps_codec.c
 +++ b/ext/mysqlnd/mysqlnd_ps_codec.c

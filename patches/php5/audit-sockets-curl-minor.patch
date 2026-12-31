@@ -1,11 +1,12 @@
 Description: Fix socket_recvfrom/sendto uninitialized sockaddr_un, signed overflow, hardcoded sun_path len, and exec.c estimate overflow
  - ext/sockets/sockets.c: zero-initialize s_un in both socket_recvfrom() and
-   socket_sendto(), NUL-terminate s_un.sun_path, fix signed overflow check
-   (arg3 + 2) < 3, and replace hardcoded 108 with sizeof(...sun_path).
+ socket_sendto(), NUL-terminate s_un.sun_path, fix signed overflow check
+ (arg3 + 2) < 3, and replace hardcoded 108 with sizeof(...sun_path).
  - ext/standard/exec.c: cast l to size_t in php_escape_shell_arg() estimate.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/sockets/sockets.c
 +++ b/ext/sockets/sockets.c

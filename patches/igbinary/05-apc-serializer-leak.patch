@@ -5,9 +5,9 @@ Description: Fix 32-byte zval leak in bundled apc_serializer.h.
  with INIT_ZVAL() to match APCu's own apc_serializer.h.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
-diff -uNr igbinary-2.0.8.orig/src/php5/apc_serializer.h igbinary-2.0.8/src/php5/apc_serializer.h
+Last-Update: 2026-12-30
+
+
 --- a/src/php5/apc_serializer.h	2018-10-20 17:03:39
 +++ b/src/php5/apc_serializer.h	2026-12-26 17:43:48
 @@ -55,22 +55,21 @@

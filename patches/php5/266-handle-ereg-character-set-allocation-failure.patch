@@ -9,6 +9,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/ereg/regex/regcomp.c
 +++ b/ext/ereg/regex/regcomp.c
 @@ -578,6 +578,8 @@

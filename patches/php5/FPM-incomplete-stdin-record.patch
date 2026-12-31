@@ -1,5 +1,8 @@
 Description: Close FastCGI connections with an incompletely consumed STDIN record.
-Origin: upstream 28014fd092 defense-in-depth; PHP 5.4 lacks the PHP 5.6 lazy php://input regression
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/sapi/fpm/fpm/fastcgi.c b/sapi/fpm/fpm/fastcgi.c
 index 80745a9c..3f34e7ec 100644

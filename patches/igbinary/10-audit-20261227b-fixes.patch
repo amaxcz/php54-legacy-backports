@@ -1,81 +1,15 @@
-Description: Audit 2026-12-27b (igbinary 2.0.8 src/php5) — deferred __wakeup() UAF/Type Confusion, unserialize deny bypass, Serializable ref-table sync, numeric object keys, incomplete-class count, and hash_si* overflow safety
+Description: Protect igbinary object graphs and reference-table consistency
+ Defer __wakeup() calls until the object graph is complete, reject classes whose
+ unserialize handler denies construction, and validate property tables before
+ lookup. Keep reference indexes synchronized when Serializable objects return
+ NULL, preserve numeric string property names, and emit the correct element
+ count for incomplete classes. Bound hash-table growth and recursion so malformed
+ input cannot loop indefinitely or dereference failed allocations.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
 
-This patch addresses all confirmed defects in the PHP 5 branch of igbinary 2.0.8
-identified in audit 20261227-0310 (plus its reasoning notes):
 
-1. [P0-1] Heap Use-After-Free & Type Confusion via synchronous __wakeup()
-   (src/php5/igbinary.c: igbinary_unserialize_object(), igbinary_unserialize_array()).
-   Previously, __wakeup() was invoked immediately while outer arrays/objects were
-   still being populated and held a raw HashTable *h pointer on the C stack. If an
-   inner object held a PHP reference to an outer object/array and mutated it inside
-   __wakeup() (e.g. assigning an integer or string), the outer HashTable was freed
-   and Z_TYPE_P(*z) changed. Returning to igbinary_unserialize_array() then wrote
-   into freed memory (heap UAF), and igbinary_unserialize_object() called Z_OBJCE_PP(z)
-   on a non-object (type confusion).
-   Why this fix: Adding a private wakeup_vars queue inside struct
-   igbinary_unserialize_data preserves the public ABI completely while matching the
-   safe lifecycle model of PHP's native unserializer — all __wakeup() methods run
-   only after the entire object graph has finished deserializing. We additionally
-   revalidate container type and refresh h = HASH_OF(*z) inside
-   igbinary_unserialize_array() after each recursive igbinary_unserialize_zval()
-   call, and keep an extra refcount on queued objects until
-   igbinary_unserialize_data_deinit() so no object is destroyed before its turn.
-
-2. [P0-2] Bypass of zend_class_unserialize_deny (e.g. Closure) and NULL HASH_OF(*z)
-   (src/php5/igbinary.c: igbinary_unserialize_object(), igbinary_unserialize_array()).
-   Deserializing a class whose ce->unserialize is zend_class_unserialize_deny via
-   igbinary_type_array8/16/32 bypassed the denial and instantiated an uninitialized
-   internal object (e.g. Closure with zeroed zend_function -> SIGSEGV on invoke or
-   reflection). Internal classes returning NULL from get_properties also caused a
-   NULL dereference in zend_symtable_find(h, ...).
-   Why this fix: Including zend_interfaces.h lets us compare ce->unserialize
-   directly against zend_class_unserialize_deny before object_init_ex(), and checking
-   if (!h) prevents NULL dereference without restricting any legitimate class.
-
-3. [P1-4] Regression in custom patch: reference index drift on Serializable returning NULL
-   (src/php5/igbinary.c: igbinary_serialize_object()).
-   When a Serializable object is serialized by reference (&$a) and its serialize()
-   method returns NULL (failure without exception), igbinary_serialize_zval() already
-   emitted igbinary_type_ref (0x25). The custom patch moved igbinary_serialize_array_ref()
-   inside the SUCCESS branch, so the fallback emitted igbinary_type_null without
-   advancing igsd->objects. On unserialize, [0x25, 0x00] still inserts NULL into
-   igsd->references[], shifting every subsequent ref/objref index by +1.
-   Why this fix: Registering the reference slot in igsd->objects inside the else
-   branch when Z_ISREF_P(z) && !igsd->scalar keeps serializer and unserializer
-   reference numbering strictly synchronized without altering the wire format for
-   non-reference Serializable values. Also guards memcpy(..., NULL, 0) if a custom
-   serializer returns SUCCESS with len == 0 and a NULL data pointer (UB).
-
-4. [P2-1] Lost numeric string object properties (e.g. $o->{'123'})
-   (src/php5/igbinary.c: igbinary_unserialize_array()).
-   The if (key) branch used zend_symtable_find/zend_symtable_update even when
-   object == 1, which silently converted "123" into integer index 123 inside the
-   object property table. In PHP 5, object properties are looked up strictly by
-   string key, making $o->{'123'} inaccessible after round-trip.
-   Why this fix: Dispatching to zend_hash_find/zend_hash_update when object != 0
-   matches the existing else branch and PHP's own var_unserializer behavior.
-
-5. [P2-2] Stream corruption for __PHP_Incomplete_Class without MAGIC_MEMBER
-   (src/php5/igbinary.c: igbinary_serialize_array(), igbinary_serialize_array_sleep()).
-   Both functions decremented n unconditionally whenever incomplete_class was true,
-   even if __PHP_Incomplete_Class_Name was absent or unset, writing n-1 as the
-   element count while emitting n elements.
-   Why this fix: Checking zend_hash_exists(h, MAGIC_MEMBER, sizeof(MAGIC_MEMBER))
-   ensures the count matches the exact number of elements actually skipped.
-
-6. [P2-6] nextpow2() infinite loop and unchecked hash_si*_rehash()
-   (src/php5/hash_si.c, src/php5/hash_si_ptr.c).
-   Calling nextpow2(n) with n > 0x80000000U shifted uint32_t m to 0 and looped
-   forever. In hash_si_rehash() the return value of hash_si_init() was ignored
-   (NULL deref under USE_ZEND_ALLOC=0).
-   Why this fix: Returning 0 on overflow from nextpow2() and checking size bounds
-   in *_init() and *_rehash() eliminates the infinite loop and NULL dereference
-   while propagating allocation failures cleanly in hash_si_find_or_insert().
-
----
 --- a/src/php5/hash_si.c
 +++ b/src/php5/hash_si.c
 @@ -29,6 +29,9 @@

@@ -1,19 +1,20 @@
 Description: Fix infinite loop, NULL deref, heap info leak, and integer overflows in libxml/soap/image/pcre/intl/rfc1867
  - ext/libxml/libxml.c: free haystack/needle and break instead of infinite
-   loop when encoding >= end in Content-Type charset parsing.
+ loop when encoding >= end in Content-Type charset parsing.
  - ext/soap/soap.c: guard php_stream_context_from_zval() return against NULL.
- - ext/soap/php_encoding.c: zero-initialize dims[] at all 3 allocation sites.
+ - ext/soap/php_encoding.c: zero-initialize dims at all 3 allocation sites.
  - ext/standard/image.c: require full read in php_read_APP(); prevent
-   INT_MAX overflow in php_handle_iff() and shift overflow in php_get_wbmp().
+ INT_MAX overflow in php_handle_iff() and shift overflow in php_get_wbmp().
  - ext/pcre/php_pcre.c: guard signed int overflow in alloc_len growth.
  - ext/intl/locale/locale_methods.c: reset kw_value_len on each iteration
-   and close uenum on failure.
+ and close uenum on failure.
  - main/rfc1867.c: use safe_erealloc and clamp *len to UINT_MAX in
-   multipart_buffer_read_body(); widen total_bytes to long with overflow
-   guards before upload_max_filesize / max_file_size comparisons.
+ multipart_buffer_read_body(); widen total_bytes to long with overflow
+ guards before upload_max_filesize / max_file_size comparisons.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/libxml/libxml.c
 +++ b/ext/libxml/libxml.c

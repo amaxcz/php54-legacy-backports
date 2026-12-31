@@ -10,6 +10,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/Zend/zend_strtod.c
 +++ b/Zend/zend_strtod.c
 @@ -2147,7 +2147,14 @@

@@ -1,0 +1,23 @@
+Description: Free the WBMP structure when an extended header is truncated
+ The parser allocates its Wbmp result structure before reading the optional
+ extended header.  If that header reaches EOF, release the structure before
+ returning the parse error so repeated malformed images do not retain request
+ memory until shutdown.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/gd/libgd/wbmp.c
++++ b/ext/gd/libgd/wbmp.c
+@@ -163,8 +163,10 @@
+       return (-1);
+     }
+
+-  if (skipheader (getin, in))
++  if (skipheader (getin, in)) {
++    gdFree (wbmp);
+     return (-1);
++  }
+
+
+   wbmp->width = getmbi (getin, in);

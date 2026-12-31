@@ -1,12 +1,13 @@
 Description: Decrement curl multi use count only for attached handles
  curl_multi_remove_handle() decremented ch->uses before checking whether the
- easy handle belonged to the requested multi handle.  Removing an unattached
+ easy handle belonged to the requested multi handle. Removing an unattached
  or already removed handle could make the count negative and prevent resource
- cleanup later.  Check membership before changing the count or deleting the
+ cleanup later. Check membership before changing the count or deleting the
  list entry; keep the libcurl call and return value unchanged.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/curl/multi.c
 +++ b/ext/curl/multi.c

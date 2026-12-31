@@ -3,18 +3,18 @@ Description: Fix remaining FPM write/chdir checks, mysqli PACKAGE_* redefs, and 
  - sapi/fpm/fpm/fpm_log.c: return -1 if write() to access log fails.
  - sapi/fpm/fpm/fpm_main.c: log ZLOG_SYSERROR if write() to config pipe fails.
  - sapi/fpm/fpm/fpm_signals.c, zlog.c: explicitly handle write() return value
-   without calling non-async-signal-safe / recursive loggers.
+ without calling non-async-signal-safe / recursive loggers.
  - ext/mysqli/php_mysqli_structs.h: #undef PACKAGE_{NAME,STRING,TARNAME,VERSION}
-   before <my_global.h>, matching the existing HAVE_MBRLEN/HAVE_MBSTATE_T guards.
+ before <my_global.h>, matching the existing HAVE_MBRLEN/HAVE_MBSTATE_T guards.
  - ext/curl/interface.c: pass literal CURLOPT_PRIVATE so libcurl GCC typecheck
-   verifies the pointer argument properly; for libcurl < 7.28, call
-   (curl_easy_getinfo) directly for CURLINFO_CERTINFO without altering ci's type
-   or casting through curl_slist**.
+ verifies the pointer argument properly; for libcurl < 7.28, call
+ (curl_easy_getinfo) directly for CURLINFO_CERTINFO without altering ci's type
+ or casting through curl_slist**.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
-diff -uNr orig/ext/curl/interface.c new/ext/curl/interface.c
+Last-Update: 2026-12-30
+
+
 --- a/ext/curl/interface.c	2026-12-26 18:30:52
 +++ b/ext/curl/interface.c	2026-12-26 20:04:21
 @@ -1887,7 +1887,7 @@

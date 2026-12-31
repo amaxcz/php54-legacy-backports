@@ -1,72 +1,15 @@
-Description: Audit 2026-12-27b (PHP 5.4.45 extensions) — SOAP 3xx/401 compressed-request UAF/DF & uninit headerbuf, WDDX stack desync/type confusion/over-read/leaks/i+=2, phar zip metadata leak, intl NULL deref, putenv, bcmath leak, curl COPYPOSTFIELDS, SPL CallbackFilterIterator leak & init
+Description: Harden PHP 5.4 SOAP, WDDX, Phar, and extension failure paths
+ Validate SOAP response status, compressed request buffers, and header storage;
+ keep WDDX parser stacks and value types consistent while checking reads and
+ cleanup; release Phar alias metadata on failure; guard ICU locale lookups; and
+ validate environment, timezone, bcmath, cURL, and SPL callback state. The
+ changes close malformed-input crashes, type confusion, over-reads, and leaks
+ at the affected extension boundaries without broad refactoring.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
 
-This patch addresses all confirmed extension defects from audit 20261227-0303
-(including its reasoning notes and verified hypotheses):
 
-1. [P0-1, P1-4, P2-7, H7] SOAP HTTP client memory safety and parsing
-   (ext/soap/php_http.c: make_http_soap_request(), get_http_body(), get_http_headers()).
-   - make_http_soap_request() freed the compressed request buffer before BOTH the
-     HTTP 3xx redirect branch (line 1073) and the HTTP 401 Digest authentication
-     retry branch (line 1148), both of which jump back to goto try_again. This
-     caused heap use-after-free (sending freed heap memory on retry) and
-     double-free (immediately on Location without host, or after the second
-     response). It also leaked phpurl, loc (on invalid URL), and http_msg.
-     Why this fix: Moving efree(request) strictly after both retry branches and
-     freeing phpurl/loc/http_msg/request on --redirect_max < 1 closes both paths
-     without touching the request buffer lifecycle or retry semantics.
-   - get_http_body() failed to check the return value of php_stream_gets() before
-     sscanf(headerbuf, "%x", &buf_size), reading uninitialized stack memory on EOF
-     or timeout. The header_close loop also kept spinning when len_read <= 0
-     without EOF set.
-   - get_http_headers() treated a continuation chunk starting with CRLF/LF after
-     an 8191-byte header line as the end of HTTP headers.
-
-2. [P0-2, P1-7 & reasoning] WDDX deserializer type confusion, over-read, leaks, and attribute loops
-   (ext/wddx/wddx.c).
-   - EL_BOOLEAN used if (atts) ... else ..., making the else branch unreachable for
-     non-NULL empty attribute arrays (<boolean value=""/> or <boolean/> under
-     Expat) and leaving the stack short by one element. Closing </binary> then
-     popped an outer ARRAY (IS_ARRAY), passed its HashTable* to php_base64_decode()
-     and STR_FREE(), and overwrote the pointer while keeping type IS_ARRAY.
-   - ST_BINARY called estrndup(s, len + 1) — 1-byte heap over-read.
-   - All five attribute-parsing loops in php_wddx_push_element() incremented by i++
-     instead of i += 2, letting an attribute name be misread as a value.
-   - php_wddx_pop_element() dropped ent1->data refcount to 0 via Z_DELREF_P before
-     add_property_zval(); replaced with add_property_zval() followed by
-     zval_ptr_dtor(&ent1->data).
-   - Fixed all four memory leaks: ent2->data on non-unserializable class,
-     ent1->varname when ent2->data == NULL, ent1->data/varname for scalar parent,
-     and previous stack->varname on nested <var>.
-
-3. [P1-6] Persistent/request metadata leak on corrupted ZIP-Phar alias
-   (ext/phar/zip.c: phar_parse_zipfile()).
-   Both PHAR_ZIP_FAIL exits for .phar/alias.txt freed entry.filename but leaked
-   entry.metadata (a permanent malloc leak when entry.is_persistent == 1).
-
-4. [P2-6] NULL dereferences in collator_get_locale()
-   (ext/intl/collator/collator_locale.c).
-   The if (!co || !co->ucoll) error path dereferenced co when co was NULL, and
-   strlen(locale_name) was called without checking locale_name != NULL.
-
-5. [P2-7] putenv() leading-NUL, TZ prefix match, and Win32 leak
-   (ext/standard/basic_functions.c).
-   Rejected setting[0] == '\0', checked pe.key_len == 2 && !memcmp(pe.key, "TZ", 2)
-   instead of prefix strncmp, and freed pe.previous_value on Win32 failure path.
-
-6. [Hidden 0303 reasoning defects & H5]
-   - ext/bcmath/libbcmath/src/sqrt.c: bc_sqrt() initialized guess via bc_init_num()
-     and overwrote it with bc_copy_num(BCG(_one_)) without bc_free_num(&guess),
-     leaking a refcount on BCG(_zero_) for every input in (0, 1).
-   - ext/curl/streams.c: set CURLOPT_POSTFIELDSIZE before CURLOPT_COPYPOSTFIELDS
-     instead of storing a raw pointer with CURLOPT_POSTFIELDS.
-   - ext/spl/spl_iterators.c: free previous intern->u.cbfilter if
-     CallbackFilterIterator::__construct() is called twice; initialize
-     zval **data = NULL in spl_dual_it_fetch().
-
----
 --- a/ext/soap/php_http.c
 +++ b/ext/soap/php_http.c
 @@ -1016,8 +1016,6 @@

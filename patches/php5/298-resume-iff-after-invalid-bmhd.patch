@@ -1,0 +1,19 @@
+Description: Resume IFF parsing after the complete BMHD chunk
+ When a BMHD chunk has at least the fields needed for image dimensions but those fields are invalid, the parser has already consumed only the first nine payload bytes. Skip the remainder of the declared, even-padded chunk before looking for another chunk header. This prevents payload bytes from being reinterpreted as a new IFF chunk. A failed seek rejects the malformed image.
+
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -923,6 +923,9 @@
+ 				result->channels = 0;
+ 				return result;
+ 			}
++			if (size > 9 && php_stream_seek(stream, size - 9, SEEK_CUR)) {
++				return NULL;
++			}
+ 		} else {
+ 			if (php_stream_seek(stream, size, SEEK_CUR)) {
+ 				return NULL;

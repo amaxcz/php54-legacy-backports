@@ -1,0 +1,84 @@
+Description: Guard ICU grapheme iterator setup failures
+ ICU may fail to create a break iterator or to associate converted text with it. Check the iterator and ICU status before using either object, release the UTF-16 buffer and close any created iterator on failure, and report a PHP error before returning. The utility routines now stop counting or splitting when ICU rejects the text instead of continuing with invalid iterator state.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+--- a/ext/intl/grapheme/grapheme_string.c
++++ b/ext/intl/grapheme/grapheme_string.c
+@@ -471,6 +471,15 @@
+ 	}
+ 
+ 	ubrk_setText(bi, ustr, ustr_len,	&status);
++	if (U_FAILURE(status)) {
++		intl_error_set_code(NULL, status TSRMLS_CC);
++		intl_error_set_custom_msg(NULL, "Failed to set up iterator", 0 TSRMLS_CC);
++		if (ustr) {
++			efree(ustr);
++		}
++		ubrk_close(bi);
++		RETURN_FALSE;
++	}
+ 
+ 	if ( start < 0 ) {
+ 		iter_func = ubrk_previous;
+@@ -928,14 +937,24 @@
+ 	status = U_ZERO_ERROR;
+ 	bi = grapheme_get_break_iterator(u_break_iterator_buffer, &status TSRMLS_CC );
+ 	if (U_FAILURE(status) || !bi) {
++		if (U_SUCCESS(status)) {
++			status = U_MEMORY_ALLOCATION_ERROR;
++		}
++		intl_error_set_code(NULL, status TSRMLS_CC);
++		intl_error_set_custom_msg(NULL, "Failed to get iterator", 0 TSRMLS_CC);
+ 		if (ustr) {
+ 			efree(ustr);
+ 		}
++		if (bi) {
++			ubrk_close(bi);
++		}
+ 		RETURN_FALSE;
+ 	}
+ 
+ 	ubrk_setText(bi, ustr, ustr_len, &status);
+ 	if (U_FAILURE(status)) {
++		intl_error_set_code(NULL, status TSRMLS_CC);
++		intl_error_set_custom_msg(NULL, "Failed to set up iterator", 0 TSRMLS_CC);
+ 		if (ustr) {
+ 			efree(ustr);
+ 		}
+--- a/ext/intl/grapheme/grapheme_util.c
++++ b/ext/intl/grapheme/grapheme_util.c
+@@ -240,11 +240,18 @@
+ 
+ 	bi = grapheme_get_break_iterator((void*)u_break_iterator_buffer, &status TSRMLS_CC );
+ 
+-	if( U_FAILURE(status) ) {
+-		return -1;
+-	}
+-	
++	if (U_FAILURE(status) || !bi) {
++		if (bi) {
++			ubrk_close(bi);
++		}
++		return -1;
++	}
++
+ 	ubrk_setText(bi, text, text_length,	&status);
++	if (U_FAILURE(status)) {
++		ubrk_close(bi);
++		return -1;
++	}
+ 
+ 	pos = 0;
+ 	
+@@ -276,6 +283,9 @@
+ 	UErrorCode		status = U_ZERO_ERROR;
+ 	
+ 	ubrk_setText(bi, string, string_len, &status);
++	if (U_FAILURE(status)) {
++		return -1;
++	}
+ 
+ 	do {
+ 	

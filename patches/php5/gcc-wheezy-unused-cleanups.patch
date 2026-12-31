@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-26
 
+
 --- a/Zend/zend_builtin_functions.c
 +++ b/Zend/zend_builtin_functions.c
 @@ -1388,12 +1388,11 @@

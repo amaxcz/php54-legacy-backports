@@ -9,6 +9,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/Zend/zend_builtin_functions.c
 +++ b/Zend/zend_builtin_functions.c
 @@ -2123,14 +2126,15 @@

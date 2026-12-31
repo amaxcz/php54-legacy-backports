@@ -1,7 +1,10 @@
 Description: Add missing TSRMLS_CC to php_error_docref2() calls in
  main/streams/plain_wrapper.c so ZTS builds (clang-tsan-zts) compile cleanly.
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/main/streams/plain_wrapper.c
 +++ b/main/streams/plain_wrapper.c
 @@ -1139,10 +1139,10 @@

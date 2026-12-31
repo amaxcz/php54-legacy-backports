@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-26
 
+
 --- a/ext/ereg/regex/engine.c
 +++ b/ext/ereg/regex/engine.c
 @@ -238,7 +238,9 @@

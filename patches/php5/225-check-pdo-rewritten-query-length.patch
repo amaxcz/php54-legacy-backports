@@ -4,14 +4,10 @@ Description: Check PDO query rewrite length before signed additions
  overflow this sum before emalloc(), while the output length is also returned
  through an int pointer. On 32-bit this can allocate a short buffer and then
  copy longer pieces into it; on other platforms it can request an invalid size.
-
- Add a checked length helper and use it in each live placeholder rewrite path.
- Allocate the terminating byte with a size_t expression to avoid overflowing
- newbuffer_len + 1. Reject invalid or oversized quoted lengths through PDO's
- existing error path before the output buffer is built.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/pdo/pdo_sql_parser.c
 +++ b/ext/pdo/pdo_sql_parser.c

@@ -1,11 +1,12 @@
 Description: Reject overflowing legacy APCu shared-memory sizes
- The legacy unitless apc.shm_size form is interpreted as megabytes.  On
+ The legacy unitless apc.shm_size form is interpreted as megabytes. On
  32-bit builds, multiplying a positive value below one megabyte by 1048576 can
- overflow signed long and store an invalid size.  Reject values that cannot be
+ overflow signed long and store an invalid size. Reject values that cannot be
  represented before performing the multiplication.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/php_apc.c
 +++ b/php_apc.c

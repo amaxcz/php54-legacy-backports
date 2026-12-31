@@ -1,7 +1,10 @@
 Description: Add missing TSRMLS_CC to php_error_docref() calls in ext/standard/exec.c
  so ZTS builds (clang-tsan-zts) compile cleanly.
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/ext/standard/exec.c
 +++ b/ext/standard/exec.c
 @@ -540,7 +540,7 @@

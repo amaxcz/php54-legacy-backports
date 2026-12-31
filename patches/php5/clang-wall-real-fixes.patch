@@ -1,9 +1,9 @@
-Description: Fix remaining real -Wall warnings from clang-asan-ubsan run 51956030177 (-Wsometimes-uninitialized in php_schema.c and wddx.c, quiet overflow check in gd.c fixing imageloadfont_invalid.phpt and implicit overflow2, gd_gif_in.c indentation, crypt_freesec.c/image.c/dom/node.c pointer types, hash header digest bounds, dead _namespace_handler, unused skip label).
+Description: Fix remaining real -Wall warnings from clang-asan-ubsan (-Wsometimes-uninitialized in php_schema.c and wddx.c, quiet overflow check in gd.c fixing imageloadfont_invalid.phpt and implicit overflow2, gd_gif_in.c indentation, crypt_freesec.c/image.c/dom/node.c pointer types, hash header digest bounds, dead _namespace_handler, unused skip label).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/dom/node.c b/ext/dom/node.c
 index 52fff09..3fbdcd0 100644
 --- a/ext/dom/node.c

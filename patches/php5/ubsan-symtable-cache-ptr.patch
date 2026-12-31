@@ -6,8 +6,8 @@ Description: Avoid forming out-of-bounds EG(symtable_cache) - 1 pointer
  on every PHP 5.4 startup in Zend/zend_execute_API.c:146.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/Zend/zend_execute_API.c
 +++ b/Zend/zend_execute_API.c

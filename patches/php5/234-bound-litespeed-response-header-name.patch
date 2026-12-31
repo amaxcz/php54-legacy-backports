@@ -4,12 +4,10 @@ Description: Bound LiteSpeed response header name copy
  A long response header could overwrite the stack when this LiteSpeed SAPI
  function was called. The code also subtracted a NULL strchr() result before
  checking whether a colon was present.
-
- Check for the colon before computing its offset and skip names that cannot
- fit with their terminator in the local buffer.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/sapi/litespeed/lsapi_main.c
 +++ b/sapi/litespeed/lsapi_main.c

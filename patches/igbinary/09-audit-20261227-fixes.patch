@@ -1,23 +1,24 @@
-Description: Fix 8 confirmed audit defects in igbinary-2.0.8 (src/php5)
- - P0-1: PS_SERIALIZER_DECODE_FUNC uses zval_ptr_dtor(&z) instead of
-   unconditional zval_dtor/FREE_ZVAL on failure (prevents UAF/double-free).
- - P0-2: Hold refcount (Z_ADDREF_P) for every zval stored in igsd->references
-   and release via zval_ptr_dtor in igbinary_unserialize_data_deinit()
-   (prevents UAF during __wakeup()).
- - P0-3: Zero igsd in igbinary_serialize_data_init(), treat Z_ISREF_P(z)
-   scalars as non-scalar, and guard igbinary_serialize_array_ref with !scalar.
- - P1-1: Bounds-check 8 bytes before igbinary_unserialize64() on 32-bit builds
-   and replace buffer_offset + n with subtraction in object_ser.
- - P1-2: Reserve reference slot before inner dispatch and move object_init_ex()
-   into array branch to avoid double-init leak for Serializable classes.
- - P1-3: Use emalloc/efree in hash_si_ptr.c and check init return values.
- - P1-4: Add hash_si_ptr_find() and avoid inserting Serializable objects into
-   igsd->objects before ce->serialize() succeeds.
- - P2-6: Cap unserialize recursion depth at 1024, verify IS_OBJECT before
-   objref is_ref clearing, and sync Win64 _atoi64 handling in apc_serializer.h.
+Description: Fix igbinary 2.0.8 reference, bounds, and allocation defects.
+ - PS_SERIALIZER_DECODE_FUNC uses zval_ptr_dtor(&z) instead of
+ unconditional zval_dtor/FREE_ZVAL on failure (prevents UAF/double-free).
+ - Hold refcount (Z_ADDREF_P) for every zval stored in igsd->references
+ and release via zval_ptr_dtor in igbinary_unserialize_data_deinit()
+ (prevents UAF during __wakeup()).
+ - Zero igsd in igbinary_serialize_data_init(), treat Z_ISREF_P(z)
+ scalars as non-scalar, and guard igbinary_serialize_array_ref with !scalar.
+ - Bounds-check 8 bytes before igbinary_unserialize64() on 32-bit builds
+ and replace buffer_offset + n with subtraction in object_ser.
+ - Reserve reference slot before inner dispatch and move object_init_ex()
+ into array branch to avoid double-init leak for Serializable classes.
+ - Use emalloc/efree in hash_si_ptr.c and check init return values.
+ - Add hash_si_ptr_find() and avoid inserting Serializable objects into
+ igsd->objects before ce->serialize() succeeds.
+ - Cap unserialize recursion depth at 1024, verify IS_OBJECT before
+ objref is_ref clearing, and sync Win64 _atoi64 handling in apc_serializer.h.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/src/php5/apc_serializer.h
 +++ b/src/php5/apc_serializer.h

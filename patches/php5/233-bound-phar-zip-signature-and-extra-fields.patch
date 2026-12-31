@@ -3,14 +3,10 @@ Description: Bound ZIP Phar signature and extra-field parsing
  proving that the bytes fit before the central directory. The declared 32-bit
  length could therefore force a very large allocation from a truncated archive,
  and the verifier later narrows the signature length to int.
-
- The Unix3 extra-field parser also read its fixed fields without checking that
- the field itself contained them, and skipped optional symlink bytes without
- subtracting them from the remaining extra-area length. Validate each field
- against its own declared payload and keep the remaining-length counter exact.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/phar/zip.c
 +++ b/ext/phar/zip.c

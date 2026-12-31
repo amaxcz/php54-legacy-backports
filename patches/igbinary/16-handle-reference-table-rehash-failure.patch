@@ -7,6 +7,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/src/php5/hash_si_ptr.c
 +++ b/src/php5/hash_si_ptr.c
 @@ -180,7 +180,10 @@

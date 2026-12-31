@@ -5,8 +5,8 @@ Description: Convert XML_Char boundaries cleanly in ext/wddx and ext/xmlrpc
  -Wpointer-sign mismatches against libc/Zend string functions.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/wddx/wddx.c
 +++ b/ext/wddx/wddx.c

@@ -1,8 +1,9 @@
 Description: Wave-1 security and correctness fixes for Zend OPcache 7.0.5 on PHP 5.4.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-24
+Last-Update: 2026-12-30
+
+
 --- a/ZendAccelerator.c
 +++ b/ZendAccelerator.c
 @@ -572,22 +572,33 @@

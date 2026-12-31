@@ -1,9 +1,12 @@
-Description: Fix verified static-analysis findings from P0/P1/P2 audit:
+Description: Fix verified static-analysis defects in core and extensions.
  uninitialized response_code in HTTP wrapper, potential division by zero in wordwrap(),
  NULL memcpy args in SOAP smart_str_append*, zero-length mmap(), and OOM NULL guards
  in phar_object, fastcgi, timelib, and php_cli_server.
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/ext/standard/http_fopen_wrapper.c
 +++ b/ext/standard/http_fopen_wrapper.c
 @@ -180,7 +180,7 @@

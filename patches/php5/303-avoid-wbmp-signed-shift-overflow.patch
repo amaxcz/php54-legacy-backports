@@ -1,0 +1,46 @@
+Description: Avoid signed left shift overflow in WBMP integer encoding
+ The base-128 writer builds masks with a signed integer literal.  For a
+ nonnegative value at or above 2^28, the highest mask shifts 0x7f beyond the
+ signed int range.  Use unsigned masks and accumulation for the bit groups,
+ and ignore negative values that cannot be represented by the WBMP dimension
+ encoding.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/gd/libgd/wbmp.c
++++ b/ext/gd/libgd/wbmp.c
+@@ -63,20 +63,24 @@
+ void
+ putmbi (int i, void (*putout) (int c, void *out), void *out)
+ {
+-  int cnt, l, accu;
+-
+-  /* Get number of septets */
++  int cnt, l;
++  unsigned int value, accu;
++
++  if (i < 0)
++    return;
++
++  value = (unsigned int) i;
++  /* Get number of septets without shifting a signed mask out of range. */
+   cnt = 0;
+   accu = 0;
+-  while (accu != i)
+-    accu += i & 0x7f << 7 * cnt++;
++  while (accu != value)
++    accu += value & (0x7fU << 7 * cnt++);
+ 
+   /* Produce the multibyte output */
+   for (l = cnt - 1; l > 0; l--)
+-    putout (0x80 | (i & 0x7f << 7 * l) >> 7 * l, out);
+-
+-  putout (i & 0x7f, out);
+-
++    putout (0x80 | ((value & (0x7fU << 7 * l)) >> 7 * l), out);
++
++  putout (value & 0x7fU, out);
+ }
+ 
+ 

@@ -10,6 +10,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/pdo/pdo_stmt.c
 +++ b/ext/pdo/pdo_stmt.c
 @@ -1214,6 +1214,12 @@

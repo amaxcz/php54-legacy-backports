@@ -1,5 +1,8 @@
 Description: Reject keyless Phar signatures when an OpenSSL sidecar key exists.
-Origin: upstream 7050cf3380, adapted to PHP 5.4 signature types
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/phar/util.c b/ext/phar/util.c
 index bae1eb9e..e3295808 100644

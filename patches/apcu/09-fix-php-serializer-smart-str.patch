@@ -6,7 +6,9 @@ Description: Avoid saving buffer pointer before smart_str_0() in APC PHP seriali
  capturing strbuf.c and strbuf.len.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
+
 --- a/apc_cache.c
 +++ b/apc_cache.c
 @@ -248,9 +248,9 @@

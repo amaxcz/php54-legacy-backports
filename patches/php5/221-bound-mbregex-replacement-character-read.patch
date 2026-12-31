@@ -4,12 +4,10 @@ Description: Bound mbregex replacement character reads to the input length
  the replacement string. With a wide encoding and a truncated trailing character,
  smart_str_appendl() reads beyond the allocated replacement buffer. A zero width
  from an encoding table would also leave the parser position unchanged.
-
- Clamp the width to at least one byte and to the remaining replacement length
- before copying. The regression test uses UTF-32BE and an incomplete final unit.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/mbstring/php_mbregex.c
 +++ b/ext/mbstring/php_mbregex.c

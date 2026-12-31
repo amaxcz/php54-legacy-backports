@@ -8,8 +8,9 @@ Description: Do not return an element after freeing its list node
  result, while preserving destructor execution and list cleanup.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-29
----
+Last-Update: 2026-12-30
+
+
 --- a/Zend/zend_llist.c
 +++ b/Zend/zend_llist.c
 @@ -128,7 +128,7 @@

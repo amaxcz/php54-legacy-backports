@@ -1,0 +1,20 @@
+Description: Stop JPEG parsing when a variable-segment skip fails
+ Check the seek result instead of continuing at an undefined stream position after a failed skip. This prevents bytes outside the declared segment from being reinterpreted as JPEG markers and metadata.
+
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -430,7 +430,9 @@
+ 		return 0;
+ 	}
+ 	length = length - 2;
+-	php_stream_seek(stream, (long)length, SEEK_CUR);
++	if (php_stream_seek(stream, (long)length, SEEK_CUR)) {
++		return 0;
++	}
+ 	return 1;
+ }
+ /* }}} */

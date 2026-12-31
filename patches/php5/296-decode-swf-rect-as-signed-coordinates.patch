@@ -1,0 +1,97 @@
+Description: Interpret SWF RECT coordinates as signed values
+ Decode the four fixed-point twip coordinates using their signed bit-field representation before calculating dimensions. Reject rectangles whose maximum coordinate is below the minimum instead of allowing unsigned subtraction to produce a huge image size. Apply the same handling to SWF and SWC metadata.
+
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -192,6 +192,24 @@
+ }
+ /* }}} */
+ 
++/* SWF RECT coordinates are signed two's-complement values. */
++static long php_swf_get_signed_bits(unsigned char *buffer, unsigned int pos, unsigned int count)
++{
++	unsigned long value, sign_bit;
++
++	if (count == 0) {
++		return 0;
++	}
++
++	value = php_swf_get_bits(buffer, pos, count);
++	sign_bit = 1UL << (count - 1);
++	if (value & sign_bit) {
++		return -(long)((sign_bit << 1) - value);
++	}
++
++	return (long)value;
++}
++
+ #if HAVE_ZLIB && !defined(COMPILE_DL_ZLIB)
+ /* {{{ php_handle_swc
+  */
+@@ -251,10 +269,17 @@
+ 	if (!status) {
+ 		result = (struct gfxinfo *) ecalloc (1, sizeof (struct gfxinfo));
+ 		bits = php_swf_get_bits ((unsigned char *) b, 0, 5);
+-		result->width = (php_swf_get_bits ((unsigned char *) b, 5 + bits, bits) -
+-			php_swf_get_bits ((unsigned char *) b, 5, bits)) / 20;
+-		result->height = (php_swf_get_bits ((unsigned char *) b, 5 + (3 * bits), bits) -
+-			php_swf_get_bits ((unsigned char *) b, 5 + (2 * bits), bits)) / 20;
++		{
++			long width_twips = php_swf_get_signed_bits((unsigned char *) b, 5 + bits, bits) - php_swf_get_signed_bits((unsigned char *) b, 5, bits);
++			long height_twips = php_swf_get_signed_bits((unsigned char *) b, 5 + (3 * bits), bits) - php_swf_get_signed_bits((unsigned char *) b, 5 + (2 * bits), bits);
++			if (width_twips < 0 || height_twips < 0) {
++				efree(result);
++				result = NULL;
++			} else {
++				result->width = width_twips / 20;
++				result->height = height_twips / 20;
++			}
++		}
+ 	} else {
+ 		result = NULL;
+ 	}	
+@@ -281,10 +306,16 @@
+ 
+ 	result = (struct gfxinfo *) ecalloc (1, sizeof (struct gfxinfo));
+ 	bits = php_swf_get_bits (a, 0, 5);
+-	result->width = (php_swf_get_bits (a, 5 + bits, bits) -
+-		php_swf_get_bits (a, 5, bits)) / 20;
+-	result->height = (php_swf_get_bits (a, 5 + (3 * bits), bits) -
+-		php_swf_get_bits (a, 5 + (2 * bits), bits)) / 20;
++	{
++		long width_twips = php_swf_get_signed_bits(a, 5 + bits, bits) - php_swf_get_signed_bits(a, 5, bits);
++		long height_twips = php_swf_get_signed_bits(a, 5 + (3 * bits), bits) - php_swf_get_signed_bits(a, 5 + (2 * bits), bits);
++		if (width_twips < 0 || height_twips < 0) {
++			efree(result);
++			return NULL;
++		}
++		result->width = width_twips / 20;
++		result->height = height_twips / 20;
++	}
+ 	result->bits     = 0;
+ 	result->channels = 0;
+ 	return result;
+
+--- /dev/null
++++ b/ext/standard/tests/image/getimagesize-swf-signed-rect.phpt
+@@ -0,0 +1,16 @@
++--TEST--
++getimagesizefromstring decodes signed SWF RECT coordinates before calculating dimensions
++--FILE--
++<?php
++$rectBits = '00111' . '1101100' . '0010100' . '0000000' . '0101000';
++$rectBits .= str_repeat('0', (8 - (strlen($rectBits) % 8)) % 8);
++$rect = '';
++for ($i = 0; $i < strlen($rectBits); $i += 8) {
++    $rect .= chr(bindec(substr($rectBits, $i, 8)));
++}
++$swf = 'FWS' . chr(6) . pack('V', 43) . $rect . str_repeat("\0", 30);
++$result = @getimagesizefromstring($swf);
++echo $result[0], 'x', $result[1], "\n";
++?>
++--EXPECT--
++2x2

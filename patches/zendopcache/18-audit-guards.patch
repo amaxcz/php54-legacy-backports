@@ -1,12 +1,13 @@
 Description: Add NULL guard for trait_precedences and bounds guard for jmp_hitlist in OPcache
  - zend_persist.c: guard trait_precedences[i]->trait_method before storing
-   its fields in shared memory.
+ its fields in shared memory.
  - Optimizer/pass3.c: guard jmp_hitlist_count >= op_array->last in
-   CHECK_JMP/CHECK_JMP2 and direct jmp_hitlist append to prevent off-by-one
-   buffer writes.
+ CHECK_JMP/CHECK_JMP2 and direct jmp_hitlist append to prevent off-by-one
+ buffer writes.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/zend_persist.c
 +++ b/zend_persist.c

@@ -6,9 +6,9 @@ Description: Extend local %.*H/%.*k format pragmas to GCC 4.6+.
  -Wformat globally.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
-diff -uNr orig/ext/json/json.c new/ext/json/json.c
+Last-Update: 2026-12-30
+
+
 --- a/ext/json/json.c	2026-12-26 19:26:19
 +++ b/ext/json/json.c	2026-12-26 19:26:20
 @@ -411,10 +411,16 @@

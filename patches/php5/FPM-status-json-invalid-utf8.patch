@@ -1,5 +1,8 @@
 Description: Keep FPM status JSON valid for malformed UTF-8 input.
-Origin: PHP 5.4 local follow-up to upstream 1ecb92f2cd
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/sapi/fpm/fpm/fpm_status.c b/sapi/fpm/fpm/fpm_status.c
 index c3d55854..19472533 100644

@@ -2,13 +2,10 @@ Description: Terminate unpack X-star backtracking
  In unpack(), the repeat marker '*' is represented by arg == -1. The X type
  uses that value as a loop bound, so unpack("X*", ...) enters a loop whose
  counter can never reach -1 and consumes CPU indefinitely.
-
- Treat X* as a single operation that resets the input position to the start
- and advances to the next format item. Add a regression test that uses X*
- between two reads and verifies the second read starts at byte zero.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/standard/pack.c
 +++ b/ext/standard/pack.c

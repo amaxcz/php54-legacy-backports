@@ -3,12 +3,10 @@ Description: Check the short-input chunk_split result length
  lengths as int values, then adds a NUL byte in the same int-sized expression.
  A large ending can overflow before allocation and before the result length is
  returned to Zend.
-
- Reject a total that cannot fit both the int string length and terminator
- allocation before performing the addition.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/standard/string.c
 +++ b/ext/standard/string.c

@@ -1,11 +1,12 @@
 Description: Fix FTPS opendir crypto target and OpenSSL wildcard CN matching
  - ext/standard/ftp_fopen_wrapper.c: enable TLS on datastream instead of the
-   already-encrypted control stream in php_stream_ftp_opendir().
+ already-encrypted control stream in php_stream_ftp_opendir().
  - ext/openssl/openssl.c: match wildcard CN suffix exactly with
-   strcasecmp(tmp, buf+1) == 0 and require a non-empty leftmost label.
+ strcasecmp(tmp, buf+1) == 0 and require a non-empty leftmost label.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/standard/ftp_fopen_wrapper.c
 +++ b/ext/standard/ftp_fopen_wrapper.c

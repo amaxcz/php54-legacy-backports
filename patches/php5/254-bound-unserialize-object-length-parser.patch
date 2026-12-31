@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/standard/var_unserializer.re
 +++ b/ext/standard/var_unserializer.re
 @@ -290,21 +290,24 @@

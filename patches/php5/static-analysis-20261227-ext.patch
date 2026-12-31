@@ -1,41 +1,42 @@
-Description: Fix extension static analysis findings (run 52046033175)
+Description: Fix extension static analysis findings
  1. ext/zip/php_zip.c (-Wanalyzer-use-of-uninitialized-value + zip_file leak, P1):
-    In php_zip_get_from(), initialize filename to NULL and guard the
-    zip_fopen() fallback with `else if (filename)`. Also call zip_fclose(zf)
-    on the `n < 1` early return path so the zip_file handle is not leaked
-    when zip_fread() returns 0 or an error.
+ In php_zip_get_from(), initialize filename to NULL and guard the
+ zip_fopen() fallback with `else if (filename)`. Also call zip_fclose(zf)
+ on the `n < 1` early return path so the zip_file handle is not leaked
+ when zip_fread() returns 0 or an error.
  2. ext/fileinfo/libmagic/readcdf.c (core.uninitialized.Branch, P1):
-    In cdf_file_property_info(), the loop incremented j unconditionally even
-    when isprint((unsigned char)*s) was false, leaving uninitialized stack
-    bytes inside vbuf (including vbuf[0]) that were subsequently read by
-    `if (vbuf[0])` and file_printf(). Initialize vbuf[0] = '\0' and only
-    advance j when a printable byte is written.
+ In cdf_file_property_info(), the loop incremented j unconditionally even
+ when isprint((unsigned char)*s) was false, leaving uninitialized stack
+ bytes inside vbuf (including vbuf[0]) that were subsequently read by
+ `if (vbuf[0])` and file_printf(). Initialize vbuf[0] = '\0' and only
+ advance j when a printable byte is written.
  3. ext/sockets/sockets.c (core.uninitialized.Branch, P2 defensive):
-    Reset dest_element = NULL before zend_hash_get_current_key_ex() in
-    sock_array_to_fd_set()/php_sock_array_from_fd_set() so the subsequent
-    `if (dest_element)` check never reads a stale or uninitialized pointer if
-    HASH_KEY_NON_EXISTENT is returned.
+ Reset dest_element = NULL before zend_hash_get_current_key_ex() in
+ sock_array_to_fd_set()/php_sock_array_from_fd_set() so the subsequent
+ `if (dest_element)` check never reads a stale or uninitialized pointer if
+ HASH_KEY_NON_EXISTENT is returned.
  4. ext/mbstring/oniguruma/regparse.c (unix.Malloc + core.CallAndMessage, P1):
-    - Initialize `not = 0` before parse_ctype_to_enc_ctype().
-    - Free `qn` if node_new_effect(EFFECT_STOP_BACKTRACK) returns NULL for
-      possessive quantifiers instead of leaking it via CHECK_NULL_RETURN_VAL.
-    - Free `node` if parse_branch() fails inside the alternation loop of
-      parse_subexp(), matching the existing cleanup on the first branch.
+ - Initialize `not = 0` before parse_ctype_to_enc_ctype().
+ - Free `qn` if node_new_effect(EFFECT_STOP_BACKTRACK) returns NULL for
+ possessive quantifiers instead of leaking it via CHECK_NULL_RETURN_VAL.
+ - Free `node` if parse_branch() fails inside the alternation loop of
+ parse_subexp(), matching the existing cleanup on the first branch.
  5. ext/json/JSON_parser.c (core.CallAndMessage, P2 defensive):
-    Initialize mval = NULL right before json_create_zval(&mval, ...).
+ Initialize mval = NULL right before json_create_zval(&mval, ...).
  6. ext/phar/tar.c & ext/phar/zip.c (-Wstringop-truncation, 6 warnings):
-    Replace strncpy() with memcpy() for fixed-length binary signatures
-    ("ustar", "00", "        ", "PK\3\4", "PK\1\2", "PK\5\6") that are
-    deliberately not NUL-terminated.
+ Replace strncpy() with memcpy() for fixed-length binary signatures
+ ("ustar", "00", " ", "PK\3\4", "PK\1\2", "PK\5\6") that are
+ deliberately not NUL-terminated.
  7. ext/reflection/php_reflection.c (108x core.NullDereference):
-    Add `return;` immediately after php_error_docref(..., E_ERROR, ...) in
-    GET_REFLECTION_OBJECT_PTR(). Because php_error_docref is not declared
-    noreturn, static analyzers assumed execution could fall through with
-    intern == NULL; adding return; makes the control-flow termination explicit
-    with zero runtime overhead.
+ Add `return;` immediately after php_error_docref(..., E_ERROR, ...) in
+ GET_REFLECTION_OBJECT_PTR(). Because php_error_docref is not declared
+ noreturn, static analyzers assumed execution could fall through with
+ intern == NULL; adding return; makes the control-flow termination explicit
+ with zero runtime overhead.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/ext/zip/php_zip.c
 +++ b/ext/zip/php_zip.c

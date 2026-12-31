@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
 
+
 --- a/sapi/fpm/fpm/events/select.c
 +++ b/sapi/fpm/fpm/events/select.c
 @@ -144,7 +144,7 @@

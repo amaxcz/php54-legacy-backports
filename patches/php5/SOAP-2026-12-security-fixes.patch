@@ -1,5 +1,8 @@
 Description: Backport December 2026 SOAP security and crash fixes to PHP 5.4.
-Origin: upstream security advisories and PHP source fixes
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/soap/php_encoding.c b/ext/soap/php_encoding.c
 index 34e569cd..09d0e1ac 100644

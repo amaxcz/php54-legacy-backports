@@ -1,7 +1,10 @@
 Description: Add block-scoped TSRMLS_FETCH() and TSRMLS_CC to percent-encoded NUL checks in
  ext/libxml/libxml.c so ZTS builds (clang-tsan-zts) compile cleanly without redefining tsrm_ls.
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/ext/libxml/libxml.c
 +++ b/ext/libxml/libxml.c
 @@ -298,7 +298,10 @@

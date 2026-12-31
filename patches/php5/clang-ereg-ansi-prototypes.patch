@@ -4,8 +4,8 @@ Description: Convert K&R function definitions in ext/ereg/regex to ANSI prototyp
  prototypes to eliminate all ~47 -Wdeprecated-non-prototype warnings.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/ereg/regex/regcomp.c
 +++ b/ext/ereg/regex/regcomp.c

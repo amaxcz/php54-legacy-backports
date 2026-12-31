@@ -3,14 +3,10 @@ Description: Detach exception handlers before invoking their destructor
  the global still points to that zval. An object handler's __destruct() can call
  restore_exception_handler() recursively, causing the same zval/object to be
  destroyed again and producing invalid reads in the Zend object store.
-
- Move the current handler out of the global slot and install the previous handler
- before calling zval_ptr_dtor(). A reentrant restore then observes the proper
- remaining stack state. Add a regression test for a handler destructor that
- restores the handler again.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/Zend/zend_builtin_functions.c
 +++ b/Zend/zend_builtin_functions.c

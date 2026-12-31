@@ -1,18 +1,19 @@
 Description: Fix remaining Wave-3 core/SAPI/http/var/proc_open defects
  - sapi/apache2handler/php_apache.h: include ctx->bailout in
-   php_apache_request_interrupted().
+ php_apache_request_interrupted().
  - main/SAPI.c: free content_type when no default_post_reader is set; cast
-   header_line chars to unsigned char before isspace().
+ header_line chars to unsigned char before isspace().
  - ext/standard/http_fopen_wrapper.c: honor HTTP_WRAPPER_KEEP_METHOD for
-   307/308 redirects; allocate Authorization: Basic header with spprintf()
-   so long credentials are never truncated; handle 1-char relative Location.
+ 307/308 redirects; allocate Authorization: Basic header with spprintf()
+ so long credentials are never truncated; handle 1-char relative Location.
  - ext/standard/proc_open.c: close parentend and zero proc->pipes[i] when
-   php_stream_fopen_from_fd() fails; close opened descriptors in exit_fail.
+ php_stream_fopen_from_fd() fails; close opened descriptors in exit_fail.
  - ext/standard/{php_var.h,var_unserializer.c,var.c}: skip __wakeup() on
-   failed unserialize() via var_destroy_ex() while keeping var_destroy() ABI.
+ failed unserialize() via var_destroy_ex() while keeping var_destroy() ABI.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/sapi/apache2handler/php_apache.h
 +++ b/sapi/apache2handler/php_apache.h

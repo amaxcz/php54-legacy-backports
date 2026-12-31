@@ -6,6 +6,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/curl/interface.c
 +++ b/ext/curl/interface.c
 @@ -1311,6 +1311,9 @@

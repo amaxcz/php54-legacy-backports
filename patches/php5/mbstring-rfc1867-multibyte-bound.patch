@@ -1,5 +1,8 @@
 Description: Bound multibyte scans in RFC1867 header parsing.
-Origin: PHP 5.4 local safety backport after source audit
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/mbstring/mbstring.c b/ext/mbstring/mbstring.c
 index 919d1f5a..515c1229 100644

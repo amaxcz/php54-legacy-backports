@@ -1,0 +1,129 @@
+Description: Bound XBM metadata line processing in getimagesize()
+ The XBM fallback previously requested an automatically growing stream line and
+ duplicated that complete line before parsing its identifier. A newline-free
+ input therefore held two copies of attacker-controlled data at once. Read into
+ fixed stack buffers instead, parse only complete lines that fit, and consume
+ the remainder of an overlong line in bounded chunks. Preserve the existing
+ integer conversion and result behavior for ordinary short XBM headers. This
+ makes parser memory independent of line length and removes the second heap
+ copy. A line that fills the fixed data buffer without an EOL marker is ignored;
+ standard short width and height lines remain unchanged.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -1013,11 +1013,15 @@
+  */
+ static int php_get_xbm(php_stream *stream, struct gfxinfo **result TSRMLS_DC)
+ {
+-    char *fline;
+-    char *iname;
+-    char *type;
+-    int value;
+-    unsigned int width = 0, height = 0;
++	char linebuf[1024];
++	char iname[1024];
++	char *fline;
++	char *type;
++	int value;
++	int skip_line = 0;
++	int line_complete;
++	size_t line_len;
++	unsigned int width = 0, height = 0;
+ 
+ 	if (result) {
+ 		*result = NULL;
+@@ -1025,35 +1029,37 @@
+ 	if (php_stream_rewind(stream)) {
+ 		return 0;
+ 	}
+-	while ((fline=php_stream_gets(stream, NULL, 0)) != NULL) {
+-		iname = estrdup(fline); /* simple way to get necessary buffer of required size */
+-		if (sscanf(fline, "#define %s %d", iname, &value) == 2) {
++	while ((fline = php_stream_get_line(stream, linebuf, sizeof(linebuf), &line_len)) != NULL) {
++		/* Use the byte count; strlen() would stop early on binary input. */
++		line_complete = line_len > 0 &&
++			(line_len < sizeof(linebuf) - 1 || fline[line_len - 1] == '\n' || fline[line_len - 1] == '\r');
++		if (skip_line) {
++			if (line_complete) {
++				skip_line = 0;
++			}
++			continue;
++		}
++		if (!line_complete) {
++			/* Ignore this overlong line and consume its remainder in bounded chunks. */
++			skip_line = 1;
++			continue;
++		}
++		if (sscanf(fline, "#define %1023s %d", iname, &value) == 2) {
+ 			if (!(type = strrchr(iname, '_'))) {
+ 				type = iname;
+ 			} else {
+ 				type++;
+ 			}
+-	
+ 			if (!strcmp("width", type)) {
+ 				width = (unsigned int) value;
+-				if (height) {
+-					efree(iname);
+-					break;
+-				}
+ 			}
+ 			if (!strcmp("height", type)) {
+ 				height = (unsigned int) value;
+-				if (width) {
+-					efree(iname);
+-					break;
+-				}
+ 			}
+ 		}
+-		efree(fline);
+-		efree(iname);
+-	}
+-	if (fline) {
+-		efree(fline);
++		if (width && height) {
++			break;
++		}
+ 	}
+ 
+ 	if (width && height) {
+
+--- /dev/null
++++ b/ext/standard/tests/image/getimagesize-xbm-bounded-line.phpt
+@@ -0,0 +1,33 @@
++--TEST--
++getimagesize rejects an unknown newline-free input without unbounded XBM line allocation
++--INI--
++memory_limit=12M
++--FILE--
++<?php
++$path = tempnam(sys_get_temp_dir(), 'php-xbm-line-');
++register_shutdown_function(function () use (&$path) {
++    if ($path && file_exists($path)) {
++        unlink($path);
++    }
++});
++$fp = fopen($path, 'wb');
++$chunk = str_repeat('A', 8192);
++for ($i = 0; $i < 1024; $i++) {
++    fwrite($fp, $chunk);
++}
++fclose($fp);
++var_dump(getimagesize($path));
++/* A binary NUL must not make a chunk of an overlong line look complete. */
++$fp = fopen($path, 'wb');
++fwrite($fp, "#define hidden_width 1\0" . str_repeat('A', 2048) . "#define hidden_height 1\n");
++fwrite($fp, "#define sample_height 1\n");
++fclose($fp);
++var_dump(getimagesize($path));
++file_put_contents($path, "#define sample_width 1\n#define sample_height 1\nstatic unsigned char sample_bits[] = { 0x00 };\n");
++$info = getimagesize($path);
++echo 'valid-xbm=', $info[0], 'x', $info[1], "\n";
++?>
++--EXPECT--
++bool(false)
++bool(false)
++valid-xbm=1x1

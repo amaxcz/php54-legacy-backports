@@ -1,0 +1,50 @@
+Description: Avoid signed overflow for the minimum BMP height
+ The DIB header stores height as a signed 32-bit value. Calling abs() with
+ INT32_MIN overflows its int result, even though the image-info field is
+ unsigned and can represent the magnitude. Convert negative heights with
+ unsigned subtraction so every 32-bit pattern has defined behavior and the
+ reported magnitude remains unchanged.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -128,3 +128,6 @@
+ 		result->height   =  (((unsigned int)dim[11]) << 24) + (((unsigned int)dim[10]) << 16) + (((unsigned int)dim[ 9]) << 8) + ((unsigned int) dim[ 8]);
+-		result->height   =  abs((int32_t)result->height);
++		/* DIB height is signed; unsigned subtraction handles INT32_MIN. */
++		if (result->height & 0x80000000U) {
++			result->height = 0U - result->height;
++		}
+ 		result->bits     =  (((unsigned int)dim[15]) <<  8) +  ((unsigned int)dim[14]);
+
+--- /dev/null
++++ b/ext/standard/tests/image/getimagesize-bmp-intmin-height.phpt
+@@ -0,0 +1,27 @@
++--TEST--
++getimagesize preserves BMP height magnitude for INT32_MIN without signed overflow
++--FILE--
++<?php
++function a70b_get_info($heightBytes) {
++    $header = '424d360000000000000036000000';
++    $dib = '2800000001000000' . $heightBytes .
++        '01001800000000000000000000000000000000000000000000000000';
++    $bytes = hex2bin($header . $dib);
++    $uri = 'data://application/octet-stream;base64,' . base64_encode($bytes);
++    return getimagesize($uri);
++}
++
++foreach (array('02000000', 'feffffff', '00000080') as $heightBytes) {
++    $info = a70b_get_info($heightBytes);
++    if (!is_array($info)) {
++        echo "invalid\n";
++        continue;
++    }
++    printf("height_bytes=%s dimensions=%dx%d formatted=%s\n",
++        $heightBytes, $info[0], $info[1], $info[3]);
++}
++?>
++--EXPECT--
++height_bytes=02000000 dimensions=1x2 formatted=width="1" height="2"
++height_bytes=feffffff dimensions=1x2 formatted=width="1" height="2"
++height_bytes=00000080 dimensions=1x2147483648 formatted=width="1" height="2147483648"

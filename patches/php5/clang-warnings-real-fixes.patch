@@ -1,23 +1,23 @@
 Description: Fix real compiler warnings and type bugs flagged by Clang 18
  - Zend/zend_operators.h: explicitly cast LONG_MAX to double in comparison.
  - ext/curl/interface.c: store curl_formadd() result in CURLFORMcode instead
-   of CURLcode and compare against CURL_FORMADD_OK.
+ of CURLcode and compare against CURL_FORMADD_OK.
  - ext/date/lib/interval.c: use fabs() instead of int abs() on double.
  - ext/date/php_date.c: use %02lld with llabs() for timelib_sll utc_offset.
  - ext/gd/libgd/gd.c, ext/gmp/gmp.c, ext/soap/php_encoding.c,
-   ext/standard/array.c: use labs() on long values (and %02ld in soap;
-   fixes 64-bit truncation in array_pad()).
+ ext/standard/array.c: use labs() on long values (and %02ld in soap;
+ fixes 64-bit truncation in array_pad()).
  - ext/mbstring/mbstring.c: make 1-bit suppressed_hdrs bitfields unsigned so
-   assigning 1 does not store -1.
+ assigning 1 does not store -1.
  - ext/mysqlnd/mysqlnd.c: test error_info->error[0] instead of array address.
  - main/php_streams.h: parenthesize php_stream_supports_lock() macro body.
  - ext/fileinfo/libmagic/print.c: return early if vasprintf() fails instead
-   of passing uninitialized expanded_format to php_error_docref() and free().
+ of passing uninitialized expanded_format to php_error_docref() and free().
  - ext/standard/image.c: use &".ext"[!inc_dot] instead of ".ext" + !inc_dot.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/Zend/zend_operators.h
 +++ b/Zend/zend_operators.h

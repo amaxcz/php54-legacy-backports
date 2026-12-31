@@ -1,10 +1,11 @@
 Description: Bound stream I/O lengths passed to OpenSSL
  SSL_read() and SSL_write() accept an int length while PHP stream operations
- receive size_t.  Clamp oversized stream requests to INT_MAX before calling
+ receive size_t. Clamp oversized stream requests to INT_MAX before calling
  OpenSSL so the conversion cannot wrap to a negative or unrelated length.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/openssl/xp_ssl.c
 +++ b/ext/openssl/xp_ssl.c

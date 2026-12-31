@@ -1,9 +1,9 @@
 Description: Fix confirmed bugs from gcc -fanalyzer and -Wint-in-bool-context: move NULL check before DBG_INF_FMT dereference in mysqlnd_driver.c, add missing p > buf guard before *(p-1) in php_strip_tags_ex(), replace broken write(fd=-1, ...) with php_stream_write() in libmagic apprentice_compile(), and compare __check != MYSQLI_STATUS_UNKNOWN in MYSQLI_FETCH_RESOURCE macros.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/fileinfo/libmagic/apprentice.c b/ext/fileinfo/libmagic/apprentice.c
 index b137405..de8ca09 100644
 --- a/ext/fileinfo/libmagic/apprentice.c

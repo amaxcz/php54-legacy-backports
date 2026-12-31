@@ -1,14 +1,9 @@
 Description: Fix broken/Windows-only/missing-fixture PHPT tests for clean Linux Wheezy test runs.
-- ext/com_dotnet/tests/bug66431_1.phpt: fix syntax error in --SKIPIF-- and skip on non-Windows.
-- ext/exif/tests/bug72094.phpt: skip when binary .jpg fixtures are absent.
-- ext/exif/tests/bug78222.phpt: skip when binary .jpg fixture is absent.
-- ext/phar/tests/bug77143.phpt: skip when binary .phar fixture is absent (phar.c SAFE_PHAR_GET_32 fix is already applied).
-- ext/soap/tests/server009.phpt: use isolated test runner session.save_path instead of nonexistent temp_session_store.
-- ext/soap/tests/soap_qname_crash.phpt: replace PHP 8 --EXTENSIONS-- with PHP 5.4 --SKIPIF-- check to avoid duplicate soap.so load warning.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/com_dotnet/tests/bug66431_1.phpt b/ext/com_dotnet/tests/bug66431_1.phpt
 --- a/ext/com_dotnet/tests/bug66431_1.phpt
 +++ b/ext/com_dotnet/tests/bug66431_1.phpt

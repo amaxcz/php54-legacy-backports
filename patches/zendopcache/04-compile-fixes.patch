@@ -1,8 +1,9 @@
-Description: Compile and symbol fixes for Zend OPcache 7.0.5 audit patches on Debian 7 Wheezy.
+Description: Fix Zend OPcache 7.0.5 build and symbol issues on Debian 7.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 diff --git a/Optimizer/block_pass.c b/Optimizer/block_pass.c
 --- a/Optimizer/block_pass.c	2026-12-25 04:00:56
 +++ b/Optimizer/block_pass.c	2026-12-25 04:00:57

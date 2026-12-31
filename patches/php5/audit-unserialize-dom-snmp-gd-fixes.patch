@@ -1,17 +1,18 @@
 Description: Fix OOB reads/writes in unserialize, DOM XPath, SNMP, and GD
  - ext/standard/var_unserializer.c: check bounds before reading hex digits in
-   unserialize_str() and before parse_iv2() / pointer advance in object_custom().
+ unserialize_str() and before parse_iv2() / pointer advance in object_custom().
  - ext/dom/xpath.c: return early when nargs < 1 so fci.param_count cannot
-   underflow to UINT_MAX.
+ underflow to UINT_MAX.
  - ext/snmp/snmp.c: bound suffix OID formatting to sizeof(buf2) and guard
-   trailing '.' removal against empty suffix underflow.
+ trailing '.' removal against empty suffix underflow.
  - ext/gd/libgd/gd.c: check x/y bounds before _gdImageFillTiled() and reject
-   negative y in gdImageFillToBorder().
+ negative y in gdImageFillToBorder().
  - ext/gd/gd.c: fix off-by-one (> -> >=) and copy-paste _fg/_bg bug in
-   imagepstext().
+ imagepstext().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/standard/var_unserializer.c
 +++ b/ext/standard/var_unserializer.c

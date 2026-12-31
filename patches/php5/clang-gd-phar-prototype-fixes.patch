@@ -6,8 +6,8 @@ Description: Cast unprototyped GD function pointers and fix phar metadata buffer
  does not discard const and eliminate the -Wpointer-sign warning on estrndup().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/gd/gd.c
 +++ b/ext/gd/gd.c

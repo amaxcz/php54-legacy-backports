@@ -1,16 +1,16 @@
 Description: Fix xmlHashScanner const signature, zlib_filter Bytef*, and calendar encoding
  - ext/dom/dom_iterators.c: use const xmlChar *name in itemHashScanner() for
-   libxml2 >= 2.9.8 (fixes Clang 18 -Wincompatible-function-pointer-types
-   compile error while staying compatible with Wheezy libxml2 2.8).
+ libxml2 >= 2.9.8 (fixes Clang 18 -Wincompatible-function-pointer-types
+ compile error while staying compatible with Wheezy libxml2 2.8).
  - ext/zlib/zlib_filter.c: type inbuf/outbuf as Bytef * and cast to char * at
-   the 4 estrndup() calls (fixes all 9 -Wpointer-sign warnings).
+ the 4 estrndup() calls (fixes all 9 -Wpointer-sign warnings).
  - ext/calendar/calendar.c, ext/calendar/jewish.c: escape raw ISO-8859-8 bytes
-   as \xNN so the C source is pure ASCII with identical runtime bytes (fixes all
-   15 -Winvalid-source-encoding warnings).
+ as \xNN so the C source is pure ASCII with identical runtime bytes (fixes all
+ 15 -Winvalid-source-encoding warnings).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/dom/dom_iterators.c
 +++ b/ext/dom/dom_iterators.c

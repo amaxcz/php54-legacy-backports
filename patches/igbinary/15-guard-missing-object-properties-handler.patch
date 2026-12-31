@@ -7,6 +7,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/src/php5/igbinary.c
 +++ b/src/php5/igbinary.c
 @@ -1013,7 +1013,8 @@

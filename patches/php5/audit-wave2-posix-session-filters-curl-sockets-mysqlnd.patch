@@ -1,23 +1,24 @@
 Description: Fix Wave-2 bugs across posix, session, zlib/bz2 filters, curl, sockets, mysqlnd, xp_ssl, and ftp_fopen_wrapper
  - ext/posix/posix.c: record return code of ttyname_r/getgrnam_r/getpwnam_r
-   instead of stale errno.
+ instead of stale errno.
  - ext/session/session.c: free name and current on unserialize failure in
-   PS_SERIALIZER_DECODE_FUNC(php_binary).
+ PS_SERIALIZER_DECODE_FUNC(php_binary).
  - ext/zlib/zlib_filter.c, ext/bz2/bz2_filter.c: reset strm.next_in and
-   avail_in on compress/deflate error paths.
+ avail_in on compress/deflate error paths.
  - ext/curl/interface.c: use zval_ptr_dtor() instead of Z_DELREF_P() when
-   replacing CURLOPT_FILE/CURLOPT_WRITEHEADER/CURLOPT_INFILE streams.
+ replacing CURLOPT_FILE/CURLOPT_WRITEHEADER/CURLOPT_INFILE streams.
  - ext/sockets/sockets.c: allocate tmpbuf after ZEND_FETCH_RESOURCE() in
-   socket_read().
+ socket_read().
  - ext/mysqlnd/mysqlnd_auth.c: check get_auth_packet() for NULL.
  - ext/openssl/xp_ssl.c: free sslsock->sni and close stream when SSLv2 is
-   disabled.
+ disabled.
  - ext/standard/ftp_fopen_wrapper.c: initialize buffer[0] and cast to
-   unsigned char in get_ftp_result(); check paths with PHP_FTP_CNTRL_CHK
-   before DELE/NLST/RNFR/RNTO.
+ unsigned char in get_ftp_result(); check paths with PHP_FTP_CNTRL_CHK
+ before DELE/NLST/RNFR/RNTO.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/posix/posix.c
 +++ b/ext/posix/posix.c

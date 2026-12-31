@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/sapi/fpm/fpm/events/epoll.c
 +++ b/sapi/fpm/fpm/events/epoll.c
 @@ -47,6 +47,7 @@

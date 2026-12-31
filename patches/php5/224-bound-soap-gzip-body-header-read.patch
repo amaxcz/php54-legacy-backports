@@ -3,15 +3,10 @@ Description: Reject truncated gzip responses before skipping their header
  the remaining length to ZVAL_STRINGL(). A response shorter than the gzip
  header makes that length negative, which can turn into an invalid allocation
  and out-of-bounds read.
-
- Reject a short body before constructing the inflate argument and release the
- HTTP buffers on this error path, matching the existing decompression failure
- cleanup. Add an HTTP integration regression test with a nine-byte gzip
- response so the short-header guard is exercised through the SOAP client
- transport.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-29
+Last-Update: 2026-12-30
+
 
 --- a/ext/soap/php_http.c
 +++ b/ext/soap/php_http.c

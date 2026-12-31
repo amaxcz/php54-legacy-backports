@@ -1,5 +1,8 @@
 Description: Reject invalid iconv MIME line lengths before unsigned conversion.
-Origin: PHP 8.4.29/8.5.14/8.6.1 fix, adapted to PHP 5.4 warning/false behavior
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/iconv/iconv.c b/ext/iconv/iconv.c
 index 1387fca6..2a19dfd8 100644

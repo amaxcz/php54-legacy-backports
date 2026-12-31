@@ -1,5 +1,8 @@
 Description: Remove registered multipart uploads on request-startup bailout and track them before parser callbacks.
-Origin: upstream b4717a41ee, adapted to PHP 5.4 upload registration
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/main/main.c b/main/main.c
 index 45843edc..08e3e447 100644

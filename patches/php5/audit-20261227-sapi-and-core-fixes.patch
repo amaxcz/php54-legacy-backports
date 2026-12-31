@@ -1,21 +1,22 @@
-Description: Fix 5 confirmed SAPI/core audit defects + H2 input_filter guards in PHP 5.4.45
- - P1-8: Fix FCGI_HASH_FUNC threshold from 3 to 4 (and unsigned char cast) so
-   3-byte FastCGI variable names do not read past key end.
- - P2-1: Skip interrupted subrequest includes cleanly, add deferred output
-   filter only once, and fall back to default handler when deferred returns
-   DECLINED in sapi/apache2handler/sapi_apache2.c.
- - P2-2: Require _SERVER IS_ARRAY and HTTP_USER_AGENT IS_STRING in
-   get_browser() (ext/standard/browscap.c).
- - P2-3: Fix content_type_len-1 OOB read, check realloc overflow/NULL and
-   NUL-terminate post_data, and free post_data in request_dtor in
-   sapi/apache2filter/sapi_apache2.c.
- - P2-5: Fix select() >= 0 precedence bug in FPM fastcgi.c, NUL-init php_self
-   and check malloc NULL in sapi/fpm/fpm/fpm_main.c.
+Description: Fix SAPI, core, and input-filter defects in PHP 5.4.45.
+ - Fix FCGI_HASH_FUNC threshold from 3 to 4 (and unsigned char cast) so
+ 3-byte FastCGI variable names do not read past key end.
+ - Skip interrupted subrequest includes cleanly, add deferred output
+ filter only once, and fall back to default handler when deferred returns
+ DECLINED in sapi/apache2handler/sapi_apache2.c.
+ - Require _SERVER IS_ARRAY and HTTP_USER_AGENT IS_STRING in
+ get_browser() (ext/standard/browscap.c).
+ - Fix content_type_len-1 OOB read, check realloc overflow/NULL and
+ NUL-terminate post_data, and free post_data in request_dtor in
+ sapi/apache2filter/sapi_apache2.c.
+ - Fix select() >= 0 precedence bug in FPM fastcgi.c, NUL-init php_self
+ and check malloc NULL in sapi/fpm/fpm/fpm_main.c.
  - H2: Pass local char* copies instead of &ctx->r->uri and request->env slot
-   directly into sapi_module.input_filter() in apache2handler and FPM.
+ directly into sapi_module.input_filter() in apache2handler and FPM.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/sapi/cgi/fastcgi.h
 +++ b/sapi/cgi/fastcgi.h

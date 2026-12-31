@@ -1,4 +1,4 @@
-Description: Complete remaining 13 OPcache deep-audit fixes (20261225-1854 reports)
+Description: Complete remaining 13 OPcache deep-hardening fixes (the following defects)
  Guard QM_ASSIGN(const) and PRINT(X) op1 replacements with
  zend_optimizer_op1_needs_string_const(); protect the actual first accessible
  block in del_source(); restrict constant ZEND_BW_NOT folding in block_pass.c
@@ -6,7 +6,7 @@ Description: Complete remaining 13 OPcache deep-audit fixes (20261225-1854 repor
  kill_all_lockers() to avoid stalling on zombies; skip initial key lookup when
  revalidate_path is enabled and verify full_path match in
  cache_script_in_shared_memory(); guard reattach interned-strings rewrite and
- call zend_shared_alloc_save_state() only on ALLOC_SUCCESS; fix same_t[]
+ call zend_shared_alloc_save_state() only on ALLOC_SUCCESS; fix same_t
  collision and follow_to checks for JMPZ_EX/JMPNZ_EX; require last_op/IS_CONST
  on BOOL_NOT/BOOL/QM_ASSIGN/RETURN/EXIT folding; forbid IS_DOUBLE->IS_STRING
  folding in CONCAT/ASSIGN_CONCAT across pass1_5, pass2, and block_pass; order
@@ -18,10 +18,9 @@ Description: Complete remaining 13 OPcache deep-audit fixes (20261225-1854 repor
  overflow-check accel_make_persistent_key_ex() length arithmetic.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
 
-diff -ruN a/Optimizer/block_pass.c b/Optimizer/block_pass.c
+
 --- a/Optimizer/block_pass.c	2026-12-25 18:59:17
 +++ b/Optimizer/block_pass.c	2026-12-25 19:04:34
 @@ -356,18 +356,24 @@

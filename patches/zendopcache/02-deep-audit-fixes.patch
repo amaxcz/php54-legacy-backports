@@ -1,8 +1,9 @@
-Description: Deep audit fixes (part 1) for Zend OPcache 7.0.5 (SHM locking, optimizer, blacklist).
+Description: deep hardening fixes (part 1) for Zend OPcache 7.0.5 (SHM locking, optimizer, blacklist).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 --- a/ZendAccelerator.c
 +++ b/ZendAccelerator.c
 @@ -187,7 +187,7 @@

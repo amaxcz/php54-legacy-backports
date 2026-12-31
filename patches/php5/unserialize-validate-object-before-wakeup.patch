@@ -1,5 +1,8 @@
 Description: Validate object termination before queuing __wakeup.
-Origin: adapted from upstream 2b99297b76 for Zend Engine 2
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/standard/var_unserializer.c b/ext/standard/var_unserializer.c
 index 0fba6130..d3c9a6f7 100644

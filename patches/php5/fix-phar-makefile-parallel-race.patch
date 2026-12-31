@@ -9,15 +9,16 @@ Description: Fix parallel make (-j) race when generating phar.php / phar.phar
  schedules `Generating phar.phar` before modules/phar.la finishes linking,
  the phar extension is not loaded and the build fails intermittently with:
  .
-   ext/phar/phar.php requires PHP extension Phar.
-   make[1]: *** [ext/phar/phar.phar] Error 1
+ ext/phar/phar.php requires PHP extension Phar.
+ make[1]: *** [ext/phar/phar.phar] Error 1
  .
  Adding $(PHP_MODULES) to the prerequisites of both $(builddir)/phar.php and
  $(builddir)/phar.phar enforces the real build ordering so -j4 stays both fast
  and deterministic (without having to serialize the whole build with -j1).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/ext/phar/Makefile.frag
 +++ b/ext/phar/Makefile.frag

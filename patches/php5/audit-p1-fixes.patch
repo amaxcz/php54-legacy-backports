@@ -1,8 +1,9 @@
-Description: P1 memory-safety and validation fixes from PHP 5.4 internal audit.
+Description: Fix PHP 5.4 memory-safety and input-validation defects.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-23
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/curl/interface.c b/ext/curl/interface.c
 index 7f8f2767..4a7eb460 100644
 --- a/ext/curl/interface.c

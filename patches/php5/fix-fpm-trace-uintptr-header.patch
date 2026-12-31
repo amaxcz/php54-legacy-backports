@@ -7,6 +7,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 diff --git a/sapi/fpm/fpm/fpm_trace.c b/sapi/fpm/fpm/fpm_trace.c
 --- a/sapi/fpm/fpm/fpm_trace.c
 +++ b/sapi/fpm/fpm/fpm_trace.c

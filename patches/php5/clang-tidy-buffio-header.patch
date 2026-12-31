@@ -4,8 +4,8 @@ Description: Prefer tidybuffio.h when available to avoid buffio.h #warning
  to buffio.h on older toolchains such as Debian 7 Wheezy (GCC 4.7.2).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/tidy/tidy.c
 +++ b/ext/tidy/tidy.c

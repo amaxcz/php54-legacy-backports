@@ -1,0 +1,56 @@
+Description: Reject JPEG SOF segments missing required fields
+ Validate the SOF segment length before consuming its fixed fields, then read
+ all six required bytes in one checked operation. A short stream read must not
+ become zero dimensions or EOF values stored in unsigned metadata fields.
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -498,11 +498,22 @@
+ 					/* handle SOFn block */
+ 					result = (struct gfxinfo *) ecalloc(1, sizeof(struct gfxinfo));
+ 					length = php_read2(stream TSRMLS_CC);
+-					result->bits     = php_stream_getc(stream);
+-					result->height   = php_read2(stream TSRMLS_CC);
+-					result->width    = php_read2(stream TSRMLS_CC);
+-					result->channels = php_stream_getc(stream);
+-					if (!info || length < 8) { /* if we don't want an extanded info -> return */
++					if (length < 8) {
++						efree(result);
++						return NULL;
++					}
++					{
++						unsigned char sof_fields[6];
++						if (php_stream_read(stream, (char *) sof_fields, sizeof(sof_fields)) != sizeof(sof_fields)) {
++							efree(result);
++							return NULL;
++						}
++						result->bits     = sof_fields[0];
++						result->height   = ((unsigned int) sof_fields[1] << 8) | sof_fields[2];
++						result->width    = ((unsigned int) sof_fields[3] << 8) | sof_fields[4];
++						result->channels = sof_fields[5];
++					}
++					if (!info) { /* if we don't want extended info -> return */
+ 						return result;
+ 					}
+ 					if (php_stream_seek(stream, length - 8, SEEK_CUR)) { /* file error after info */
+
+--- /dev/null
++++ b/ext/standard/tests/image/getimagesize-jpeg-sof-fields.phpt
+@@ -0,0 +1,15 @@
++--TEST--
++getimagesizefromstring rejects an incomplete JPEG SOF and accepts complete fields
++--FILE--
++<?php
++$truncated = "\xff\xd8\xff\xc0" . pack('n', 8) . "\x08\x00\x01";
++$complete = "\xff\xd8\xff\xc0" . pack('n', 8) . "\x08\x00\x01\x00\x01\x01";
++var_dump(@getimagesizefromstring($truncated));
++$info = @getimagesizefromstring($complete);
++var_dump(is_array($info), $info ? $info[0] : false, $info ? $info[1] : false);
++?>
++--EXPECT--
++bool(false)
++bool(true)
++int(1)
++int(1)

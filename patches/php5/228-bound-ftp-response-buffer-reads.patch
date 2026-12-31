@@ -3,13 +3,10 @@ Description: Bound FTP PASV and MDTM response parsing
  response position, even when fewer bytes remain in its 512-byte stack buffer.
  The MDTM parser can advance p exactly to the end of that buffer and then pass
  the one-past-end pointer to sscanf().
-
- Copy the already terminated PASV host with strlcpy(), and reject an MDTM parse
- pointer at or beyond the response buffer end. The checks prevent stack reads
- while preserving valid response handling.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/standard/ftp_fopen_wrapper.c
 +++ b/ext/standard/ftp_fopen_wrapper.c

@@ -3,13 +3,10 @@ Description: Bound indirect magic reads and size JSON parser pointer stack
  which mget() dereferenced the resulting buffer address without checking that
  the complete typed read fit in the input. The JSON parser also allocated its
  zval-pointer stack using sizeof(zval), wasting memory at non-default depth.
-
- Compute the indirect address with checked signed-offset arithmetic and bound
- the exact read width before dereferencing it. Allocate the JSON stack by its
- element type, zval pointer. Comments document both invariants.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/fileinfo/libmagic/softmagic.c
 +++ b/ext/fileinfo/libmagic/softmagic.c

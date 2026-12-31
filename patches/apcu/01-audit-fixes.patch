@@ -1,8 +1,9 @@
-Description: Security and correctness audit fixes for APCu 4.0.11 on PHP 5.4.
+Description: Security and correctness hardening fixes for APCu 4.0.11 on PHP 5.4.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-24
+Last-Update: 2026-12-30
+
+
 --- a/apc.h
 +++ b/apc.h
 @@ -51,6 +51,9 @@

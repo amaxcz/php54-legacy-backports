@@ -4,8 +4,9 @@ Description: Use the PHP 5.4 default exception accessor in pgsql
  used elsewhere in ext/pgsql instead.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-17
+Last-Update: 2026-12-30
+
+
 --- a/ext/pgsql/pgsql.c
 +++ b/ext/pgsql/pgsql.c
 @@ -4165,7 +4165,7 @@ PHP_FUNCTION(pg_escape_string)

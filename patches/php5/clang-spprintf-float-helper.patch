@@ -4,8 +4,8 @@ Description: Silence Clang -Wformat warnings on PHP's custom %.*H spprintf calls
  or weakening PHP_ATTRIBUTE_FORMAT(printf, 3, 4) on spprintf().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/pdo/pdo_stmt.c
 +++ b/ext/pdo/pdo_stmt.c

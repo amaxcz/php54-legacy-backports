@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/gd/libgd/xbm.c
 +++ b/ext/gd/libgd/xbm.c
 @@ -135,7 +135,12 @@

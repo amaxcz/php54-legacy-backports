@@ -1,8 +1,9 @@
-Description: P2 correctness and hardening fixes from PHP 5.4 internal audit.
+Description: Fix PHP 5.4 correctness and defensive-check defects.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-23
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/bz2/bz2.c b/ext/bz2/bz2.c
 index 538f4bb6..170a04e5 100644
 --- a/ext/bz2/bz2.c

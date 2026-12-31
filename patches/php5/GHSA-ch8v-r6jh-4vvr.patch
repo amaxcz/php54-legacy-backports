@@ -1,3 +1,9 @@
+Description: Validate PHP filter input before applying validation rules
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/filter/sanitizing_filters.c b/ext/filter/sanitizing_filters.c
 index 7d1e748..082cb93 100644
 --- a/ext/filter/sanitizing_filters.c

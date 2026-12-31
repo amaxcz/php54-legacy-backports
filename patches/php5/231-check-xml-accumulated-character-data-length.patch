@@ -4,13 +4,10 @@ Description: Check accumulated XML character data length
  reallocating and also formed newlen + 1 in int arithmetic. A long document
  could overflow the stored length and make the following copy exceed the
  allocation.
-
- Check the incoming length against the remaining int range before addition,
- allocate the terminator using size_t arithmetic, and copy the exact payload
- bytes. Apply the same guard to both adjacent merge paths.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/xml/xml.c
 +++ b/ext/xml/xml.c

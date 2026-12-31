@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
 
+
 --- a/main/streams/userspace.c
 +++ b/main/streams/userspace.c
 @@ -393,12 +393,18 @@

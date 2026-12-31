@@ -1,14 +1,14 @@
-Description: Deep audit fixes (part 14) for zendopcache 7.0.5
+Description: deep hardening fixes (part 14) for zendopcache 7.0.5
  - zend_accelerator_util_funcs.c: add TSRMLS_DC to is_not_internal_function()
-   so its signature matches apply_func_t passed to zend_hash_apply() under ZTS.
+ so its signature matches apply_func_t passed to zend_hash_apply() under ZTS.
  - Optimizer/zend_optimizer.c: use while instead of if in
-   zend_optimizer_add_literal() when growing CG(context).literals_size so
-   op_array->literals can never remain under-allocated.
+ zend_optimizer_add_literal() when growing CG(context).literals_size so
+ op_array->literals can never remain under-allocated.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 --- a/Optimizer/zend_optimizer.c	2026-12-26 12:27:15
 +++ b/Optimizer/zend_optimizer.c	2026-12-26 12:27:17
 @@ -63,7 +63,7 @@

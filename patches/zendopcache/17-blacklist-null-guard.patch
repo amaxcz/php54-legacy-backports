@@ -1,9 +1,9 @@
 Description: Guard NULL blacklist->entries before pointer arithmetic and free() in zend_accel_blacklist_shutdown() (eliminates 130x UBSan and 79 opcache-only PHPT failures).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/zend_accelerator_blacklist.c b/zend_accelerator_blacklist.c
 index 6a2f190..7365159 100644
 --- a/zend_accelerator_blacklist.c

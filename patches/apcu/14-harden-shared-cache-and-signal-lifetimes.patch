@@ -6,6 +6,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 diff --git a/php_apc.c b/php_apc.c
 --- a/php_apc.c
 +++ b/php_apc.c

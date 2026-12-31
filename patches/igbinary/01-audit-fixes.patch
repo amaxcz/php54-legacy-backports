@@ -1,8 +1,9 @@
-Description: Security and correctness audit fixes for igbinary 2.0.8 on PHP 5.4.
+Description: Security and correctness hardening fixes for igbinary 2.0.8 on PHP 5.4.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-24
+Last-Update: 2026-12-30
+
+
 --- a/src/php5/igbinary.c
 +++ b/src/php5/igbinary.c
 @@ -1726,17 +1726,17 @@

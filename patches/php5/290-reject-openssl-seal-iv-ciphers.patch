@@ -9,6 +9,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/openssl/openssl.c
 +++ b/ext/openssl/openssl.c
 @@ -4308,6 +4308,13 @@

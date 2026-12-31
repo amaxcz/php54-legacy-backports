@@ -11,6 +11,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-28
 
+
 --- a/ext/standard/php_crypt_r.c
 +++ b/ext/standard/php_crypt_r.c
 @@ -80,9 +80,9 @@

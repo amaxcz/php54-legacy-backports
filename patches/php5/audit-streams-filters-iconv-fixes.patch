@@ -1,16 +1,17 @@
 Description: Fix UAF/type confusion in user_filters, filters.c uninit/decode/overflow, and iconv OOB
  - ext/standard/user_filters.c: retain filter object across
-   call_user_function_ex() and convert $consumed to long before Z_LVAL_P().
+ call_user_function_ex() and convert $consumed to long before Z_LVAL_P().
  - ext/standard/filters.c: initialize inst->lbchars_len = 0 when lbchars is
-   NULL in base64/qprint encode ctors; decode lowercase hex digits ('a'..'f')
-   correctly in quoted-printable-decode; guard chunk_size against size_t
-   overflow in php_dechunk().
+ NULL in base64/qprint encode ctors; decode lowercase hex digits ('a'..'f')
+ correctly in quoted-printable-decode; guard chunk_size against size_t
+ overflow in php_dechunk().
  - ext/iconv/iconv.c: allocate bsz + 1 for trailing NUL on E2BIG shift-reset
-   realloc; check str_left >= 2 before lookahead *(p1 + 1) in
-   _php_iconv_mime_decode().
+ realloc; check str_left >= 2 before lookahead *(p1 + 1) in
+ _php_iconv_mime_decode().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/standard/user_filters.c
 +++ b/ext/standard/user_filters.c

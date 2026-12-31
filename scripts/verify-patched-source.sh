@@ -20,7 +20,8 @@ if [[ -n "$conflicts" ]]; then
 fi
 (cd "$tarballs" && sha256sum -c SHA256SUMS)
 
-scratch=$(mktemp -d)
+scratch_root=$(cd "$repo/../tmp" && pwd)
+scratch=$(mktemp -d "$scratch_root/verify-patched-source.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 tar -xzf "$tarballs/php5_5.4.45.orig.tar.gz" -C "$scratch"
 source_dir="$scratch/php-5.4.45"

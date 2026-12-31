@@ -8,8 +8,8 @@ Description: Align apc_bd_alloc_ex() and binary dump header to sizeof(apc_word_t
  padding bytes on 32-bit platforms for deterministic checksums).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/apc_bin.c
 +++ b/apc_bin.c

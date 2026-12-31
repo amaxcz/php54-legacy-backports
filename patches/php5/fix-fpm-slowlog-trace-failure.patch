@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-27
 
+
 --- a/sapi/fpm/fpm/fpm_php_trace.c
 +++ b/sapi/fpm/fpm/fpm_php_trace.c
 @@ -140,6 +140,7 @@

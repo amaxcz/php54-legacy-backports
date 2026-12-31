@@ -1,14 +1,8 @@
-From: rfussenegger <richard.fussenegger@trivago.com>
-Date: Fri, 30 Sep 2016 10:49:08 +0200
-Subject: Fix bug #69899
+Description: Fix bug #69899
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
 
-Origin: https://github.com/php/php-src/commit/bd75f9e61375c7632bb55b0d49b470ecd94e8ec7
-Bug: https://bugs.php.net/bug.php?id=69899
----
- ext/mysqli/tests/bug69899.phpt | 38 ++++++++++++++++++++++++++++++++++++++
- ext/mysqlnd/mysqlnd_ps.c       |  5 +++--
- 2 files changed, 41 insertions(+), 2 deletions(-)
- create mode 100644 ext/mysqli/tests/bug69899.phpt
 
 diff --git a/ext/mysqli/tests/bug69899.phpt b/ext/mysqli/tests/bug69899.phpt
 new file mode 100644

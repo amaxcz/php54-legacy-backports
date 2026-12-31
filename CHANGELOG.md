@@ -4,6 +4,17 @@ This file records notable security, compatibility, build, and test changes in `p
 
 ## Unreleased
 
+### Security
+
+- Hardened bundled GD and image-header parsing against truncated JPEG/JPEG 2000 data, invalid TIFF dimensions, signed SWF coordinates, malformed IFF/WBMP input, out-of-range PNG palette indices, and unchecked FreeType/quantizer allocation failures.
+- Stop ICU grapheme helpers when break-iterator creation or text setup fails, releasing partial state before returning an error.
+
+### Build and regression coverage
+
+- Added focused image metadata and GD PHPT cases for malformed headers, palette indices, WBMP input, and bounded XBM lines. The tests are in the patch series; CI/runtime results are pending.
+- Add an empty-magic-directory regression test for fileinfo's qsort guards.
+
+
 ## 2026-12-29
 
 ### Build and tests

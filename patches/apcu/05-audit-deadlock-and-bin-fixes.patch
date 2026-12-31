@@ -1,18 +1,19 @@
 Description: Fix APCu deadlocks under RLOCK, apc_bin validation, and zval leaks
  - apc_cache.c: wrap apc_cache_info() under APC_RLOCK in zend_try/zend_catch
-   so bailout cannot leave the rwlock held and signals blocked; release cache
-   entry on context creation failure or bailout in apc_cache_fetch(); free
-   newly allocated zval in apc_copy_zval() when my_copy_zval() returns a
-   previously copied recursive reference.
+ so bailout cannot leave the rwlock held and signals blocked; release cache
+ entry on context creation failure or bailout in apc_cache_fetch(); free
+ newly allocated zval in apc_copy_zval() when my_copy_zval() returns a
+ previously copied recursive reference.
  - apc_bin.c: fix signed/unsigned pointer checks in SWIZZLE; zero-allocate
-   ptr_list and bd->entries; update bd->num_entries after skipped entries;
-   wrap apc_bin_dump() body under APC_RLOCK in zend_try/zend_catch; reject
-   unswizzled dumps in apc_bin_load() so checksum/bounds checks are mandatory.
+ ptr_list and bd->entries; update bd->num_entries after skipped entries;
+ wrap apc_bin_dump() body under APC_RLOCK in zend_try/zend_catch; reject
+ unswizzled dumps in apc_bin_load() so checksum/bounds checks are mandatory.
  - apc_iterator.c: check apc_cache_make_context() return value and call
-   apc_cache_destroy_context() instead of apc_pool_destroy().
+ apc_cache_destroy_context() instead of apc_pool_destroy().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/apc_cache.c
 +++ b/apc_cache.c

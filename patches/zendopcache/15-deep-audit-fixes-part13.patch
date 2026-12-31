@@ -1,17 +1,17 @@
 Description: Fix two P0 regressions in zendopcache patch 14
  - ZendAccelerator.c (OP-1): add accel_restart_is_active_ex(already_locked)
-   and call it with already_locked=1 from accel_activate(), preventing
-   recursive zend_shared_alloc_lock() self-deadlock under ZTS and premature
-   unlock under non-ZTS when recovering a stuck restart_in_progress flag.
+ and call it with already_locked=1 from accel_activate(), preventing
+ recursive zend_shared_alloc_lock() self-deadlock under ZTS and premature
+ unlock under non-ZTS when recovering a stuck restart_in_progress flag.
  - ZendAccelerator.c (OP-2): in persistent_compile_file_ex() when
-   load_script == 0 (opcache_compile_file), open file_handle before checking
-   EG(included_files) so had_included is never falsely computed as 0 for an
-   already-included file with opened_path == NULL.
+ load_script == 0 (opcache_compile_file), open file_handle before checking
+ EG(included_files) so had_included is never falsely computed as 0 for an
+ already-included file with opened_path == NULL.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 --- a/ZendAccelerator.c	2026-12-26 11:21:39
 +++ b/ZendAccelerator.c	2026-12-26 11:21:54
 @@ -551,7 +551,7 @@

@@ -1,12 +1,9 @@
-From: Aleksey Maximov <amaxcz@gmail.com>
-Subject: [PATCH] phar: validate fallback signature callback result
-
-Description: In builds where Phar does not use the linked OpenSSL library, signature handling calls the openssl_sign()/openssl_verify() PHP functions through zend_call_function(). PHP 5.4 can return SUCCESS after a callback throws while clearing the result pointer to NULL. Check that pointer before inspecting its type so an exception cannot make the fallback verifier dereference NULL. In the boolean signing-result branch, save the boolean before freeing the result zval; reading it after efree() is a use-after-free.
- .
- Keep the existing integer verification result handling and signature ownership unchanged.
+Description: Guard Phar signature fallback results after throwing callbacks
+ In builds where Phar does not use the linked OpenSSL library, signature handling calls openssl_sign() and openssl_verify() through zend_call_function(). PHP 5.4 can return SUCCESS after a callback throws while clearing the result pointer to NULL. Check the pointer before inspecting its type, and save boolean results before freeing their zval to avoid a NULL dereference and use-after-free.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/phar/util.c
 +++ b/ext/phar/util.c

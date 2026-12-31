@@ -1,31 +1,32 @@
-Description: Deep audit fixes (part 8) for Zend OPcache 7.0.5.
- Addresses verified findings from the 2026-12-25 18:54 audit reports:
- - P0-4 ZendAccelerator.c: add TSRMLS_DC to kill_all_lockers() and pass
-   TSRMLS_CC from accel_is_inactive() (fixes ZTS compile error from patch 09).
- - P0-2 ZendAccelerator.c: hold zend_shared_alloc_lock() and recheck
-   ZCSG(restart_in_progress), F_GETLK, and zts_restart_in_progress before
-   clearing ZCSG(restart_in_progress) = 0 in accel_restart_is_active().
- - P0-1 Optimizer/zend_optimizer.c, Optimizer/block_pass.c: add
-   zend_optimizer_op1_needs_string_const() and guard QM_ASSIGN(C) -> op2
-   folding in block_pass.c with zend_optimizer_op2_needs_string_const().
- - P0-2 Optimizer/block_pass.c: guard del_source() when 'from' still has
-   another outgoing edge to 'to' (duplicate edges deduplicated by ADD_SOURCE).
- - P1-1 shared_alloc_posix.c: use O_RDWR|O_CREAT|O_EXCL with randomized short
-   suffix loop on EEXIST instead of predictable /ZendAccelerator.<pid> O_TRUNC.
- - P1-1 Optimizer/pass1_5.c: skip compile-time ZEND_BW_NOT folding for operands
-   other than IS_LONG/IS_DOUBLE/IS_STRING.
- - P1-4 ZendAccelerator.c: zero-initialize statbuf before setting st_mtime = 1
-   in zend_get_stream_timestamp().
- - P1-5 ZendAccelerator.c: honor revalidate_path for absolute paths and check
-   full_path_len < sizeof(ZCG(key)) in persistent_zend_resolve_path().
- - P2-3 ZendAccelerator.c: free stale file_handle->opened_path before
-   reopening ZEND_HANDLE_FILENAME in compile_and_cache_file().
- - P2-4 ZendAccelerator.c: call zend_shared_alloc_safe_unlock() and unwind
-   shm_unprotected in accel_globals_dtor().
+Description: deep hardening fixes (part 8) for Zend OPcache 7.0.5.
+ Addresses verified findings from the the following defects:
+ - ZendAccelerator.c: add TSRMLS_DC to kill_all_lockers() and pass
+ TSRMLS_CC from accel_is_inactive() (fixes ZTS compile error from patch 09).
+ - ZendAccelerator.c: hold zend_shared_alloc_lock() and recheck
+ ZCSG(restart_in_progress), F_GETLK, and zts_restart_in_progress before
+ clearing ZCSG(restart_in_progress) = 0 in accel_restart_is_active().
+ - Optimizer/zend_optimizer.c, Optimizer/block_pass.c: add
+ zend_optimizer_op1_needs_string_const() and guard QM_ASSIGN(C) -> op2
+ folding in block_pass.c with zend_optimizer_op2_needs_string_const().
+ - Optimizer/block_pass.c: guard del_source() when 'from' still has
+ another outgoing edge to 'to' (duplicate edges deduplicated by ADD_SOURCE).
+ - shared_alloc_posix.c: use O_RDWR|O_CREAT|O_EXCL with randomized short
+ suffix loop on EEXIST instead of predictable /ZendAccelerator.<pid> O_TRUNC.
+ - Optimizer/pass1_5.c: skip compile-time ZEND_BW_NOT folding for operands
+ other than IS_LONG/IS_DOUBLE/IS_STRING.
+ - ZendAccelerator.c: zero-initialize statbuf before setting st_mtime = 1
+ in zend_get_stream_timestamp().
+ - ZendAccelerator.c: honor revalidate_path for absolute paths and check
+ full_path_len < sizeof(ZCG(key)) in persistent_zend_resolve_path().
+ - ZendAccelerator.c: free stale file_handle->opened_path before
+ reopening ZEND_HANDLE_FILENAME in compile_and_cache_file().
+ - ZendAccelerator.c: call zend_shared_alloc_safe_unlock() and unwind
+ shm_unprotected in accel_globals_dtor().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 --- a/Optimizer/block_pass.c	2026-12-25 18:56:04
 +++ b/Optimizer/block_pass.c	2026-12-25 18:57:44
 @@ -361,6 +361,11 @@

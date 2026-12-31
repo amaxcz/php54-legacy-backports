@@ -1,16 +1,17 @@
 Description: Fix Phar tar/zip/openssl signature, persistence, and heap allocator bugs
  - ext/phar/tar.c: assemble all 4 unsigned bytes in little-endian
-   PHAR_GET_32(); reject truncated signatures (size < 8) before size - 8;
-   use pefree(..., myphar->is_persistent) for TAR_LONGNAME filenames.
+ PHAR_GET_32(); reject truncated signatures (size < 8) before size - 8;
+ use pefree(..., myphar->is_persistent) for TAR_LONGNAME filenames.
  - ext/phar/util.c: free OpenSSL EVP_PKEY on both error and success paths.
  - ext/phar/zip.c: prevent uint16_t underflow in phar_zip_process_extra();
-   check mydata->is_persistent instead of uninitialized entry.is_persistent
-   when allocating ZIP comment metadata.
+ check mydata->is_persistent instead of uninitialized entry.is_persistent
+ when allocating ZIP comment metadata.
  - ext/phar/phar_object.c: use free() instead of efree() on malloc()-ed
-   new_state.cwd in phar_extract_file().
+ new_state.cwd in phar_extract_file().
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/phar/tar.c
 +++ b/ext/phar/tar.c

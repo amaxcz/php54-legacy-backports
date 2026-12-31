@@ -1,92 +1,15 @@
-Description: Audit 2026-12-27b (PHP 5.4.45 Zend/reflection/filter) — opcache protect_memory _parameter_string crash, filter.default type confusion, ReflectionMethod::invoke Closure UAF, ReflectionProperty UAF/type confusion, getDefaultValue HashTable leak, inline-asm clobbers, and recursive filter pinning
+Description: Harden PHP 5.4 reflection and input-filter error paths
+ Protect constant arrays in OPcache shared memory before reflection copies,
+ validate values converted by the SAPI input filter, and preserve zval ownership
+ when reflection invokes closures. Also release reflection tables on failures,
+ keep the x86 inline assembly compiler contract explicit, and pin nested filter
+ values before recursive conversion. These changes prevent read-only SHM writes,
+ type confusion, use-after-free, and leaks without changing the public API.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
 
-This patch addresses all confirmed defects in Zend/zend_operators.h,
-ext/reflection/php_reflection.c, and ext/filter/filter.c from audit
-20261227-0310 (including its reasoning notes and core verifications):
 
-1. [P0-6] _parameter_string() SIGSEGV under opcache.protect_memory=1
-   (ext/reflection/php_reflection.c: _parameter_string()).
-   While ReflectionParameter::getDefaultValue() was patched to deep-copy
-   IS_CONSTANT_ARRAY literals out of PROT_READ SHM, _parameter_string() (used by
-   __toString() and Reflection::export()) still called zval_copy_ctor(zv) directly,
-   which invoked zval_add_ref() and wrote refcount__gc straight into read-only SHM.
-   Why this fix: Forward-declaring and reusing the existing
-   reflection_deep_copy_const_array() helper ensures a single consistent SHM-safe
-   deep-copy path across both methods with no code duplication.
-
-2. [P0-7] Type confusion / arbitrary read in php_sapi_filter(PARSE_STRING)
-   (ext/filter/filter.c: php_sapi_filter()).
-   When filter.default is set to a validating/typed filter (e.g. "int" or
-   "validate_email"), php_zval_filter() converts new_var to IS_LONG or IS_BOOL
-   without clearing value.str.len. The PARSE_STRING branch then passed
-   Z_STRVAL(new_var) (overlapping lval in zvalue_value) to estrndup(), causing a
-   SIGSEGV (false -> NULL) or arbitrary address read in parse_str(). Also leaked
-   new_var when orig_array_ptr == NULL && !retval.
-   Why this fix: Calling convert_to_string(&new_var) only inside if (retval) keeps
-   non-PARSE_STRING filter behavior completely unchanged while guaranteeing
-   Z_STRVAL/Z_STRLEN represent a valid string before estrndup().
-
-3. [P0-8] Heap UAF / Double-Free in ReflectionMethod::invoke() on Closure::__invoke
-   (ext/reflection/php_reflection.c: ZEND_METHOD(reflection_method, invoke)).
-   Unlike invokeArgs(), invoke() passed mptr directly to zend_call_function() even
-   when ZEND_ACC_CALL_VIA_HANDLER was set. Closure::__invoke frees its own
-   zend_function at the end of the call, leaving intern->ptr dangling and causing
-   a double-free on subsequent invoke() or object destruction.
-   Why this fix: Reusing the exact _copy_function(mptr) guard already present in
-   ReflectionMethod::invokeArgs() fixes the lifetime mismatch identically.
-
-4. [P1-1] ReflectionProperty dynamic property UAF, $this->name type confusion, and setValue()
-   (ext/reflection/php_reflection.c: __construct, getValue, setValue).
-   For dynamic properties, __construct() borrowed Z_STRVAL_P(propname) instead of
-   estrndup()'ing it while keeping ref_type = REF_TYPE_PROPERTY; unsetting or
-   mutating $rp->name freed that buffer and left reference->prop.name dangling.
-   Exception paths in getValue()/setValue() also read $this->name with Z_STRVAL()
-   without convert_to_string(), and setValue() omitted ZEND_ACC_IMPLICIT_PUBLIC.
-   Why this fix: Copying name with estrndup and marking REF_TYPE_DYNAMIC_PROPERTY
-   matches ReflectionClass::getProperty(), allowing safe cleanup on destruction.
-
-5. [P1-2] Missing return; in ReflectionClass::newInstanceWithoutConstructor()
-   (ext/reflection/php_reflection.c).
-   After throwing ReflectionException for internal classes with ce->create_object,
-   execution fell through into object_init_ex(return_value, ce), allocating an
-   uninitialized internal object while an exception was already active.
-   Why this fix: Adding the missing return; immediately aborts instantiation.
-
-6. [P1-3] Regression: HashTable leak in ReflectionParameter::getDefaultValue()
-   (ext/reflection/php_reflection.c).
-   Verified in Zend/zend_execute_API.c:593-601: when inline_change == 0 for
-   IS_CONSTANT_ARRAY, zval_update_constant_ex() allocates a second HashTable and
-   overwrites Z_ARRVAL_P(p) without freeing the first one. Because our custom
-   patch already allocated a private deep copy via reflection_deep_copy_const_array(),
-   leaving inline_change = 0 leaked that HashTable and its elements on every call.
-   Why this fix: Passing inline_change = (void*)1 specifically for deep-copied
-   arrays tells zval_update_constant_ex() to update the private copy in place,
-   while keeping inline_change = (void*)0 for scalar IS_CONSTANT (which calls
-   zval_copy_ctor() internally when undefined, keeping SHM safe).
-
-7. [P1-6] Missing "cc" and "memory" clobbers in x86/x86_64 inline assembly
-   (Zend/zend_operators.h: fast_increment/decrement/add/sub_function()).
-   All four zend_always_inline functions mutate zval fields in memory and modify
-   EFLAGS without declaring "cc" or "memory" clobbers, allowing optimizing
-   compilers to cache stale zval values or reorder stores across the asm block.
-   Why this fix: Adding "cc", "memory" (matching newer PHP branches) fixes the
-   compiler contract with zero impact on instruction logic.
-
-8. [P1-7 & 0310 reasoning] filter.c object leak, recursive filter pinning, and Reflection NULL guards
-   - php_zval_filter(): call zval_dtor(*value) before ZVAL_FALSE(*value) for
-     objects without __toString(), preventing object/resource leaks.
-   - php_zval_filter_recursive(): hold a refcount on saved_el (and save saved_ht)
-     across recursion so a FILTER_CALLBACK mutating a referenced subarray cannot
-     free the HashTable before nApplyCount--.
-   - ReflectionClass::getProperty(): check get_properties and its return value
-     for NULL before zend_hash_exists().
-   - ReflectionClass::getTraitAliases(): guard cur_ref && cur_ref->ce.
-   - _reflection_export(): initialize retval_ptr = NULL and guard reads/dtors.
-
----
 --- a/Zend/zend_operators.h
 +++ b/Zend/zend_operators.h
 @@ -499,7 +499,8 @@

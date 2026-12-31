@@ -1,16 +1,17 @@
 Description: Fix overflows, UAF, persistent-free, and switch bug in pdo_firebird/pdo_dblib
  - ext/pdo_firebird/firebird_driver.c: use pefree() for format strings on
-   persistent handles; bound named parameter copy to pname[64]; pass
-   sizeof(long) instead of sizeof(long)+1 to zend_hash_update().
+ persistent handles; bound named parameter copy to pname[64]; pass
+ sizeof(long) instead of sizeof(long)+1 to zend_hash_update().
  - ext/pdo_firebird/firebird_statement.c: copy zval locally in
-   firebird_bind_blob() instead of SEPARATE_ZVAL+zval_dtor UAF/leak; move
-   case PDO_PARAM_EVT_NORMALIZE out of the inner param_type switch and cast
-   to unsigned char for toupper().
+ firebird_bind_blob() instead of SEPARATE_ZVAL+zval_dtor UAF/leak; move
+ case PDO_PARAM_EVT_NORMALIZE out of the inner param_type switch and cast
+ to unsigned char for toupper().
  - ext/pdo_dblib/dblib_driver.c: pass explicit destination buffer length (31)
-   instead of -1 to dbconvert() into the 32-byte buffer.
+ instead of -1 to dbconvert() into the 32-byte buffer.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/pdo_firebird/firebird_driver.c
 +++ b/ext/pdo_firebird/firebird_driver.c

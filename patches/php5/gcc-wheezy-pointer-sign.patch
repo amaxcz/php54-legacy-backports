@@ -3,6 +3,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-26
 
+
 --- a/ext/interbase/interbase.c
 +++ b/ext/interbase/interbase.c
 @@ -934,7 +934,7 @@

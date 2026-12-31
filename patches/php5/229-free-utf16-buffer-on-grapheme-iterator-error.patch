@@ -3,12 +3,10 @@ Description: Free converted text when grapheme iterator setup fails
  break iterator. If iterator setup fails, the function returns false without
  releasing that buffer. It also assumes a non-NULL iterator whenever ICU did
  not report failure.
-
- Release the converted buffer and reject a NULL iterator on the setup error
- path before returning.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/intl/grapheme/grapheme_string.c
 +++ b/ext/intl/grapheme/grapheme_string.c

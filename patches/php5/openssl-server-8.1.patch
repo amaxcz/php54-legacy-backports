@@ -1,15 +1,8 @@
-From: Jakub Zelenka <bukka@php.net>
-Date: Mon, 16 Dec 2024 20:24:51 +0100
-Subject: Fix GH-16955: Use empheral ports for OpenSSL server client tests
+Description: Fix GH-16955: Use empheral ports for OpenSSL server client tests
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
 
-And refactor some client server tests.
-
-Origin: https://github.com/php/php-src/commit/b8731767d83acf5ae2be6a26eab7f6721c94eb64
-Bug: https://github.com/php/php-src/issues/16955
----
- ext/openssl/tests/ServerClientTestCase-8.1.inc | 199 +++++++++++++++++++++++++
- 1 file changed, 199 insertions(+)
- create mode 100644 ext/openssl/tests/ServerClientTestCase-8.1.inc
 
 diff --git a/ext/openssl/tests/ServerClientTestCase-8.1.inc b/ext/openssl/tests/ServerClientTestCase-8.1.inc
 new file mode 100644

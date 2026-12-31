@@ -1,7 +1,10 @@
 Description: Add missing TSRMLS_CC to php_error_docref() calls in
  ext/dom/domimplementation.c and main/rfc1867.c for ZTS builds.
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/ext/dom/domimplementation.c
 +++ b/ext/dom/domimplementation.c
 @@ -112,7 +112,7 @@

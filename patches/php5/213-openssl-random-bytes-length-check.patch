@@ -1,12 +1,13 @@
 Description: Reject random byte lengths OpenSSL cannot process
  openssl_random_pseudo_bytes() accepts a PHP long but RAND_bytes() accepts an
- int.  Passing a larger length narrowed the request at the OpenSSL call while
+ int. Passing a larger length narrowed the request at the OpenSSL call while
  the PHP result retained the original size, leaving most of the returned
- buffer uninitialized.  Reject lengths above INT_MAX and use safe_emalloc()
+ buffer uninitialized. Reject lengths above INT_MAX and use safe_emalloc()
  for the trailing NUL byte.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/openssl/openssl.c
 +++ b/ext/openssl/openssl.c

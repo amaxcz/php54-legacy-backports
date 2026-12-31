@@ -3,8 +3,8 @@ Description: Convert K&R function definitions in ext/bcmath/libbcmath to ANSI C
  to ANSI C prototypes to eliminate all -Wdeprecated-non-prototype warnings.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/bcmath/libbcmath/src/add.c
 +++ b/ext/bcmath/libbcmath/src/add.c

@@ -1,5 +1,8 @@
 Description: Guard DOM iterator key lookup when no current node exists.
-Origin: upstream 9746e29c1e021667d4e068320f250b89cb41415
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/dom/dom_iterators.c b/ext/dom/dom_iterators.c
 index f5772e5a..aaa70911 100644

@@ -1,0 +1,46 @@
+Description: Reject truncated JPEG2000 component records
+ Read the Ssiz/XRsiz/YRsiz triplet exactly for each declared component and reject short input before reporting a bit depth.
+
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-31
+
+--- a/ext/standard/image.c
++++ b/ext/standard/image.c
+@@ -654,14 +654,17 @@
+ 	/* Collect bit depth info */
+ 	highest_bit_depth = 0;
+ 	for (i = 0; i < result->channels; i++) {
+-		bit_depth = php_stream_getc(stream); /* Ssiz[i] */
+-		bit_depth++;
++		unsigned char component[3];
++
++		if (php_stream_read(stream, (char *) component, sizeof(component)) != sizeof(component)) {
++			efree(result);
++			return NULL;
++		}
++		bit_depth = component[0] + 1; /* Ssiz[i] */
+ 		if (bit_depth > highest_bit_depth) {
+ 			highest_bit_depth = bit_depth;
+ 		}
+-
+-		php_stream_getc(stream); /* XRsiz[i] */
+-		php_stream_getc(stream); /* YRsiz[i] */
++		/* component[1] and [2] are XRsiz[i] and YRsiz[i]. */
+ 	}
+ 
+ 	result->bits = highest_bit_depth;
+
+--- /dev/null
++++ b/ext/standard/tests/image/getimagesize-jpc-component-triplets.phpt
+@@ -0,0 +1,10 @@
++--TEST--
++getimagesizefromstring rejects JPEG2000 SIZ when component fields are missing
++--FILE--
++<?php
++$jpc = "\xff\x4f\xff\x51" . pack('n', 41) . pack('n', 0)
++    . pack('N', 2) . pack('N', 2) . str_repeat("\0", 24) . pack('n', 1);
++var_dump(@getimagesizefromstring($jpc));
++?>
++--EXPECT--
++bool(false)

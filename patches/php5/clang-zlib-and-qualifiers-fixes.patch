@@ -1,18 +1,18 @@
 Description: Fix zlib globals_ctor function pointer type and const/float/sign warnings
  - ext/zlib/zlib.c: declare zm_globals_ctor_zlib with void * parameter to match
-   zend_module_entry.globals_ctor (fixes Clang 18
-   -Wincompatible-function-pointer-types build error and ZTS/non-ZTS UB).
+ zend_module_entry.globals_ctor (fixes Clang 18
+ -Wincompatible-function-pointer-types build error and ZTS/non-ZTS UB).
  - ext/openssl/xp_ssl.c: make SSL_METHOD *method const (6 warnings).
  - ext/xsl/xsltprocessor.c: make curclass_name const char * (1 warning).
  - ext/wddx/wddx.c, ext/wddx/php_wddx_api.h: make key char * for
-   zend_hash_get_current_key_ex(), keep class_name/prop_name const char * for
-   zend_unmangle_property_name(), make php_wddx_serialize_var() name const
-   char *, and fix php_escape_html_entities()/php_base64_decode() pointer signs.
+ zend_hash_get_current_key_ex(), keep class_name/prop_name const char * for
+ zend_unmangle_property_name(), make php_wddx_serialize_var() name const
+ char *, and fix php_escape_html_entities()/php_base64_decode() pointer signs.
  - ext/mysqlnd/mysqlnd_ps_codec.c: explicitly cast LONG_MAX/LONG_MIN to double.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/zlib/zlib.c
 +++ b/ext/zlib/zlib.c

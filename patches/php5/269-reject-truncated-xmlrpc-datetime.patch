@@ -9,6 +9,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/xmlrpc/libxmlrpc/xmlrpc.c
 +++ b/ext/xmlrpc/libxmlrpc/xmlrpc.c
 @@ -201,7 +201,14 @@

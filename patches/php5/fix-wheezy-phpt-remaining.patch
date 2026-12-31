@@ -1,41 +1,9 @@
 Description: Align remaining Wheezy/Debian/OPcache PHPT tests with target environment.
-These are NOT upstream PHP feature backports; they align test expectations,
-INI settings, or --SKIPIF-- guards with Debian 7 Wheezy + active Zend OPcache
-(derived from build-wheezy run 51735640402):
-- OPcache (5):
-  * ext/phar/tests/delete_in_phar{,_confirm}.phpt: set opcache.revalidate_freq=0.
-  * tests/output/ob_017.phpt, ob_start_basic_004.phpt: set opcache.enable_cli=0
-    to keep verifying PHP's exact ob_start() chunking semantics.
-  * Zend/tests/ns_026.phpt: match lowercased DO_FCALL name under OPcache.
-- Unbundled system libgd2 (7):
-  * ext/gd/tests/bug43073, bug45799, bug48732, bug48801, bug51671, bug60160,
-    libgd00186: skip when !GD_BUNDLED.
-- Missing Wheezy locale (1):
-  * ext/standard/tests/strings/setlocale_variation2.phpt: skip if hy_AM.armscii8
-    is unavailable.
-- Debian/Wheezy/backport output alignment (52):
-  * ext/phar stub length (12): Debian stub is 10 bytes shorter (6673/6675).
-  * ext/phar exceptions (2): bug70433, bug71488.
-  * ext/gd nullbyte warnings (4): zend_parse_parameters("p") wording.
-  * ext/date (4) + bug60723 (1): Debian warning removal and Wheezy tzdata.
-  * ext/dba (4): Wheezy libdb4/qdbm warnings/ordering.
-  * ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001..003: Wheezy libxml2 HTML output.
-  * ext/exif (4): bug54002, bug62523_2, bug76557, bug77563 warning format.
-  * ext/openssl/tests/bug54992: OpenSSL 1.0 verify-before-CN message.
-  * ext/pcre (3): Wheezy libpcre3 messages/behavior.
-  * ext/spl (2): bug54291, bug70068 exception wording.
-  * stream_get_meta_data key order (4): stream_rfc2397_002,
-    socket_get_status_basic, ext/zip/stream_meta_data,
-    ext/zlib/zlib_wrapper_meta_data_basic.
-  * Misc (7): http/bug61548, serialize/bug69152, serialize/bug69793,
-    strings/bug70436, bz2/002, wddx/bug72799, zlib/gzgetc_basic,
-    sapi/cli/bug44564.
-Note: ext/standard/tests/network/http-stream.phpt is skipped cleanly via
-SKIP_ONLINE_TESTS=1 in scripts/run_phpt_tests.sh.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 diff --git a/Zend/tests/ns_026.phpt b/Zend/tests/ns_026.phpt
 --- a/Zend/tests/ns_026.phpt
 +++ b/Zend/tests/ns_026.phpt

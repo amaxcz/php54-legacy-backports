@@ -1,13 +1,13 @@
 Description: Fix -Wwrite-strings warnings on PHP 5.4 STD_PHP_INI_BOOLEAN in igbinary.c.
  PHP 5.4 zend_ini_entry stores non-const char* for name and value, so passing
  string literals under -Wwrite-strings triggers two "initialization discards
- 'const' qualifier" warnings. Use static char[] arrays (preserving sizeof()
+ 'const' qualifier" warnings. Use static char arrays (preserving sizeof()
  and C89 constant-address initialization with zero casts or ABI changes).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
-diff -uNr orig/src/php5/igbinary.c new/src/php5/igbinary.c
+Last-Update: 2026-12-30
+
+
 --- a/src/php5/igbinary.c	2026-12-26 20:05:04
 +++ b/src/php5/igbinary.c	2026-12-26 20:05:04
 @@ -304,8 +304,11 @@

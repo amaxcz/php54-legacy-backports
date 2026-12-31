@@ -1,85 +1,16 @@
-Description: Audit 2026-12-27b (APCu 4.0.11) — Valgrind apc_crc32/apc_bin uninit fix, apc_bin_load type whitelist, rfc1867 pre-RINIT serializer bind, apcu_inc/dec aliasing UAF, lock safety, and bailout leak fixes
+Description: Fix APCu binary-dump, serializer, lock, and bailout defects
+ Initialize copied zval storage before checksumming or writing binary dumps and
+ reject unsupported serialized value types with missing string terminators.
+ Bind the configured serializer before any RFC1867 callback, keep aliased key
+ buffers alive through apcu_inc()/apcu_dec(), and set close-on-exec on lock
+ descriptors. Serialize non-atomic reference-count updates under the fallback
+ locks, use the correct hash operation for numeric string keys, and guard
+ integer widths and bailout cleanup in cache information and dump paths.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
 
-This patch resolves the remaining Valgrind failure from run 52037965205 and all
-confirmed APCu 4.0.11 defects from audit 20261227-0310 (including its reasoning notes):
 
-1. [Valgrind 52037965205] Uninitialized bytes in apc_crc32() and write(buf) during apc_bin_dump()
-   (apc_cache.c: my_copy_zval()).
-   Even after ecalloc(1, size) for the binary dump buffer bd, tests/apc_bin_001.mem
-   and tests/apc_bin_004.mem still reported "Use of uninitialised value of size 8"
-   at apc_crc32 (apc.c:330) and uninitialized syscall bytes in write(buf).
-   Root cause: my_copy_zval() executed a raw memcpy(dst, src, sizeof(src[0])) into
-   the dump buffer, overwriting zeroed memory with uninitialized union tail bytes
-   of zvalue_value and trailing struct padding bytes of PHP/SHM zvals.
-   Why this fix: When ctxt->copy == APC_COPY_OTHER (binary dump arena), we zero
-   dst with memset and copy only the fields that are active for src->type. This
-   eliminates every uninitialized byte from apc_crc32()/MD5/write() and makes binary
-   dump checksums deterministic across runs without touching normal APC_COPY_IN or
-   APC_COPY_OUT hot paths.
-
-2. [P0-4] Strict value-type whitelist and NUL termination in apc_bin_load()
-   (apc_bin.c: apc_bin_load()).
-   Previously, string/object bounds checks only matched exact IS_STRING or IS_OBJECT
-   (without masking IS_CONSTANT_TYPE_MASK) and let IS_ARRAY, IS_CONSTANT, and masked
-   types pass straight into my_copy_zval(), allowing crafted dumps to pass arbitrary
-   pointers to apc_pmemcpy(), my_copy_hashtable(), or my_serialize_object().
-   Why this fix: apc_bin_dump() only emits IS_NULL, IS_BOOL, IS_LONG, IS_DOUBLE,
-   IS_STRING, and IS_OBJECT. An explicit switch whitelist rejects every other type
-   value (masked or raw) and verifies the terminating NUL byte for strings/objects.
-
-3. [P0-5] Bind APCu serializer before rfc1867 upload progress runs prior to RINIT
-   (apc_rfc1867.c: apc_rfc1867_progress(), update_bytes_processed()).
-   In PHP 5.4, php_request_startup() executes sapi_activate() (which triggers
-   multipart upload progress callbacks) before zend_activate_modules() runs
-   PHP_RINIT(apcu). Because igbinary loads after apcu, a freshly forked worker can
-   still have apc_user_cache->serializer == NULL, storing a raw HashTable* in SHM
-   that other workers with igbinary enabled then pass to igbinary_unserialize()
-   (type confusion / SHM over-read / SIGSEGV), or treating an igbinary binary string
-   as a HashTable* under write lock in update_bytes_processed().
-   Why this fix: Lazily calling apc_cache_serializer() at the top of
-   apc_rfc1867_progress() matches php_apc_update() and apc_store_helper(). In
-   addition, update_bytes_processed() now verifies Z_TYPE_P(current) == IS_LONG
-   before writing current->value.lval, preventing pointer corruption if a user key
-   collides with the upload progress tracking key.
-
-4. [P1-5] Heap Use-After-Free on aliased key/success in apcu_inc() and apcu_dec()
-   (php_apc.c: PHP_FUNCTION(apcu_inc), PHP_FUNCTION(apcu_dec)).
-   Calling zval_dtor(success) before php_apc_update() frees the borrowed strkey
-   buffer when both arguments reference the same zval (e.g. via ReflectionFunction
-   with no_separation=1 or call_user_func_array with references).
-   Why this fix: Deferring zval_dtor(success) until after php_apc_update() returns
-   keeps strkey valid throughout lookup/hash/update and avoids leaving success in a
-   destroyed state during the update callback.
-
-5. [P1-8] FD_CLOEXEC and safe ATOMIC_INC/DEC for APC_FCNTL_LOCK / APC_SPIN_LOCK
-   (apc_lock.c, apc_lock_api.h).
-   The temporary lock file descriptor created via mkstemp() lacked FD_CLOEXEC,
-   leaking into child processes spawned via exec/popen/proc_open. Additionally,
-   when HAVE_ATOMIC_OPERATIONS is unavailable under APC_FCNTL_LOCK/APC_SPIN_LOCK,
-   ATOMIC_INC/DEC expanded to non-atomic (a)++/(a)--.
-   Why this fix: Setting FD_CLOEXEC prevents descriptor inheritance; guarding
-   ATOMIC_INC/DEC with apc_lock_wlock()/apc_lock_wunlock() eliminates the RMW race
-   on entry->ref_count without changing the default pthread/atomic build path.
-
-6. [P2-3, P2-4, P2-5 + reasoning] symtable_update, 64-bit types, and bailout safety
-   (php_apc.c, apc_sma.c).
-   - apcu_fetch(array) and apcu_exists(array) used zend_hash_update() instead of
-     zend_symtable_update(), making numeric string keys inaccessible from PHP.
-   - apcu_cache_info() under APC_FULL_BC passed ulong* instead of int* to
-     zend_parse_parameters("s|b", ...); apc_store_helper() silently truncated TTL
-     values > UINT_MAX (4294967296 wrapped to infinite TTL=0); both dumpfile
-     variants stored written byte counts in int instead of long.
-   - apc_sma_api_info() called apc_emalloc() under RLOCK without zend_try/zend_catch
-     (OOM bailout left the segment permanently read-locked across all workers).
-   - apcu_sma_info() built the returned PHP array without zend_try/zend_catch around
-     the malloc-backed info struct (memory_limit bailout leaked C-heap memory).
-   Why this fix: Minimal local type fixes and zend_try/zend_catch blocks matching
-   the existing pattern already used in apc_cache_info() and apc_cache_stat().
-
----
 --- a/apc_bin.c
 +++ b/apc_bin.c
 @@ -700,13 +700,26 @@

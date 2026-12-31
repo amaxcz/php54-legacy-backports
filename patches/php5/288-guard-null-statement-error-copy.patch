@@ -9,8 +9,9 @@ Description: Keep prepared-result error cleanup safe without a statement
  callback was entered for an actual statement fetch.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-29
----
+Last-Update: 2026-12-30
+
+
 --- a/ext/mysqlnd/mysqlnd_ps.c
 +++ b/ext/mysqlnd/mysqlnd_ps.c
 @@ -891,7 +891,10 @@ mysqlnd_stmt_fetch_row_unbuffered(MYSQLND_RES *result, void *param, unsigned int

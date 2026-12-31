@@ -1,9 +1,9 @@
 Description: Fix remaining -Wpointer-sign warnings in ext/standard, ext/filter, ext/iconv, main, Zend/zend_ini_scanner, and sapi/cgi (including real signed/unsigned local variable fixes in iconv.c, filters.c, and snprintf.c).
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 diff --git a/Zend/zend_ini_scanner.c b/Zend/zend_ini_scanner.c
 index ed26e6eb..c0713d03 100644
 --- a/Zend/zend_ini_scanner.c

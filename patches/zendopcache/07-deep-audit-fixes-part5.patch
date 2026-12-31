@@ -1,23 +1,24 @@
-Description: Deep audit fixes (part 5) for Zend OPcache 7.0.5.
- Addresses verified findings from the 2026-12-25 thinking-trace audit:
+Description: Add defensive checks for OPcache optimizer and shared-memory paths.
+ Addresses verified findings from the 2026-12-25 thinking-trace :
  - ZendAccelerator.c: guard fcntl(F_GETLK) F_UNLCK under ZTS in
-   accel_restart_is_active(), reset ZTS counters on shutdown, and save key
-   across validate_timestamp_and_record() / consistency_checks.
+ accel_restart_is_active(), reset ZTS counters on shutdown, and save key
+ across validate_timestamp_and_record() / consistency_checks.
  - zend_shared_alloc.c: zero-initialize tmp_shared_globals before copying to
-   SHM and reset zts_unprotect_count on shutdown.
+ SHM and reset zts_unprotect_count on shutdown.
  - zend_accelerator_module.c: remove strdup() leak on ini_entry->value, use
-   strtol() instead of atoi(), reject post-startup opcache.protect_memory
-   changes, preserve ZCG(shm_unprotected) nesting depth on bailout in
-   opcache_compile_file(), and wrap %zu/%td with MSVC < 1900 macros.
+ strtol() instead of atoi(), reject post-startup opcache.protect_memory
+ changes, preserve ZCG(shm_unprotected) nesting depth on bailout in
+ opcache_compile_file(), and wrap %zu/%td with MSVC < 1900 macros.
  - Optimizer/pass1_5.c: guard ZEND_MOD and double 0.0 division by zero; check
-   IS_STRING and avoid mutating IS_INTERNED literals in ZEND_INIT_FCALL_BY_NAME.
+ IS_STRING and avoid mutating IS_INTERNED literals in ZEND_INIT_FCALL_BY_NAME.
  - Optimizer/block_pass.c: mark catch target blocks as protected.
  - zend_accelerator_blacklist.c: discard trailing characters of overlong lines
-   after fgets() so comment/path tails are not parsed as separate entries.
+ after fgets() so comment/path tails are not parsed as separate entries.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-25
+Last-Update: 2026-12-30
+
+
 --- a/Optimizer/block_pass.c	2026-12-25 11:31:22
 +++ b/Optimizer/block_pass.c	2026-12-25 11:34:54
 @@ -177,6 +177,7 @@

@@ -5,15 +5,10 @@ Description: Keep ArrayObject storage valid during re-entrant unserialize
  again, causing the nested call to operate on a freed zval. Parsing directly
  into intern->array also lets a custom unserialize handler replace that
  destination while the outer parse is still using it.
-
- Install a safe empty array before releasing the old storage, parse the new
- value into a private zval, and only publish it after parsing succeeds. This
- keeps re-entrant destructors and custom unserialize handlers from invalidating
- the active destination. Add a regression test for a destructor that calls
- ArrayObject::unserialize() while its containing storage is being replaced.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/spl/spl_array.c
 +++ b/ext/spl/spl_array.c

@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/standard/http.c
 +++ b/ext/standard/http.c
 @@ -121,8 +121,11 @@

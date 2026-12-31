@@ -1,13 +1,14 @@
-Description: Fix P1-7 opcache_compile_file pollution and H3 bounds guard
- - P1-7: Pass load_script into compile_and_cache_file() so early bailouts
-   (blacklist, timestamp, file_update_protection, max_file_size, stream filter)
-   do not compile into live CG(function_table)/CG(class_table) when called from
-   opcache_compile_file(); return FAILURE when !from_shared_memory.
+Description: Fix opcache_compile_file pollution and H3 bounds guard
+ - Pass load_script into compile_and_cache_file() so early bailouts
+ (blacklist, timestamp, file_update_protection, max_file_size, stream filter)
+ do not compile into live CG(function_table)/CG(class_table) when called from
+ opcache_compile_file(); return FAILURE when !from_shared_memory.
  - H3: Guard GET_AVAILABLE_T() against i >= T and check !valid_T[currT] in the
-   ZEND_ASSIGN_DIM + ZEND_OP_DATA block in optimize_temp_vars_5.c.
+ ZEND_ASSIGN_DIM + ZEND_OP_DATA block in optimize_temp_vars_5.c.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-27
+Last-Update: 2026-12-30
+
 
 --- a/ZendAccelerator.c
 +++ b/ZendAccelerator.c

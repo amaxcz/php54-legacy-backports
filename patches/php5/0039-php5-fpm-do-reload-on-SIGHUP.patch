@@ -1,12 +1,8 @@
-From: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
-Date: Sat, 2 May 2015 10:26:56 +0200
-Subject: php5-fpm-do-reload-on-SIGHUP
+Description: php5-fpm-do-reload-on-SIGHUP
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
 
----
- sapi/fpm/fpm/fpm_events.c  | 5 +++++
- sapi/fpm/fpm/fpm_signals.c | 3 +++
- sapi/fpm/php-fpm.8.in      | 2 +-
- 3 files changed, 9 insertions(+), 1 deletion(-)
 
 diff --git a/sapi/fpm/fpm/fpm_events.c b/sapi/fpm/fpm/fpm_events.c
 index ce5d543..63de0a4 100644

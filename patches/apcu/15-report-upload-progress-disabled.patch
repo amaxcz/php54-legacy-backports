@@ -1,11 +1,12 @@
 Description: Report APCu RFC1867 upload progress as disabled
  The upload progress callback is deliberately disabled in this build and is no
- longer registered with the multipart parser.  Cache information must report
+ longer registered with the multipart parser. Cache information must report
  that state even when the optional multipart event support was compiled in.
  Add a PHPT check so the diagnostic cannot claim tracking is active again.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/apc_cache.c
 +++ b/apc_cache.c

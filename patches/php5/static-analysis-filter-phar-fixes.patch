@@ -1,7 +1,10 @@
 Description: Fix real overlapping memcpy / writepos ordering bug in stream filter flush
  and guard NULL error pointer in phar JIT reopen failure path.
-Origin: upstream-backport-local
----
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
+
 --- a/main/streams/filter.c
 +++ b/main/streams/filter.c
 @@ -484,9 +484,9 @@

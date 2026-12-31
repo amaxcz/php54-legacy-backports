@@ -8,6 +8,7 @@ Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
 Last-Update: 2026-12-29
 
+
 --- a/ext/soap/php_http.c
 +++ b/ext/soap/php_http.c
 @@ -831,7 +831,8 @@

@@ -1,21 +1,22 @@
 Description: Fix Wave-2 bugs across xp_ssl, zip, intl/msgformat, pdo_pgsql, mbstring, ftp, mail, and phar
  - ext/openssl/xp_ssl.c: require non-NULL peer_cert before registering
-   capture_peer_cert resource.
+ capture_peer_cert resource.
  - ext/zip/php_zip.c: free new_state.cwd on early returns in
-   php_zip_extract_file().
+ php_zip_extract_file().
  - ext/intl/msgformat/msgformat_format.c: free spattern when
-   msgformat_fix_quotes() fails.
+ msgformat_fix_quotes() fails.
  - ext/pdo_pgsql/pgsql_statement.c: clear S->result before retry and limit
-   42P05 DEALLOCATE retry to once.
+ 42P05 DEALLOCATE retry to once.
  - ext/mbstring/mbstring.c: free token and fld_name when mail header parsing
-   ends in state 4.
+ ends in state 4.
  - ext/ftp/ftp.c: cast chars to unsigned char before isdigit() (2 sites).
  - ext/standard/mail.c: reject bare CR not followed by LF in mail headers.
  - ext/phar/phar.c: validate openssl signature_len before emalloc and
-   negative seek offset computation.
+ negative seek offset computation.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/openssl/xp_ssl.c
 +++ b/ext/openssl/xp_ssl.c

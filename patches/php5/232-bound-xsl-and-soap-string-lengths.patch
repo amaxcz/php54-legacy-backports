@@ -3,13 +3,10 @@ Description: Bound XSLT and SOAP string length arithmetic
  int. SOAP hexBinary conversion doubles a PHP string length in int arithmetic
  for allocation, indexing, and xmlNewTextLen(). Large inputs can overflow
  these lengths before allocation and make the conversion write out of bounds.
-
- Reject an XSLT parameter whose quoted form cannot fit the int length used by
- snprintf(). Reject oversized hexBinary input before doubling its length, and
- use safe_emalloc() multipliers so the allocation calculation is checked.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-28
+Last-Update: 2026-12-30
+
 
 --- a/ext/xsl/xsltprocessor.c
 +++ b/ext/xsl/xsltprocessor.c

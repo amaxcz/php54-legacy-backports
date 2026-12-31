@@ -1,8 +1,9 @@
 Description: Convert PHP 5.5 generators (yield) in GHSA-p3x9-6h7p-cgfc DOM tests to PHP 5.4 arrays.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-23
+Last-Update: 2026-12-30
+
+
 diff --git a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt
 --- a/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt
 +++ b/ext/dom/tests/ghsa-p3x9-6h7p-cgfc_001.phpt

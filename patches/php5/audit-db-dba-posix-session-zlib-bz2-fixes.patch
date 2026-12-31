@@ -2,19 +2,20 @@ Description: Fix resource leaks, NULL-derefs, buffer invariants, and integer bug
  - ext/dba/dba_tcadb.c: call tcadbdel() in DBA_CLOSE_FUNC(tcadb).
  - ext/dba/dba_ndbm.c: return FAILURE if dbm_open() returns NULL.
  - ext/pdo_mysql/mysql_statement.c: close S->stmt before clearing on error
-   2057; release stream resource and handle empty streams in PDO_PARAM_LOB.
+ 2057; release stream resource and handle empty streams in PDO_PARAM_LOB.
  - ext/pdo_sqlite/sqlite_statement.c: release stream resource and handle
-   empty streams in PDO_PARAM_LOB.
+ empty streams in PDO_PARAM_LOB.
  - ext/session/mod_files.c: check sbuf.st_size bounds before int cast and
-   NUL-terminate the read buffer.
+ NUL-terminate the read buffer.
  - ext/mbstring/mbstring.c: initialize tmp zval type to IS_ARRAY in
-   mb_parse_str().
+ mb_parse_str().
  - ext/zlib/zlib.c: restore ctx->buffer.free on PHP_OUTPUT_HANDLER_CLEAN.
  - ext/bz2/bz2.c: continue BZ2_bzDecompress while output buffer fills and
-   compute 64-bit total_out accurately.
+ compute 64-bit total_out accurately.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-26
+Last-Update: 2026-12-30
+
 
 --- a/ext/dba/dba_tcadb.c
 +++ b/ext/dba/dba_tcadb.c

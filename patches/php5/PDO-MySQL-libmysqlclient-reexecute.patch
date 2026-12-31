@@ -1,5 +1,8 @@
 Description: Restore libmysqlclient bind pointers after a failed execution.
-Origin: PHP 8.4.29/8.5.14/8.6.1 fix, adapted from local mysql_statement invariants
+Author: Aleksey Maximov <amaxcz@gmail.com>
+Origin: other
+Last-Update: 2026-12-30
+
 
 diff --git a/ext/pdo_mysql/mysql_statement.c b/ext/pdo_mysql/mysql_statement.c
 index 95501c22..9cf647ca 100644

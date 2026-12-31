@@ -5,9 +5,9 @@ Description: Explicitly initialize local variables flagged by GCC 4.7.2 -Wmaybe-
  snmp, soap, xsl, cli_server, and fpm.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
-diff -uNr orig/Zend/zend.c new/Zend/zend.c
+Last-Update: 2026-12-30
+
+
 --- a/Zend/zend.c	2015-09-01 22:09:37
 +++ b/Zend/zend.c	2026-12-26 19:28:33
 @@ -1024,7 +1024,7 @@

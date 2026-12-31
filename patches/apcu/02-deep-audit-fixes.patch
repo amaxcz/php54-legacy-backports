@@ -1,58 +1,54 @@
-Description: Deep audit fixes for APCu 4.0.11 (P0/P1/P2)
+Description: deep hardening fixes for APCu 4.0.11 (P0/P1/P2)
  - apc_cache.c: pre-allocate slot in apc_cache_insert() before APC_LOCK to
-   prevent recursive expunge deadlock/UAF (P0-1); return NULL from make_slot()
-   if key copy fails (P0-2); wrap apc_cache_info/stat RLOCK sections in
-   zend_try/zend_catch (P0-3); always copy Bucket key bytes in PHP 5.4
-   my_copy_hashtable_ex() instead of storing per-request IS_INTERNED pointers
-   in SHM (P0-6); verify key.len == keylen before memcmp() in all 6 lookup
-   functions (P0-7); fix inverted ~IS_CONSTANT_TYPE_MASK in apc_cache_update()
-   (P0-8); guard NULL cache in exists/update/stat (P0-10); fix PHP 5.4
-   APC_COPY_OUT empty HashTable nTableMask/persistent and pDataPtr leak (P1-3);
-   check EG(exception), OOM free, and explicit NUL termination in
-   APC_SERIALIZER_NAME(php)/my_serialize_object() (P1-4); harden
-   apc.preload_path data_unserialize/apc_load_data (P1-8); fix dead else in
-   apc_cache_defense() and initialize key->owner (P2-1); check TTL and update
-   mtime only on success in apc_cache_update() (P2-2).
+ prevent recursive expunge deadlock/UAF; return NULL from make_slot()
+ if key copy fails; wrap apc_cache_info/stat RLOCK sections in
+ zend_try/zend_catch; always copy Bucket key bytes in PHP 5.4
+ my_copy_hashtable_ex() instead of storing per-request IS_INTERNED pointers
+ in SHM; verify key.len == keylen before memcmp() in all 6 lookup
+ functions; fix inverted ~IS_CONSTANT_TYPE_MASK in apc_cache_update(); guard NULL cache in exists/update/stat; fix PHP 5.4
+ APC_COPY_OUT empty HashTable nTableMask/persistent and pDataPtr leak;
+ check EG(exception), OOM free, and explicit NUL termination in
+ APC_SERIALIZER_NAME(php)/my_serialize_object(); harden
+ apc.preload_path data_unserialize/apc_load_data; fix dead else in
+ apc_cache_defense() and initialize key->owner; check TTL and update
+ mtime only on success in apc_cache_update().
  - apc_bin.c: copy zval header to stack instead of mutating SHM under RLOCK,
-   fix !cache->serializer path, and release lock on !ctxt.pool (P0-4);
-   zero-init ctxt, avoid leaking SHM pool per entry, fix failure NULL-deref
-   and stray HANDLE_UNBLOCK_INTERRUPTIONS(), validate offsets in
-   apc_unswizzle_bd() (P0-5); fix swizzled_ptrs alignment (replaces bd->size-2),
-   *ptr range check, and apc_swizzle_cb_t signature (P1-2).
- - apc_iterator.c: wrap RLOCK sections in zend_try/zend_catch (P0-3); fix
-   == vs <= stack_idx checks in valid/current/key (P0-9); clean up resources
-   in apc_iterator_free() and re-construct, remove leaked Z_ADDREF_P(search),
-   re-resolve PCRE safely (P1-5); cap initial stack hint (P1-14); clear stack
-   and fix slot_idx/expiry/deleted list in fetch_deleted/totals (P2-4).
- - php_apc.c: guard apcu_key_info() (P0-10); unblock interruptions in
-   IS_ARRAY branch of apc_store_helper() (P0-11); save bd->size before efree()
-   in dumpfile functions (P1-1); validate sizeof(apc_bd_t), copy input buffer,
-   close/free on error, and return real status in apcu_bin_load/loadfile
-   (P0-5); fix zval_dtor/key_copy/zend_hash_update in fetch/exists (P1-6); fix
-   OnUpdateRfc1867Freq empty check and percentage sign (P1-7); make Win64 buf
-   static (P1-12); bound MINFO serializer loop (P2-5); clamp negative ttl, use
-   unsigned math in inc/dec, reset apc_user_cache = NULL on MSHUTDOWN (P2-6).
+ fix !cache->serializer path, and release lock on !ctxt.pool;
+ zero-init ctxt, avoid leaking SHM pool per entry, fix failure NULL-deref
+ and stray HANDLE_UNBLOCK_INTERRUPTIONS(), validate offsets in
+ apc_unswizzle_bd(); fix swizzled_ptrs alignment (replaces bd->size-2),
+ *ptr range check, and apc_swizzle_cb_t signature.
+ - apc_iterator.c: wrap RLOCK sections in zend_try/zend_catch; fix
+ == vs <= stack_idx checks in valid/current/key; clean up resources
+ in apc_iterator_free() and re-construct, remove leaked Z_ADDREF_P(search),
+ re-resolve PCRE safely; cap initial stack hint; clear stack
+ and fix slot_idx/expiry/deleted list in fetch_deleted/totals.
+ - php_apc.c: guard apcu_key_info(); unblock interruptions in
+ IS_ARRAY branch of apc_store_helper(); save bd->size before efree()
+ in dumpfile functions; validate sizeof(apc_bd_t), copy input buffer,
+ close/free on error, and return real status in apcu_bin_load/loadfile; fix zval_dtor/key_copy/zend_hash_update in fetch/exists; fix
+ OnUpdateRfc1867Freq empty check and percentage sign; make Win64 buf
+ static; bound MINFO serializer loop; clamp negative ttl, use
+ unsigned math in inc/dec, reset apc_user_cache = NULL on MSHUTDOWN.
  - apc_rfc1867.c: fix prefix/key overflow, tracking_key reset, key_length+1,
-   size_t* bytes_processed, and percentage freq calculation (P1-7).
+ size_t* bytes_processed, and percentage freq calculation.
  - apc_signal.c: align APC_CLEAR_SIGNAL macro, preserve SA_SIGINFO with |=
-   SA_RESETHAND, avoid free() in crash handler, restore previous handlers and
-   NULL prev on shutdown (P1-9).
+ SA_RESETHAND, avoid free() in crash handler, restore previous handlers and
+ NULL prev on shutdown.
  - apc_lock_api.h, apc_lock.c: add atomic ops for APC_FCNTL_LOCK and use
-   mkstemp() with >= 0 check (P1-10); fix APC_SPIN_LOCK duplicate
-   apc_lock_init, volatile int state, and xchgl memory barrier (P1-13).
- - apc_sma.c, apc_stack.c: cache sma->last locally (P1-11); use
-   sizeof(apc_word_t) and check stack capacity overflow (P1-14); fix
-   header->avail and mask length check (P2-3).
- - apc_mmap.c, apc_shm.c: check mktemp()[0], add O_EXCL, use 0200 (P2-3).
- - apc_pool.c, apc_serializer.h: init parent.used/owner and forward config
-   (P2-5).
- - apc.c, config.m4: guard empty apc_substr(), fix POSIX = and $PHP_APCU_MMAP
-   (P2-6).
+ mkstemp() with >= 0 check; fix APC_SPIN_LOCK duplicate
+ apc_lock_init, volatile int state, and xchgl memory barrier.
+ - apc_sma.c, apc_stack.c: cache sma->last locally; use
+ sizeof(apc_word_t) and check stack capacity overflow; fix
+ header->avail and mask length check.
+ - apc_mmap.c, apc_shm.c: check mktemp()[0], add O_EXCL, use 0200.
+ - apc_pool.c, apc_serializer.h: init parent.used/owner and forward config.
+ - apc.c, config.m4: guard empty apc_substr(), fix POSIX = and $PHP_APCU_MMAP.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Forwarded: not-needed
-Last-Update: 2026-12-26
----
+Last-Update: 2026-12-30
+
+
 --- a/apc.c	2016-04-20 13:38:56
 +++ b/apc.c	2026-12-26 12:13:13
 @@ -178,6 +178,10 @@

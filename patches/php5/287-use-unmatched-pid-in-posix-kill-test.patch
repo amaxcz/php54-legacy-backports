@@ -2,13 +2,10 @@ Description: Make the posix_kill parameter test independent of process groups
  The variation test uses PID -999, which asks kill(2) to signal process group
  999. A signal can succeed when that group happens to exist on the test host,
  so the expected false result depends on unrelated CI process state.
-
- Use a positive PID above Linux's supported PID range on the Wheezy test
- target. This keeps the test focused on signal-argument conversion and makes
- the expected ESRCH result stable.
 Author: Aleksey Maximov <amaxcz@gmail.com>
 Origin: other
-Last-Update: 2026-12-29
+Last-Update: 2026-12-30
+
 
 --- a/ext/posix/tests/posix_kill_variation2.phpt
 +++ b/ext/posix/tests/posix_kill_variation2.phpt

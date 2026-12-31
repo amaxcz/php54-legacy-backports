@@ -60,6 +60,41 @@ def check_series(rel_dir: str, errors: list[str]) -> list[str]:
     return entries
 
 
+
+def check_patch_headers(rel_dir: str, entries: list[str], errors: list[str]) -> None:
+    patch_dir = ROOT / rel_dir
+    required = ("Description", "Author", "Origin", "Last-Update")
+    author = "Aleksey Maximov <amaxcz@gmail.com>"
+    internal = re.compile(
+        r"Gemini|NotebookLM|DeepResearch|audit-plan|audit-status|\b(?:audit|auditor|LLM)\b|"
+        r"\b(?:P|H)\d+-\d+\b|\bB\d+(?:-B?\d+)?\b|"
+        r"\b20\d{6}-\d{4}\b|(?:run|workflow)\s*#?\s*\d{7,}|/Users/|/tmp/",
+        re.IGNORECASE,
+    )
+    for entry in entries:
+        path = patch_dir / entry
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        marker = re.search(r"(?m)^--- a/|^diff --git |^Index: ", text)
+        header = text[:marker.start()] if marker else text
+        fields = {name: re.findall(rf"(?m)^{name}:\s*(.*)$", header) for name in required}
+        label = f"{rel_dir}/{entry}"
+        for name, values in fields.items():
+            if len(values) != 1 or not values[0].strip():
+                errors.append(f"{label}: expected exactly one non-empty {name} field")
+        if fields["Author"] and fields["Author"] != [author]:
+            errors.append(f"{label}: Author must be {author!r}")
+        if fields["Origin"] and fields["Origin"] != ["other"]:
+            errors.append(f"{label}: Origin must be 'other'")
+        if fields["Last-Update"] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fields["Last-Update"][0]):
+            errors.append(f"{label}: Last-Update must use YYYY-MM-DD")
+        if internal.search(header):
+            errors.append(f"{label}: DEP-3 header contains an internal audit/run reference")
+        if re.search(r"(?m)^\s*:\s*$|\[\s*,|\[\s*\]", header):
+            errors.append(f"{label}: DEP-3 header contains an empty or malformed label")
+
+
 def check_security_csv(php_patches: list[str], errors: list[str]) -> None:
     csv_path = ROOT / "security.csv"
     if not csv_path.is_file():
@@ -111,6 +146,10 @@ def main() -> int:
     check_sha_pin("upstream-tarballs.sha", errors)
     check_sha_pin("patched-source.sha", errors)
     php_patches = check_series("patches/php5", errors)
+    check_patch_headers("patches/php5", php_patches, errors)
+    for component in ("apcu", "igbinary", "zendopcache"):
+        component_patches = check_series(f"patches/{component}", errors)
+        check_patch_headers(f"patches/{component}", component_patches, errors)
     check_security_csv(php_patches, errors)
     check_readme(len(php_patches), errors)
 
