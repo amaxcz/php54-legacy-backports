@@ -1,0 +1,5 @@
+Origin: php54-legacy-backports
+Label: PHP 5.4 Legacy Backports
+Archive: wheezy
+Component: main
+Architecture: amd64

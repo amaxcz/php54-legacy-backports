@@ -1,0 +1,882 @@
+Package: libapache2-mod-php5
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 8443
+Depends: libbz2-1.0, libc6 (>= 2.11), libcomerr2 (>= 1.01), libdb5.1, libgssapi-krb5-2 (>= 1.6.dfsg.2), libk5crypto3 (>= 1.6.dfsg.2), libkrb5-3 (>= 1.6.dfsg.2), libonig2 (>= 5.2.0), libpcre3 (>= 8.10), libqdbm14 (>= 1.8.74), libssl1.0.0 (>= 1.0.0), libstdc++6 (>= 4.1.1), libxml2 (>= 2.8.0), zlib1g (>= 1:1.1.4), mime-support, apache2-mpm-prefork (>> 2.0.52) | apache2-mpm-itk, apache2.2-common, php5-common (= 5.4.45-1+amaxcz.20261231.1711), libmagic1, ucf, tzdata
+Recommends: php5-cli
+Suggests: php-pear
+Conflicts: libapache2-mod-php4, libapache2-mod-php5filter
+Provides: phpapi-20100525
+Section: httpd
+Priority: optional
+Homepage: http://www.php.net/
+Description: server-side, HTML-embedded scripting language (Apache 2 module)
+ This package provides the PHP5 module for the Apache 2 webserver (as
+ found in the apache2-mpm-prefork package).  Please note that this package
+ ONLY works with Apache's prefork MPM, as it is not compiled thread-safe.
+ The following extensions are built in: bcmath bz2 calendar Core ctype date
+ dba dom ereg fileinfo filter gettext hash iconv json libxml mbstring mhash
+ openssl pcre posix Reflection session shmop SimpleXML sockets SPL standard
+ sysvmsg sysvsem sysvshm tokenizer xml xmlreader xmlwriter zip zlib.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/l/libapache2-mod-php5/libapache2-mod-php5_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 2433720
+MD5sum: f8b9f9dc1ed37bd1421d1f9edd70f186
+SHA1: 91ae62b465f801415a3151523ba349c8cbf616da
+SHA256: 224866bd84ade02ae512b4ba12fe3db7e26bd8026bd542c8aaee6d89bf9a2e5f
+
+Package: libapache2-mod-php5filter
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 8439
+Depends: libbz2-1.0, libc6 (>= 2.11), libcomerr2 (>= 1.01), libdb5.1, libgssapi-krb5-2 (>= 1.6.dfsg.2), libk5crypto3 (>= 1.6.dfsg.2), libkrb5-3 (>= 1.6.dfsg.2), libonig2 (>= 5.2.0), libpcre3 (>= 8.10), libqdbm14 (>= 1.8.74), libssl1.0.0 (>= 1.0.0), libxml2 (>= 2.8.0), zlib1g (>= 1:1.1.4), mime-support, apache2-mpm-prefork (>> 2.0.52) | apache2-mpm-itk, apache2.2-common, php5-common (= 5.4.45-1+amaxcz.20261231.1711), libmagic1, ucf, tzdata
+Suggests: php-pear
+Conflicts: libapache2-mod-php4, libapache2-mod-php5
+Provides: phpapi-20100525
+Section: httpd
+Priority: extra
+Homepage: http://www.php.net/
+Description: server-side, HTML-embedded scripting language (apache 2 filter module)
+ This package provides the PHP5 Filter module for the Apache 2 webserver (as
+ found in the apache2-mpm-prefork package).  Please note that this package
+ ONLY works with Apache's prefork MPM, as it is not compiled thread-safe.
+ Unless you specifically need filter-module support, you most likely
+ should instead install libapache2-mod-php5.
+ .
+ The following extensions are built in: bcmath bz2 calendar Core ctype date
+ dba dom ereg fileinfo filter gettext hash iconv json libxml mbstring mhash
+ openssl pcre posix Reflection session shmop SimpleXML sockets SPL standard
+ sysvmsg sysvsem sysvshm tokenizer xml xmlreader xmlwriter zip zlib.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/l/libapache2-mod-php5filter/libapache2-mod-php5filter_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 2430884
+MD5sum: aef02a61a7e067009bea735b8741abfe
+SHA1: ea87110ae5f3d611db90ec4ad12abc2f5ea3d14e
+SHA256: eecfd171f4b6d17270ac21fe7dcd3bb6691e036bfdd663aa408947f53f7d3642
+
+Package: libphp5-embed
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 8433
+Depends: libbz2-1.0, libc6 (>= 2.11), libcomerr2 (>= 1.01), libdb5.1, libgssapi-krb5-2 (>= 1.6.dfsg.2), libk5crypto3 (>= 1.6.dfsg.2), libkrb5-3 (>= 1.6.dfsg.2), libonig2 (>= 5.2.0), libpcre3 (>= 8.10), libqdbm14 (>= 1.8.74), libssl1.0.0 (>= 1.0.0), libxml2 (>= 2.8.0), zlib1g (>= 1:1.1.4), mime-support, php5-common (= 5.4.45-1+amaxcz.20261231.1711), libmagic1, ucf, tzdata
+Suggests: php-pear
+Provides: phpapi-20100525
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: HTML-embedded scripting language (Embedded SAPI library)
+ This package provides the library /usr/lib/libphp5.so which can
+ be used by application developers to embed PHP scripting functionality.
+ The following extensions are built in: bcmath bz2 calendar Core ctype date
+ dba dom ereg fileinfo filter gettext hash iconv json libxml mbstring mhash
+ openssl pcntl pcre posix Reflection session shmop SimpleXML sockets SPL
+ standard sysvmsg sysvsem sysvshm tokenizer xml xmlreader xmlwriter zip
+ zlib.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/l/libphp5-embed/libphp5-embed_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 2429110
+MD5sum: 2aef59c9df1fd3849a76f4a052d65a0d
+SHA1: 5e464b567c14a9229c56afec3e2621b66a4651cc
+SHA256: 13d7751bf16b2ee9aeb178229fbb11d14c8c408cf5f6b76bd502f8bb65557b5a
+
+Package: php-pear
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: all
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 2253
+Depends: php5-common (>= 5.4.45-1+amaxcz.20261231.1711), php5-cli
+Recommends: gnupg
+Suggests: php5-dev
+Conflicts: php-xml-util
+Replaces: php-xml-util, php4-pear (<< 4:4.4.0-0)
+Provides: php-xml-util
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: PEAR - PHP Extension and Application Repository
+ This package contains the base PEAR classes for PHP, as well as the PEAR
+ installer.  Many PEAR classes are already packaged for Debian, and can be
+ easily identified by names beginning with "php-", such as php-db and
+ php-auth.  Note: to build and install precompiled PECL extensions, you
+ will need one of the php development packages installed.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/p/php-pear/php-pear_5.4.45-1+amaxcz.20261231.1711_all.deb
+Size: 370130
+MD5sum: 9a1638def333e71f1c93d50341c91cc4
+SHA1: 0fb450b8758c1d501a468d88013ac4bddd197a56
+SHA256: 4d7a9cd40b5aedb0106eb5f56c5a7908b970a75ce0622fa076428f9eaa2e1122
+
+Package: php5
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: all
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 21
+Depends: libapache2-mod-php5 (>= 5.4.45-1+amaxcz.20261231.1711) | libapache2-mod-php5filter (>= 5.4.45-1+amaxcz.20261231.1711) | php5-cgi (>= 5.4.45-1+amaxcz.20261231.1711) | php5-fpm (>= 5.4.45-1+amaxcz.20261231.1711), php5-common (>= 5.4.45-1+amaxcz.20261231.1711)
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: server-side, HTML-embedded scripting language (metapackage)
+ This package is a metapackage that, when installed, guarantees that you
+ have at least one of the four server-side versions of the PHP5 interpreter
+ installed. Removing this package won't remove PHP5 from your system, however
+ it may remove other packages that depend on this one.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Filename: pool/main/p/php5/php5_5.4.45-1+amaxcz.20261231.1711_all.deb
+Size: 1040
+MD5sum: 5e828a19ac132b1781fc5f7ce67df208
+SHA1: 6aca661dc9bf372c517126477976463b84236180
+SHA256: 5521f093419f162b22ffe920bc84f7f7a4607a9194ec29619a2bd1c90c776d4c
+
+Package: php5-apcu
+Version: 4.0.11-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Aleksey Maximov <amaxcz@users.noreply.github.com>
+Depends: phpapi-20100525, php5-common, libc6 (>= 2.4)
+Section: php
+Priority: optional
+Description: APC User Cache for PHP 5.4
+ Rebuilt from pinned PECL apcu-4.0.11.tgz against php54-legacy-backports.
+Filename: pool/main/p/php5-apcu/php5-apcu_4.0.11-1+amaxcz.20261231.1711_amd64.deb
+Size: 220024
+MD5sum: 2d830ac080f52ecac925d27191117ef7
+SHA1: 5d3b0e6544a3766ae2ed5fe29b26e2085e1a1398
+SHA256: 099b34f200c10002ae755e56f0b545b056926fda389242d3156ff7c884f01a3f
+
+Package: php5-cgi
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 15331
+Depends: libbz2-1.0, libc6 (>= 2.11), libcomerr2 (>= 1.01), libdb5.1, libgssapi-krb5-2 (>= 1.6.dfsg.2), libk5crypto3 (>= 1.6.dfsg.2), libkrb5-3 (>= 1.6.dfsg.2), libonig2 (>= 5.2.0), libpcre3 (>= 8.10), libqdbm14 (>= 1.8.74), libssl1.0.0 (>= 1.0.0), libxml2 (>= 2.8.0), zlib1g (>= 1:1.1.4), mime-support, php5-common (= 5.4.45-1+amaxcz.20261231.1711), libmagic1, ucf, tzdata
+Suggests: php-pear
+Provides: phpapi-20100525
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: server-side, HTML-embedded scripting language (CGI binary)
+ This package provides the /usr/lib/cgi-bin/php5 CGI interpreter built
+ for use in Apache 2 with mod_actions, or any other CGI httpd that
+ supports a similar mechanism.  Note that MOST Apache users probably
+ want the libapache2-mod-php5 package.
+ The following extensions are built in: bcmath bz2 calendar Core ctype date
+ dba dom ereg fileinfo filter gettext hash iconv json libxml mbstring mhash
+ openssl pcntl pcre posix Reflection session shmop SimpleXML sockets SPL
+ standard sysvmsg sysvsem sysvshm tokenizer xml xmlreader xmlwriter zip
+ zlib.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/p/php5-cgi/php5-cgi_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 4643224
+MD5sum: 4ccf441338dfa811242732d45abf5e78
+SHA1: f7a2cddf51a3241efbd51c396db456ded3a7a7e1
+SHA256: b7a4d94c1e282381824928068dd4da15145778b51dfe10a3ad6291680d58bbd5
+
+Package: php5-cli
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 7710
+Depends: libbz2-1.0, libc6 (>= 2.11), libcomerr2 (>= 1.01), libdb5.1, libgssapi-krb5-2 (>= 1.6.dfsg.2), libk5crypto3 (>= 1.6.dfsg.2), libkrb5-3 (>= 1.6.dfsg.2), libonig2 (>= 5.2.0), libpcre3 (>= 8.10), libqdbm14 (>= 1.8.74), libssl1.0.0 (>= 1.0.0), libxml2 (>= 2.8.0), zlib1g (>= 1:1.1.4), mime-support, php5-common (= 5.4.45-1+amaxcz.20261231.1711), libmagic1, ucf, tzdata
+Suggests: php-pear
+Provides: phpapi-20100525
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: command-line interpreter for the php5 scripting language
+ This package provides the /usr/bin/php5 command interpreter, useful for
+ testing PHP scripts from a shell or performing general shell scripting tasks.
+ The following extensions are built in: bcmath bz2 calendar Core ctype date
+ dba dom ereg fileinfo filter gettext hash iconv json libxml mbstring mhash
+ openssl pcntl pcre posix Reflection session shmop SimpleXML sockets SPL
+ standard sysvmsg sysvsem sysvshm tokenizer xml xmlreader xmlwriter zip
+ zlib.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/p/php5-cli/php5-cli_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 2330248
+MD5sum: 2d4ba1ab2b5355ded4c4f942aa0444f4
+SHA1: 828637a8e42c79403613b2d071522eca78786f03
+SHA256: 671b31539d3aaf27e7013ff8e27381c6236566c40c3a9ac9528543638d09960a
+
+Package: php5-common
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 1399
+Depends: sed (>= 4.1.1-1), psmisc (>= 22.15-1~), lsof, libc6 (>= 2.4), libssl1.0.0 (>= 1.0.0), libxml2 (>= 2.7.4), ucf
+Conflicts: php5-json, php5-mhash
+Breaks: boinc-server-maker (<= 7.0.14+dfsg-1), d-push (<= 1.5.5-1), dotclear (<= 2.4.0+dfsg-1), fossology-common (<= 1.2.0-3.1), gforge-common (<= 5.1.1-2), horde3 (<= 3.3.12+debian0-1), jffnms (<= 0.9.1-1), libow-php5 (<= 2.8p14-3), lwat (<= 0.17-4.2), moodle (<= 1.9.9.dfsg2-4), php-imlib (<= 0.7-3), php-kolab-filter (<= 0.1.9-4), php-openid (<= 2.2.2-1), php-radius-legacy (<= 1.2.5-2.1), php5-gpib (<= 3.2.11-2.1), php5-suhosin (<< 0.9.34), phpreports (<= 0.4.9-2), zoph (<= 0.8.0.1-1)
+Provides: php5-json, php5-mhash
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: Common files for packages built from the php5 source
+ This package contains the documentation and example files relevant to all
+ the other packages built from the php5 source.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-common/php5-common_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 668360
+MD5sum: 4207b23723a29eda7121b2627c29baf9
+SHA1: 3498b41bcb827df149a0f6110b77030e35c69af6
+SHA256: 10768805cc45e2c879229b2faf1f66cf18027a186e08fabf6d7c1b3c4d016532
+
+Package: php5-curl
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 113
+Depends: libc6 (>= 2.4), libcurl3 (>= 7.16.2), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: CURL module for php5
+ CURL is a library for getting files from  FTP, GOPHER, HTTP server.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-curl/php5-curl_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 29630
+MD5sum: d696910413f01a052dc40060725a2e12
+SHA1: 90a6ebb4abd98e7fe4634352cbb8b091833f7cee
+SHA256: 31010c6ef6b02257afe1ab2fe99fef3ce6a69ae69e56e954d8c7ae27feb31fe8
+
+Package: php5-dbg
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 55849
+Depends: php5-common (= 5.4.45-1+amaxcz.20261231.1711), libapache2-mod-php5 (= 5.4.45-1+amaxcz.20261231.1711) | libapache2-mod-php5filter (= 5.4.45-1+amaxcz.20261231.1711) | php5-cgi (= 5.4.45-1+amaxcz.20261231.1711) | php5-cli (= 5.4.45-1+amaxcz.20261231.1711) | php5-fpm (= 5.4.45-1+amaxcz.20261231.1711) | php5-curl (= 5.4.45-1+amaxcz.20261231.1711) | php5-enchant (= 5.4.45-1+amaxcz.20261231.1711) | php5-gd (= 5.4.45-1+amaxcz.20261231.1711) | php5-gmp (= 5.4.45-1+amaxcz.20261231.1711) | php5-imap (= 5.4.45-1+amaxcz.20261231.1711) | php5-interbase (= 5.4.45-1+amaxcz.20261231.1711) | php5-intl (= 5.4.45-1+amaxcz.20261231.1711) | php5-ldap (= 5.4.45-1+amaxcz.20261231.1711) | php5-mcrypt (= 5.4.45-1+amaxcz.20261231.1711) | php5-mysql (= 5.4.45-1+amaxcz.20261231.1711) | php5-odbc (= 5.4.45-1+amaxcz.20261231.1711) | php5-pgsql (= 5.4.45-1+amaxcz.20261231.1711) | php5-pspell (= 5.4.45-1+amaxcz.20261231.1711) | php5-recode (= 5.4.45-1+amaxcz.20261231.1711) | php5-snmp (= 5.4.45-1+amaxcz.20261231.1711) | php5-sqlite (= 5.4.45-1+amaxcz.20261231.1711) | php5-sybase (= 5.4.45-1+amaxcz.20261231.1711) | php5-tidy (= 5.4.45-1+amaxcz.20261231.1711) | php5-xmlrpc (= 5.4.45-1+amaxcz.20261231.1711) | php5-xsl (= 5.4.45-1+amaxcz.20261231.1711)
+Recommends: gdb
+Section: debug
+Priority: extra
+Homepage: http://www.php.net/
+Description: Debug symbols for PHP5
+ This package provides the debug symbols for PHP5 needed for properly
+ debugging errors in PHP5 with gdb.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/p/php5-dbg/php5-dbg_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 14728342
+MD5sum: 730db79334df072fd9e289ef1bcc7589
+SHA1: f6b915c3a149ba53dea426e796ca1b624e48b93f
+SHA256: f6c6319981e591674a9582537f00fbef37ef874b42153e0476f54bdf0802909e
+
+Package: php5-dev
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 3290
+Depends: autoconf (>= 2.63), automake (>= 1.11), libssl-dev, libtool (>= 2.2), shtool, php5-common (>= 5.4.45-1+amaxcz.20261231.1711)
+Conflicts: libtool (<< 2.2)
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: Files for PHP5 module development
+ This package provides the files from the PHP5 source needed for compiling
+ additional modules.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Filename: pool/main/p/php5-dev/php5-dev_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 502262
+MD5sum: c4576727a0518b154a9baecd58291d31
+SHA1: db76f911ec273e7c644ba3b4441715f421992f42
+SHA256: 754b1af6aa91978c5398b682a6ffe681b01bd09d95d2dfcc62b9a9ee394473c0
+
+Package: php5-enchant
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 65
+Depends: libc6 (>= 2.2.5), libenchant1c2a (>= 1.6), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: Enchant module for php5
+ This package provides a module for the generic spell checking library
+ Enchant, which can use engines such as ispell, aspell and myspells.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-enchant/php5-enchant_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 9908
+MD5sum: ddb28b6190436746eb27639801ec21d6
+SHA1: 5b13935c9be3ac86c4ccf42757a747e993dd28ff
+SHA256: 6e2ef7bca72d11082e3b7ed4b5abe3a431e56f49151ccf13846d215beab5cac8
+
+Package: php5-fpm
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 7797
+Depends: libbz2-1.0, libc6 (>= 2.11), libcomerr2 (>= 1.01), libdb5.1, libgssapi-krb5-2 (>= 1.6.dfsg.2), libk5crypto3 (>= 1.6.dfsg.2), libkrb5-3 (>= 1.6.dfsg.2), libonig2 (>= 5.2.0), libpcre3 (>= 8.10), libqdbm14 (>= 1.8.74), libssl1.0.0 (>= 1.0.0), libxml2 (>= 2.8.0), zlib1g (>= 1:1.1.4), mime-support, php5-common (= 5.4.45-1+amaxcz.20261231.1711), libmagic1, ucf, tzdata
+Suggests: php-pear
+Provides: phpapi-20100525
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: server-side, HTML-embedded scripting language (FPM-CGI binary)
+ This package provides the Fast Process Manager interpreter that runs
+ as a daemon and receives Fast/CGI requests.  Note that MOST Apache users
+ probably want the libapache2-mod-php5 package.
+ The following extensions are built in: bcmath bz2 calendar Core ctype date
+ dba dom ereg fileinfo filter gettext hash iconv json libxml mbstring mhash
+ openssl pcre posix Reflection session shmop SimpleXML sockets SPL standard
+ sysvmsg sysvsem sysvshm tokenizer xml xmlreader xmlwriter zip zlib.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-fpm/php5-fpm_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 2364032
+MD5sum: ed37d479459270c56b679ffd7cda4697
+SHA1: 0835ed63921284d5da681bdc1f9afe6cb60d501a
+SHA256: a2f65c20efe44f5d03acd16fb1ca8c7490165dbafb7298faeb95dba0935a6e3a
+
+Package: php5-gd
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 145
+Depends: libc6 (>= 2.4), libfreetype6 (>= 2.2.1), libgd2-xpm (>= 2.0.36~rc1~dfsg), libjpeg8 (>= 8c), libpng12-0 (>= 1.2.13-4), libx11-6, libxpm4, zlib1g (>= 1:1.1.4), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: GD module for php5
+ This package provides a module for handling graphics directly from PHP
+ scripts. It supports the PNG, JPEG, XPM formats as well as Freetype/ttf fonts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-gd/php5-gd_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 35676
+MD5sum: a6cee8d761fddd56129669df5d5b44ad
+SHA1: 6d8ac62ef79f5427ec2542c012f2b953d408a99f
+SHA256: 75f51767cb4ed0404054e52434fa55fa05c1a21ae52c65150524719493d514aa
+
+Package: php5-gmp
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 89
+Depends: libc6 (>= 2.2.5), libgmp10, phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: GMP module for php5
+ This package provides a module for arbitrary precision arithmetic via the
+ GNU Multiple Precision (GMP) Arithmetic Library.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-gmp/php5-gmp_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 17030
+MD5sum: 4005cedfbdbe0a4efd8abc4c32b7ede7
+SHA1: c717f45c2cfd39f0994676e479ba1076d2353a15
+SHA256: 22a2290fe66967bc65254e1e8165e3e9b869828cde062048e309038464fd61ef
+
+Package: php5-igbinary
+Version: 2.0.8-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Aleksey Maximov <amaxcz@users.noreply.github.com>
+Depends: phpapi-20100525, php5-common, libc6 (>= 2.4)
+Section: php
+Priority: optional
+Description: Binary serializer extension for PHP 5.4
+ Rebuilt from pinned PECL igbinary-2.0.8.tgz against php54-legacy-backports.
+Filename: pool/main/p/php5-igbinary/php5-igbinary_2.0.8-1+amaxcz.20261231.1711_amd64.deb
+Size: 143172
+MD5sum: 7592b2db0f96276465bca78614bd368c
+SHA1: 3d24089c80f690987e02b35d2e67b3b28d1a01d5
+SHA256: 78488aabca1970eda81234ef8acc35187ee9d243599b593d0aee9a57d49fb1f8
+
+Package: php5-imap
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 141
+Depends: libc-client2007e, libc6 (>= 2.4), libcomerr2 (>= 1.01), libgssapi-krb5-2 (>= 1.6.dfsg.2), libk5crypto3 (>= 1.6.dfsg.2), libkrb5-3 (>= 1.6.dfsg.2), libpam0g (>= 0.99.7.1), libssl1.0.0 (>= 1.0.0), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: IMAP module for php5
+ This package provides a module for IMAP functions in PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-imap/php5-imap_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 35834
+MD5sum: 713e80103533e4197bce5eee14768112
+SHA1: 29b952044a22c37e78d0f9783dea808f0429eb54
+SHA256: cb8e1826e67ce7797e249e6323d11eab755953908c619800d1939b199d1cdb21
+
+Package: php5-interbase
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 159
+Depends: libc6 (>= 2.4), libfbclient2 (>= 2.5.0.25784~ReleaseCandidate1.ds2), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: interbase/firebird module for php5
+ This package provides a module for interbase/firebird functions in PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-interbase/php5-interbase_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 49584
+MD5sum: af25e9db58069818f64c26e2c0bf185e
+SHA1: c50f5a7f33dac1f46c7af449d1927ebc6a12bc51
+SHA256: ccc8b77459e7dabffa4e4d334c156425b35028deaa2f73ac652319a40b842b65
+
+Package: php5-intl
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 244
+Depends: libc6 (>= 2.4), libgcc1 (>= 1:4.1.1), libicu48 (>= 4.8-1), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Conflicts: php5-idn
+Replaces: php5-idn
+Provides: php5-idn
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: internationalisation module for php5
+ This package provides a module to ease internationalisation of PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-intl/php5-intl_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 72964
+MD5sum: 3ece13d946608aa2788628c6fb9b89be
+SHA1: 97d36d9b5dccff68b2f734d07c1a9dbf5764cb93
+SHA256: 2053f76b71fa4fa0b85a3494c73f25d182f407e0458af63efbc3a4d81f858b33
+
+Package: php5-ldap
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 105
+Depends: libc6 (>= 2.4), libldap-2.4-2 (>= 2.4.7), libsasl2-2 (>= 2.1.24), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: LDAP module for php5
+ This package provides a module for LDAP functions in PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-ldap/php5-ldap_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 23930
+MD5sum: d36617aab9b1d270407a306b1d2470ec
+SHA1: 0ae4f8895272474217aa3538e99f07940113a733
+SHA256: fb6c1cc86d07b13f856120157474dcde1f99bdab4e805b3056d8cc3f377dae60
+
+Package: php5-mcrypt
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 89
+Depends: libc6 (>= 2.4), libltdl7 (>= 2.4.2), libmcrypt4, phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: MCrypt module for php5
+ This package provides a module for MCrypt functions in PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-mcrypt/php5-mcrypt_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 16230
+MD5sum: 9f0e10e9a636350f1c8f86cb39d182a8
+SHA1: 8595c7e878435c51540032323449b78953e65931
+SHA256: 68931bbe43994e1f717cbdf84813b23b98d322fb99b2541d859dc48072e190fa
+
+Package: php5-mysql
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 270
+Depends: libc6 (>= 2.4), libmysqlclient18 (>= 5.5.24+dfsg-1), zlib1g (>= 1:1.1.4), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Conflicts: php5-mysqli, php5-mysqlnd
+Replaces: php5-mysqli, php5-mysqlnd
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: MySQL module for php5
+ This package provides modules for MySQL database connections directly from
+ PHP scripts.  It includes the generic "mysql" module which can be used
+ to connect to all versions of MySQL, an improved "mysqli" module for
+ MySQL version 4.1 or later, and the pdo_mysql module for use with
+ the PHP Data Object extension.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-mysql/php5-mysql_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 81012
+MD5sum: 3b9555c613a7d56e1ad54f7096020cd8
+SHA1: b0a6a0253e2bf0ef01b659570cac13ba549cf4f2
+SHA256: fb7ce41b36d1a8078ccf7042e4f95c54b8749474e3e59fcf26c3c8c15fe8eb51
+
+Package: php5-mysqlnd
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 495
+Depends: libc6 (>= 2.4), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Conflicts: php5-mysql, php5-mysqli
+Replaces: php5-mysql, php5-mysqli
+Section: php
+Priority: extra
+Homepage: http://www.php.net/
+Description: MySQL module for php5 (Native Driver)
+ This package provides modules for MySQL database connections directly from
+ PHP scripts.  It includes the generic "mysql" module which can be used
+ to connect to all versions of MySQL, an improved "mysqli" module for
+ MySQL version 4.1 or later, and the pdo_mysql module for use with
+ the PHP Data Object extension.
+ .
+ This package use the MySQL Native Driver.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-mysqlnd/php5-mysqlnd_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 166066
+MD5sum: f8af38a4d9fb09d1b1bdca11a39a3830
+SHA1: d0118d072fa51fef22a91c0b050cd2f7db887ee2
+SHA256: 3c079f8f8d05c2b4b2b6984caaf85ddb6473528cdfa85a7c615a744760a1e569
+
+Package: php5-odbc
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 135
+Depends: libc6 (>= 2.4), libodbc1 (>= 2.2.11) | unixodbc (>= 2.2.11), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: ODBC module for php5
+ This package provides a module for database access through ODBC drivers.
+ It uses the unixODBC library as an ODBC provider.  It also contains the
+ pdo_odbc module, for use with the PHP Data Object extension.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-odbc/php5-odbc_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 36916
+MD5sum: 6a35e8e1ef38768f881838124bc258f6
+SHA1: adf6463fe1393ad72f87925af4209de5049f0be4
+SHA256: 8260ae874e92b41aed88a80a60c64cbf3dadcaa30841921e9bbe095f0f6c1a36
+
+Package: php5-pgsql
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 207
+Depends: libc6 (>= 2.4), libpq5 (>= 9.0~), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: PostgreSQL module for php5
+ This package provides a module for PostgreSQL database connections
+ directly from PHP scripts.  It also includes the pdo_pgsql module for
+ use with the PHP Data Object extension.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-pgsql/php5-pgsql_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 64658
+MD5sum: 83cd20a8f9d2f157da85865512e608f9
+SHA1: c1b60964ee1839f7cfd7dca509c92798cacef318
+SHA256: 41e1c0d78ba6e7e5a99cd3ea5bb61c6c54e81f31f91343da04b668ea58915518
+
+Package: php5-pspell
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 65
+Depends: libaspell15 (>= 0.60.7~20110707), libc6 (>= 2.4), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: pspell module for php5
+ This package provides a module for pspell functions in PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-pspell/php5-pspell_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 8914
+MD5sum: 66e70d85b08ce09ace3834c346868f5e
+SHA1: 417ef689bd90f8d96c43c34fbbe9df15239e085e
+SHA256: 658eebe26f1fed025d57a04510308aacb2f7b813513581f53a8cfd44d65e2679
+
+Package: php5-recode
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 53
+Depends: libc6 (>= 2.2.5), librecode0 (>= 3.6), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: recode module for php5
+ This package provides a module for recode - character set recoding.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-recode/php5-recode_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 5210
+MD5sum: 9dcc1f8db4a3e4b683462a265e805a06
+SHA1: 2c6ca1cace8a76a64bad5a8952d1a581ccf21ab5
+SHA256: f511b19e1f09af5045b6d4a0c628703385e3d8f9c568e7bd0a07552f7234d3b8
+
+Package: php5-snmp
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 97
+Depends: libc6 (>= 2.4), libsnmp15 (>= 5.4.3~dfsg), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: SNMP module for php5
+ This package provides a module for SNMP functions in PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-snmp/php5-snmp_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 22068
+MD5sum: 0cf7ff390f697c14004aaaddf571d9c9
+SHA1: e0f4c520f5a4e7e1953ff268627b89545e520523
+SHA256: 22fe259f28db9dd60859c54e3d0c5ae17edc687036517f737912b5a5fd035355
+
+Package: php5-sqlite
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 121
+Depends: libc6 (>= 2.4), libsqlite3-0 (>= 3.7.4), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Breaks: roundcube-sqlite (<< 0.7.1-2)
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: SQLite module for php5
+ This package provides a module allowing you to use the SQLite self-contained
+ database engine from within your PHP scripts, eliminating the need for a full
+ SQL server installation like MySQL or PostgreSQL.  It also includes the
+ pdo_sqlite module, for use with the PHP Data Object extension.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-sqlite/php5-sqlite_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 31022
+MD5sum: f2d9a4cc40ae29580e9dbbe8913afdf1
+SHA1: 72bbf5307c1ea1c0e3c87afa7c3570211eaa9ce5
+SHA256: 69258ff4cf56b6a7536df8b9cc5540e021b424ff6c1e5309af7dbcd50faf7dd5
+
+Package: php5-sybase
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 120
+Depends: libc6 (>= 2.4), libsybdb5 (>= 0.63), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Provides: php5-mssql
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: Sybase / MS SQL Server module for php5
+ This package provides a module for Sybase and Microsoft SQL Server
+ database connections directly from PHP scripts. It also includes the
+ pdo_dblib module for use with the PHP Data Object extension.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-sybase/php5-sybase_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 29084
+MD5sum: f5b0e4abd75e100d5fa537a3c1855243
+SHA1: f98bd952139fa82b1232669b46f1a236ca44a0e6
+SHA256: cf0a68d26df80a9d5fb7eb18db9a65e2d4594b108b967904927253e0f3e8416f
+
+Package: php5-tidy
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 93
+Depends: libc6 (>= 2.2.5), libtidy-0.99-0, phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: tidy module for php5
+ This package provides a module for tidy functions in PHP scripts.
+ .
+ Tidy is an extension based on Libtidy (http://tidy.sf.net/) and allows
+ a PHP developer to clean, repair, and traverse HTML, XHTML, and XML
+ documents -- including ones with embedded scripting languages such as PHP
+ or ASP within them using OO constructs.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-tidy/php5-tidy_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 19664
+MD5sum: 40a834643f13eb30174850ce74930005
+SHA1: bf04c412fc2c21cd5bc13ee0023bbc405021916c
+SHA256: c55cc644dead448c94420ee6c28abbfeacfb205b52c881749865c12e7d52f1a4
+
+Package: php5-xmlrpc
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 121
+Depends: libc6 (>= 2.4), libxml2 (>= 2.6.27), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: XML-RPC module for php5
+ This package provides a module for XML-RPC functions in PHP scripts.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-xmlrpc/php5-xmlrpc_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 36720
+MD5sum: a7fe58d60c17e2b44909977cc2a13127
+SHA1: 11951d29e58bbc4e2819c62b6c525e71dcb95b0d
+SHA256: cd22f8a2258a2b72bd160cbae9adc936a28dcd2c585dec9a9ff966a3fa4b992d
+
+Package: php5-xsl
+Version: 5.4.45-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Debian PHP Maintainers <pkg-php-maint@lists.alioth.debian.org>
+Installed-Size: 77
+Depends: libc6 (>= 2.4), libxml2 (>= 2.7.4), libxslt1.1 (>= 1.1.25), phpapi-20100525, php5-common (= 5.4.45-1+amaxcz.20261231.1711), ucf
+Section: php
+Priority: optional
+Homepage: http://www.php.net/
+Description: XSL module for php5
+ This package provides a module for XSL using the libxslt XSL parser.
+ .
+ PHP (recursive acronym for PHP: Hypertext Preprocessor) is a widely-used
+ open source general-purpose scripting language that is especially suited
+ for web development and can be embedded into HTML.
+Source: php5
+Pre-Depends: dpkg (>= 1.16.1~)
+Filename: pool/main/p/php5-xsl/php5-xsl_5.4.45-1+amaxcz.20261231.1711_amd64.deb
+Size: 15720
+MD5sum: 8914b2b549a261d791c3bdb0206d87f2
+SHA1: 9c7ee65cef4ebb282cc02108c72d76547bbc1241
+SHA256: a24498677ecb396223f2de86244917c91611b559dfcdcc8c66397a8fe15f290f
+
+Package: php5-zendopcache
+Version: 7.0.5-1+amaxcz.20261231.1711
+Architecture: amd64
+Maintainer: Aleksey Maximov <amaxcz@users.noreply.github.com>
+Depends: phpapi-20100525, php5-common, libc6 (>= 2.4)
+Section: php
+Priority: optional
+Description: Zend OPcache bytecode cache for PHP 5.4
+ Rebuilt from pinned PECL zendopcache-7.0.5.tgz against php54-legacy-backports.
+Filename: pool/main/p/php5-zendopcache/php5-zendopcache_7.0.5-1+amaxcz.20261231.1711_amd64.deb
+Size: 278046
+MD5sum: 048681fbc21c2966924567667b8056a8
+SHA1: 600b0d4644ec3bd36f11d538c68f38089b08b89b
+SHA256: 98d7830117b4ca78708c594d1fd705f710a51320a1caa14602a195f4fa61301f

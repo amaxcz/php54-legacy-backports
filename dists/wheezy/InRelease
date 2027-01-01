@@ -1,0 +1,56 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: php54-legacy-backports
+Label: PHP 5.4 Legacy Backports
+Suite: wheezy
+Codename: wheezy
+Date: Fri, 01 Jan 2027 15:03:32 GMT
+Valid-Until: Thu, 01 Apr 2027 15:03:32 GMT
+Architectures: all amd64
+Components: main
+Description: Security-hardened PHP 5.4.45 packages for Debian 7 Wheezy.
+Acquire-By-Hash: yes
+MD5Sum:
+ 35448b31cb562172c608f944eaeb5475             2605 main/binary-all/Packages
+ fbdc1db56d7c84534f710982de5ea99b             1126 main/binary-all/Packages.gz
+ a313d296800d80548ebdb660ba59dc76             1204 main/binary-all/Packages.xz
+ 19acc162de39e0c7ac8a70586e79f86a              113 main/binary-all/Release
+ ee091c542c0176c13468cc44f94848c1            42447 main/binary-amd64/Packages
+ 156150653f98d9cf271447250bbf20c3             8395 main/binary-amd64/Packages.gz
+ 064666850350617f06f4ebca2774cb57             7748 main/binary-amd64/Packages.xz
+ c0059a2070a619993f81f459e6b2e67b              115 main/binary-amd64/Release
+SHA1:
+ f0c2e19b82c67701488e2dde8c1c3d8c2738c201             2605 main/binary-all/Packages
+ d483c35b9191780328a87ed69d74a72303d80438             1126 main/binary-all/Packages.gz
+ 67d571bfd5c5473a813269ca584c5bae1fecf623             1204 main/binary-all/Packages.xz
+ a7e2e382b334f46e008d4924539ccf3791889f11              113 main/binary-all/Release
+ 60f4c2742099579ae330d32150715884a3801f65            42447 main/binary-amd64/Packages
+ 6781f0f4cf8cd827d4548c56e5f8e58a9813fa52             8395 main/binary-amd64/Packages.gz
+ ffac4c5635f1ba9e8158d1187a042b5a87be17eb             7748 main/binary-amd64/Packages.xz
+ d800d4d96d94e0596eecd4bba6d413e85cd9af38              115 main/binary-amd64/Release
+SHA256:
+ 06ababd2e80b9874ef2863c0a052662acf7456a44f38cd6984db2690dd541fb3             2605 main/binary-all/Packages
+ 6c39be3d572941ac37c08941649b5315382666715950a0b89ebfe6060f113405             1126 main/binary-all/Packages.gz
+ 4576f9436c2ec5f7c370954ad1bd503612c597ffbc2bb098531a719504da2dfc             1204 main/binary-all/Packages.xz
+ d831c5d4d699b1e8761f1a18c2680c138b23154923bdd24b8704dedc4ecfeb38              113 main/binary-all/Release
+ 2a4fec6fe054f06858b1f805de2e7c1b99ea7527cb30eda8b610c29ba57a076b            42447 main/binary-amd64/Packages
+ 2091c2bc7c9128b2155b523ee039176cc1d88ce81509ecc84f1db65458ce7ded             8395 main/binary-amd64/Packages.gz
+ 13c02ccadfc8e0aece703293217f87fc2239e300ab4d65343f9a7c2dc0c3c78f             7748 main/binary-amd64/Packages.xz
+ d76ece503d5968e235601b66dbf7302a1ae5c152ec55e65579189f7d6f08c64b              115 main/binary-amd64/Release
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEjdqmn95sK4p20e68bJcDyYfovkcFAms3wEQACgkQbJcDyYfo
+vkfZtg/9FlW8+U4xnBFSmOKkjUixz20EpZ9wOMOTEt/pw5+aN/qUmkxMxQ5Ey6vR
+cWKG2edLdhuGnews0fJdeSOP/XN+F+X286CENDOpKxissmi7jyVOCIdBID0JoXBG
+8X5gWTaY268p1PiaxLEJOH5Skz42PAn62nZiPPIR+UPxSZ+m1BVL3fYR/vD8okx3
+SE++4Zo5Lb/siDoXKPVtKfRi/lxNoGuHp8I8lz8a45jJjT7diYq32tLnSTyMnxhu
+ser8cixprAFuTyQpOksrTmXa30PW9i35URq7CoQuAPcT1Vi4F01GmxRQkZjBa8qo
+7r874gZY6NeuXwG7xoF2zdYRoNDlMqWbpfqU+MEUS2LUhDBPodSjIN+WoCD8HkgK
+wlwvTSwxXkDANe5sWWaNQAiDRHn6kMA9KBGiN9GAs0JcUmaHZyzBtqls2la4J0rw
+8bKl8BeDPlD5w5HggE7UvIHV9AwUHJ5blttf0OA9NOOIImoigHteGV9uQ+ZFo5lq
+ZXHkPDZpq++E6ABeF5uJp39bl+DpULUMYOaMpjlruUzU+1EH33LyKIJSiLCYOQx0
+QOt21r83TACF7i4/3oEiuQbo2yweHmVZJGObT4eDI2kMeZv1I0qvbPom5wrrS2Sw
+c8qFYGmKjBTEswZcvPQvOrbwdrNf/Z9N50+Z1XXoUF8BYdyzskM=
+=mMQu
+-----END PGP SIGNATURE-----
